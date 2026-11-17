@@ -1729,6 +1729,12 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 	if fallbackID != "" && fallbackID != primaryID {
 		fallbackKey = affinityRequestNamespace(provider, opts.Metadata) + "::" + fallbackID + "::" + modelKey
 	}
+	// Capture incarnations before reading any binding. A later preservation must
+	// not adopt a replacement registration that appeared while fallback waited.
+	preservedCandidates := auths
+	if explicitID != "" && s.authCandidates != nil {
+		preservedCandidates = s.authCandidates()
+	}
 	bind := func(authID string, recordSelection bool) {
 		keys := []string{cacheKey}
 		if fallbackKey != "" && !isSubagent && !isFork {
@@ -1755,8 +1761,8 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 			return
 		}
 		bindingCandidates := auths
-		if !recordSelection && s.authCandidates != nil {
-			bindingCandidates = s.authCandidates()
+		if !recordSelection {
+			bindingCandidates = preservedCandidates
 		}
 		for _, candidate := range bindingCandidates {
 			if candidate != nil && candidate.ID == authID {

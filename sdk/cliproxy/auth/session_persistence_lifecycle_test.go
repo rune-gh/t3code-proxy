@@ -85,3 +85,58 @@ func TestRemovedIncarnationCannotBecomeDurableThroughLiveCache(t *testing.T) {
 		t.Fatalf("removed incarnation's session revived: live=%s restarted=%s, want fresh selection %s", got.ID, restored.ID, a.ID)
 	}
 }
+
+func TestDelayedPreserveCannotReviveRemovedIncarnation(t *testing.T) {
+	affinityKV(t)
+	f := &lifecycleBlockingFallback{entered: make(chan struct{}), release: make(chan struct{})}
+	f.calls.Store(1)
+	s := NewSessionAffinitySelectorWithConfig(SessionAffinityConfig{TTL: time.Hour, Fallback: f, RebindOn: SessionAffinityRebindOnQuota})
+	t.Cleanup(s.Stop)
+	m := NewManager(nil, s, nil)
+	t.Cleanup(m.CloseSessionAffinityPersistence)
+	m.RegisterExecutor(schedulerProviderTestExecutor{provider: "claude"})
+	const model = "review-delayed-preserve-model"
+	reg := registry.GetGlobalRegistry()
+	register := func(id string) *Auth {
+		t.Helper()
+		a, err := m.Register(t.Context(), &Auth{ID: id, Provider: "claude"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg.RegisterClient(id, "claude", []*registry.ModelInfo{{ID: model}})
+		t.Cleanup(func() { reg.UnregisterClient(id) })
+		return a
+	}
+	b := register("review-b")
+	options := func() cliproxyexecutor.Options {
+		return cliproxyexecutor.Options{Headers: http.Header{"X-Claude-Code-Session-Id": {"review-preserve-session"}}}
+	}
+	if got, err := m.SelectAuth(t.Context(), "claude", model, options()); err != nil || got.ID != b.ID {
+		t.Fatalf("seed %v %v", got, err)
+	}
+	a := register("review-a")
+	m.MarkResult(t.Context(), Result{AuthID: b.ID, Provider: "claude", Model: model, Error: &Error{HTTPStatus: 502, Message: "overloaded"}, Options: options()})
+	f.calls.Store(0)
+	done := make(chan error, 1)
+	go func() { _, err := m.SelectAuth(t.Context(), "claude", model, options()); done <- err }()
+	<-f.entered
+	m.Remove(t.Context(), b.ID)
+	replacement := register(b.ID)
+	close(f.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.SelectAuth(t.Context(), "claude", model, options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.persistence.flush()
+	fresh := persistentSelector(t, time.Hour)
+	restored, err := fresh.Pick(t.Context(), "claude", model, options(), []*Auth{a, replacement})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != a.ID || restored.ID != a.ID {
+		t.Fatalf("retired binding revived: live=%s restarted=%s want=%s", got.ID, restored.ID, a.ID)
+	}
+}
