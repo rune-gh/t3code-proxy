@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"strconv"
 	"sync"
 	"time"
 
@@ -298,14 +297,11 @@ func affinityRequestNamespace(provider string, metadata map[string]any) string {
 
 func affinityRequestScope(metadata map[string]any) string {
 	caller := sessionMetadataString(metadata, cliproxyexecutor.CallerScopeMetadataKey)
-	tier := sessionMetadataString(metadata, cliproxyexecutor.ServiceTierMetadataKey)
-	if caller == "" && tier == "" {
+	if caller == "" {
 		return ""
 	}
-	return kvstore.HashKeyPart(strconv.Quote(caller) + strconv.Quote(tier))
+	return kvstore.HashKeyPart(caller)
 }
-
-const affinityTransportMetadataKey = "session_affinity_transport"
 
 func (p *sessionAffinityPersistence) touch(authID string, ttl time.Duration, key string) {
 	if p == nil {
@@ -334,14 +330,14 @@ func (p *sessionAffinityPersistence) retireAuth(authID string, epoch, generation
 	p.dirty = true
 }
 
-func (s *SessionAffinitySelector) restoreExplicitBinding(key string, candidates []*Auth, metadata map[string]any) {
+func (s *SessionAffinitySelector) restoreExplicitBinding(key string, candidates []*Auth) {
 	if _, ok := s.cache.Get(key); ok {
 		return
 	}
 	if s.authCandidates != nil {
 		candidates = s.authCandidates()
 	}
-	if authID, expiresAt, ok := s.persistence.get(affinityPersistenceKey(key, metadata), s.cache.ttl, candidates); ok {
+	if authID, expiresAt, ok := s.persistence.get(key, s.cache.ttl, candidates); ok {
 		s.cache.mu.Lock()
 		s.cache.ensureInitializedLocked()
 		// A concurrent request may already have installed a newer binding.
@@ -361,18 +357,6 @@ func (m *Manager) CloseSessionAffinityPersistence() {
 	persistence := m.affinityPersistence
 	m.mu.RUnlock()
 	persistence.close()
-}
-
-func affinityPersistenceKey(key string, metadata map[string]any) string {
-	return key + "\x00transport=" + sessionMetadataString(metadata, affinityTransportMetadataKey)
-}
-
-func affinityPersistenceKeys(keys []string, metadata map[string]any) []string {
-	scoped := make([]string, 0, len(keys))
-	for _, key := range keys {
-		scoped = append(scoped, affinityPersistenceKey(key, metadata))
-	}
-	return scoped
 }
 
 func minAffinityExpiry(entry sessionEntry, ttl time.Duration) time.Time {
@@ -410,6 +394,10 @@ func (m *Manager) SetSessionAffinityPersistenceEnabled(enabled bool) {
 		if p.client != nil || len(p.cache.groups) > 0 {
 			p.localLocked()
 		}
+		p.mu.Unlock()
+		return
+	}
+	if p.suspended {
 		p.mu.Unlock()
 		return
 	}

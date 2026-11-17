@@ -4,13 +4,14 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
-
-	"github.com/rune-oai/t3code-proxy/internal/kvstore"
 	"testing"
 
 	"github.com/rune-oai/t3code-proxy/internal/config"
+	"github.com/rune-oai/t3code-proxy/internal/kvstore"
 	coreauth "github.com/rune-oai/t3code-proxy/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/rune-oai/t3code-proxy/sdk/cliproxy/executor"
+	log "github.com/sirupsen/logrus"
+	logtest "github.com/sirupsen/logrus/hooks/test"
 )
 
 func TestServiceRoutingReloadPreservesExplicitAffinity(t *testing.T) {
@@ -75,6 +76,17 @@ func TestServiceAffinityStorageDisableDoesNotResurrectRemovedCredential(t *testi
 	disabled := *cfg
 	disabled.KVStore.Disabled = true
 	service.applyKVStoreConfig(&disabled)
+	previousHooks := log.StandardLogger().Hooks
+	hook := logtest.NewLocal(log.StandardLogger())
+	t.Cleanup(func() { log.StandardLogger().ReplaceHooks(previousHooks) })
+	for range 3 {
+		service.applyKVStoreConfig(&disabled)
+	}
+	for _, entry := range hook.AllEntries() {
+		if entry.Message == "session-affinity: clear disabled persistence" {
+			t.Fatal("disabled reload tried to clear a closed KV store")
+		}
+	}
 	manager.Remove(context.Background(), b.ID)
 	service.applyKVStoreConfig(cfg)
 	// A new manager simulates a new process with no runtime removal tombstones.

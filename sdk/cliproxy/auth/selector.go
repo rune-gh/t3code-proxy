@@ -1652,11 +1652,6 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 	if opts.Metadata == nil {
 		opts.Metadata = make(map[string]any)
 	}
-	if cliproxyexecutor.DownstreamWebsocket(ctx) {
-		opts.Metadata[affinityTransportMetadataKey] = "ws"
-	} else {
-		delete(opts.Metadata, affinityTransportMetadataKey)
-	}
 	opts.Metadata[cliproxyexecutor.SessionAffinityProviderMetadataKey] = provider
 	opts.Metadata[cliproxyexecutor.SessionAffinityModelMetadataKey] = model
 
@@ -1746,7 +1741,7 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 			}
 			for _, candidate := range bindingCandidates {
 				if candidate != nil && candidate.ID == authID {
-					s.persistence.bind(candidate, s.cache.ttl, affinityPersistenceKeys(keys, opts.Metadata)...)
+					s.persistence.bind(candidate, s.cache.ttl, keys...)
 					break
 				}
 			}
@@ -1768,9 +1763,9 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 	}
 
 	if explicitID != "" {
-		s.restoreExplicitBinding(cacheKey, auths, opts.Metadata)
+		s.restoreExplicitBinding(cacheKey, auths)
 		if fallbackKey != "" {
-			s.restoreExplicitBinding(fallbackKey, auths, opts.Metadata)
+			s.restoreExplicitBinding(fallbackKey, auths)
 		}
 	}
 	if cachedAuthID, ok := s.cache.GetAndRefresh(cacheKey); ok {
@@ -2419,19 +2414,19 @@ func (s *SessionAffinitySelector) OnResult(res Result) {
 	}
 	if res.Success {
 		if s.cache.Touch(cacheKey, res.AuthID) && explicitID != "" {
-			s.persistence.touch(res.AuthID, s.cache.ttl, affinityPersistenceKey(cacheKey, res.Options.Metadata))
+			s.persistence.touch(res.AuthID, s.cache.ttl, cacheKey)
 		}
 		if fallbackKey != "" {
 			if s.cache.Touch(fallbackKey, res.AuthID) && explicitID != "" {
-				s.persistence.touch(res.AuthID, s.cache.ttl, affinityPersistenceKey(fallbackKey, res.Options.Metadata))
+				s.persistence.touch(res.AuthID, s.cache.ttl, fallbackKey)
 			}
 		}
 		return
 	}
 	if explicitID != "" {
-		s.persistence.remove(res.AuthID, affinityPersistenceKey(cacheKey, res.Options.Metadata))
+		s.persistence.remove(res.AuthID, cacheKey)
 		if fallbackKey != "" {
-			s.persistence.remove(res.AuthID, affinityPersistenceKey(fallbackKey, res.Options.Metadata))
+			s.persistence.remove(res.AuthID, fallbackKey)
 		}
 	}
 	s.cache.CompareAndDelete(cacheKey, res.AuthID)

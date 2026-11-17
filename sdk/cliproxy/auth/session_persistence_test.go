@@ -87,14 +87,86 @@ func TestPersistentAffinityRestartAndIsolation(t *testing.T) {
 				provider = "other-provider"
 			case "tier":
 				opts.Metadata[cliproxyexecutor.ServiceTierMetadataKey] = "priority"
+				want = b.ID
 			case "transport":
 				ctx = cliproxyexecutor.WithDownstreamWebsocket(ctx)
+				want = b.ID
 			case "provider-scope":
 				opts.Metadata[cliproxyexecutor.ProviderScopeMetadataKey] = "restricted"
 			}
 			expectAffinityPick(t, restored, ctx, provider, model, opts, []*Auth{a, b}, want)
 		})
 	}
+}
+
+func TestSessionAffinityLiveTierToggleKeepsBinding(t *testing.T) {
+	selector := persistentSelector(t, time.Hour)
+	a, b := &Auth{ID: "a", Provider: "codex"}, &Auth{ID: "b", Provider: "codex"}
+	opts := affinityOptions()
+	opts.Metadata[cliproxyexecutor.ServiceTierMetadataKey] = "auto"
+	expectAffinityPick(t, selector, context.Background(), "codex", "model", opts, []*Auth{b}, b.ID)
+	for _, tier := range []string{"priority", "auto", "", "default", "priority"} {
+		opts.Metadata[cliproxyexecutor.ServiceTierMetadataKey] = tier
+		expectAffinityPick(t, selector, context.Background(), "codex", "model", opts, []*Auth{a, b}, b.ID)
+		if got, ok := selector.boundAuthForRequest([]string{"codex"}, "model", opts); !ok || got != b.ID {
+			t.Fatalf("tier %q lost bound request lookup: %s, %t", tier, got, ok)
+		}
+	}
+	// Results use the same tier-independent key as selection.
+	selector.OnResult(Result{AuthID: b.ID, Provider: "codex", Model: "model", Options: opts})
+	expectAffinityPick(t, selector, context.Background(), "codex", "model", affinityOptions(), []*Auth{a, b}, a.ID)
+}
+
+func TestPersistentAffinityTransportSwitchRestoresLatestBinding(t *testing.T) {
+	for _, firstTransport := range []string{"http", "ws"} {
+		t.Run(firstTransport, func(t *testing.T) {
+			path := affinityKV(t)
+			httpCtx := context.Background()
+			wsCtx := cliproxyexecutor.WithDownstreamWebsocket(httpCtx)
+			firstCtx, secondCtx := httpCtx, wsCtx
+			if firstTransport == "ws" {
+				firstCtx, secondCtx = wsCtx, httpCtx
+			}
+			a, b := &Auth{ID: "a", Provider: "codex"}, &Auth{ID: "b", Provider: "codex"}
+			original := persistentSelector(t, time.Hour)
+			firstOpts, secondOpts := affinityOptions(), affinityOptions()
+			expectAffinityPick(t, original, firstCtx, "codex", "model", firstOpts, []*Auth{a}, a.ID)
+			expectAffinityPick(t, original, secondCtx, "codex", "model", secondOpts, []*Auth{b}, b.ID)
+			// An older transport's delayed failure cannot delete the newer binding.
+			original.OnResult(Result{AuthID: a.ID, Provider: "codex", Model: "model", Options: firstOpts})
+			original.Stop()
+			if err := kvstore.ShutdownLocal(); err != nil {
+				t.Fatal(err)
+			}
+			if err := kvstore.ConfigureLocal(true, path); err != nil {
+				t.Fatal(err)
+			}
+			restored := persistentSelector(t, time.Hour)
+			expectAffinityPick(t, restored, firstCtx, "codex", "model", affinityOptions(), []*Auth{a, b}, b.ID)
+			// A result on the original transport invalidates the shared durable binding.
+			restored.OnResult(Result{AuthID: b.ID, Provider: "codex", Model: "model", Options: affinityOptions()})
+			restored.Stop()
+			fresh := persistentSelector(t, time.Hour)
+			expectAffinityPick(t, fresh, secondCtx, "codex", "model", affinityOptions(), []*Auth{a, b}, a.ID)
+		})
+	}
+}
+
+func TestPersistentAffinityTransportRestoreRespectsEligibleCandidates(t *testing.T) {
+	affinityKV(t)
+	a, b := &Auth{ID: "a", Provider: "codex"}, &Auth{ID: "b", Provider: "codex"}
+	original := persistentSelector(t, time.Hour)
+	wsCtx := cliproxyexecutor.WithDownstreamWebsocket(context.Background())
+	expectAffinityPick(t, original, wsCtx, "codex", "model", affinityOptions(), []*Auth{b}, b.ID)
+	original.Stop()
+	restored := persistentSelector(t, time.Hour)
+	// Managers expose all registered credentials for restoration, while the
+	// request's candidates have already passed provider/model/caller eligibility.
+	restored.authCandidates = func() []*Auth { return []*Auth{a, b} }
+	expectAffinityPick(t, restored, context.Background(), "codex", "model", affinityOptions(), []*Auth{a}, a.ID)
+	restored.Stop()
+	fresh := persistentSelector(t, time.Hour)
+	expectAffinityPick(t, fresh, wsCtx, "codex", "model", affinityOptions(), []*Auth{a, b}, a.ID)
 }
 
 func TestPersistentAffinityReloadBeforeFlushAndRemoval(t *testing.T) {
