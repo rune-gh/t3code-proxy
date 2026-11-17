@@ -32,6 +32,11 @@ type Sample struct {
 type record struct {
 	Sample
 	Plan string `json:"plan,omitempty"`
+	// Routing metadata was absent in older history. Persist the parser's safety
+	// information separately so the management sample shape stays stable.
+	RoutingVersion   int                 `json:"routing_version,omitempty"`
+	RoutingScopes    map[string][]string `json:"routing_scopes,omitempty"`
+	EstimatedWindows []string            `json:"estimated_windows,omitempty"`
 }
 
 // Store persists samples in bbolt. Keys are an 8-byte big-endian unix-ms
