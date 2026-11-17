@@ -139,6 +139,11 @@ func (p *sessionAffinityPersistence) get(key string, ttl time.Duration, candidat
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.getLocked(key, ttl, candidates)
+}
+
+// getLocked allows restoration to publish into the live cache before retirement.
+func (p *sessionAffinityPersistence) getLocked(key string, ttl time.Duration, candidates []*Auth) (string, time.Time, bool) {
 	if p.closed {
 		return "", time.Time{}, false
 	}
@@ -157,8 +162,10 @@ func (p *sessionAffinityPersistence) get(key string, ttl time.Duration, candidat
 	return "", time.Time{}, false
 }
 
-func (p *sessionAffinityPersistence) bind(auth *Auth, ttl time.Duration, keys ...string) {
-	if p == nil || auth == nil || auth.Disabled || auth.Status == StatusDisabled {
+// bind publishes live and durable state under the retirement lock. Publication
+// must only touch the selector cache; manager lookups must happen before this call.
+func (p *sessionAffinityPersistence) bind(auth *Auth, ttl time.Duration, publish func(), keys ...string) {
+	if p == nil || auth == nil {
 		return
 	}
 	p.mu.Lock()
@@ -169,6 +176,12 @@ func (p *sessionAffinityPersistence) bind(auth *Auth, ttl time.Duration, keys ..
 	p.localLocked()
 	authHash := kvstore.HashKeyPart(auth.ID)
 	if version, retired := p.retired[authHash]; retired && (auth.RegistrationEpoch < version.epoch || (auth.RegistrationEpoch == version.epoch && auth.Generation <= version.generation)) {
+		return
+	}
+	if publish != nil {
+		publish()
+	}
+	if auth.Disabled || auth.Status == StatusDisabled {
 		return
 	}
 	aliases := make([]string, 0, len(keys))
@@ -337,7 +350,11 @@ func (s *SessionAffinitySelector) restoreExplicitBinding(key string, candidates 
 	if s.authCandidates != nil {
 		candidates = s.authCandidates()
 	}
-	if authID, expiresAt, ok := s.persistence.get(key, s.cache.ttl, candidates); ok {
+	// Match bind's lock order so a retired snapshot cannot be published after
+	// removal has already invalidated the live cache.
+	s.persistence.mu.Lock()
+	defer s.persistence.mu.Unlock()
+	if authID, expiresAt, ok := s.persistence.getLocked(key, s.cache.ttl, candidates); ok {
 		s.cache.mu.Lock()
 		s.cache.ensureInitializedLocked()
 		// A concurrent request may already have installed a newer binding.

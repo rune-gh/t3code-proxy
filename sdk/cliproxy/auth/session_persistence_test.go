@@ -195,7 +195,7 @@ func TestPersistentAffinityReloadBeforeFlushAndRemoval(t *testing.T) {
 	manager.SetSelector(&FillFirstSelector{})
 	manager.Remove(context.Background(), "b")
 	// An already-running selection cannot write the removed incarnation back.
-	first.persistence.bind(b, time.Hour, "delayed-selection")
+	first.persistence.bind(b, time.Hour, nil, "delayed-selection")
 	third := persistentSelector(t, time.Hour)
 	manager.SetSelector(third)
 	readded, err := manager.Register(context.Background(), &Auth{ID: "b", Provider: "claude"})
@@ -224,7 +224,7 @@ func TestPersistentAffinityTTLAndSlidingRefresh(t *testing.T) {
 	p.now, p.flushInterval = now, time.Hour
 	t.Cleanup(p.close)
 	auth := &Auth{ID: "auth"}
-	p.bind(auth, time.Hour, "route")
+	p.bind(auth, time.Hour, nil, "route")
 	clock.Add(int64(40 * time.Minute))
 	p.touch(auth.ID, time.Hour, "route")
 	p.flush()
@@ -250,8 +250,8 @@ func TestPersistentAffinityAliasRebindAndResultInvalidation(t *testing.T) {
 	p.flushInterval = time.Hour
 	t.Cleanup(p.close)
 	a, b := &Auth{ID: "a"}, &Auth{ID: "b"}
-	p.bind(a, time.Hour, "conversation", "pck:old")
-	p.bind(b, time.Hour, "conversation", "pck:new")
+	p.bind(a, time.Hour, nil, "conversation", "pck:old")
+	p.bind(b, time.Hour, nil, "conversation", "pck:new")
 	// An older result must not delete the new account's alias.
 	p.remove(a.ID, "conversation")
 	p.flush()
@@ -325,7 +325,7 @@ func TestPersistentAffinityConcurrentRemovalCannotResurrect(t *testing.T) {
 	p.flushInterval = time.Hour
 	t.Cleanup(p.close)
 	old := &Auth{ID: "removed", RegistrationEpoch: 1, Generation: 1}
-	p.bind(old, time.Hour, "route")
+	p.bind(old, time.Hour, nil, "route")
 	p.flush()
 	// Both asynchronous work and old in-flight selections compete with removal.
 	start := make(chan struct{})
@@ -334,7 +334,7 @@ func TestPersistentAffinityConcurrentRemovalCannotResurrect(t *testing.T) {
 		defer close(done)
 		<-start
 		for range 50 {
-			p.bind(old, time.Hour, "route")
+			p.bind(old, time.Hour, nil, "route")
 			p.flush()
 		}
 	}()
@@ -360,10 +360,10 @@ func TestPersistentAffinityRefreshWritesAreThrottled(t *testing.T) {
 	p.flushInterval = time.Hour
 	t.Cleanup(p.close)
 	auth := &Auth{ID: "auth"}
-	p.bind(auth, time.Hour, "route")
+	p.bind(auth, time.Hour, nil, "route")
 	p.flush()
 	timestamp.Add(int64(30 * time.Second))
-	p.bind(auth, time.Hour, "route")
+	p.bind(auth, time.Hour, nil, "route")
 	p.touch(auth.ID, time.Hour, "route")
 	p.mu.Lock()
 	dirty := p.dirty

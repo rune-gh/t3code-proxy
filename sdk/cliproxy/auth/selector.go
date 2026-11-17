@@ -1734,32 +1734,36 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 		if fallbackKey != "" && !isSubagent && !isFork {
 			keys = append(keys, fallbackKey)
 		}
-		if explicitID != "" {
-			bindingCandidates := auths
-			if !recordSelection && s.authCandidates != nil {
-				bindingCandidates = s.authCandidates()
+		publish := func() {
+			if !recordSelection {
+				s.cache.SetAliases(authID, keys...)
+				return
 			}
-			for _, candidate := range bindingCandidates {
+			bindingProvider := canonicalSchedulingProvider(provider)
+			for _, candidate := range auths {
 				if candidate != nil && candidate.ID == authID {
-					s.persistence.bind(candidate, s.cache.ttl, keys...)
+					if candidateProvider := canonicalSchedulingProvider(executorKeyFromAuth(candidate)); candidateProvider != "" {
+						bindingProvider = candidateProvider
+					}
 					break
 				}
 			}
+			s.cache.setAliases(authID, sessionBinding{provider: bindingProvider, sessionID: primaryID, scope: affinityRequestScope(opts.Metadata), model: modelKey}, keys...)
 		}
-		if !recordSelection {
-			s.cache.SetAliases(authID, keys...)
+		if explicitID == "" {
+			publish()
 			return
 		}
-		bindingProvider := canonicalSchedulingProvider(provider)
-		for _, candidate := range auths {
+		bindingCandidates := auths
+		if !recordSelection && s.authCandidates != nil {
+			bindingCandidates = s.authCandidates()
+		}
+		for _, candidate := range bindingCandidates {
 			if candidate != nil && candidate.ID == authID {
-				if candidateProvider := canonicalSchedulingProvider(executorKeyFromAuth(candidate)); candidateProvider != "" {
-					bindingProvider = candidateProvider
-				}
-				break
+				s.persistence.bind(candidate, s.cache.ttl, publish, keys...)
+				return
 			}
 		}
-		s.cache.setAliases(authID, sessionBinding{provider: bindingProvider, sessionID: primaryID, scope: affinityRequestScope(opts.Metadata), model: modelKey}, keys...)
 	}
 
 	if explicitID != "" {
