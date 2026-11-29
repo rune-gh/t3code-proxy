@@ -76,3 +76,43 @@ func joinModalities(modalities []string) string {
 	}
 	return out
 }
+
+func TestBuildOpenAICompatibilityConfigModels_MistralThinkingLevels(t *testing.T) {
+	compat := &config.OpenAICompatibility{
+		Name:    "mistral-vibe",
+		Prefix:  "vibe",
+		BaseURL: "https://api.mistral.ai/v1",
+		Models: []config.OpenAICompatibilityModel{
+			{Name: "zai-glm-5-3-flash", Alias: "zai-glm-5-3-flash"},
+			{Name: "magistral-small-latest", Alias: "magistral-small-latest"},
+			{Name: "codestral-2508", Alias: "codestral-2508"},
+			{Name: "mistral-medium-3-5", Alias: "mistral-medium-3-5", Thinking: &registry.ThinkingSupport{Levels: []string{"high"}}},
+		},
+	}
+	want := map[string]string{
+		"zai-glm-5-3-flash":      "low,high,max",
+		"magistral-small-latest": "none,high",
+		"codestral-2508":         "",
+		"mistral-medium-3-5":     "high", // an explicit thinking block wins
+	}
+	for _, model := range buildOpenAICompatibilityConfigModels(compat) {
+		expected, ok := want[model.ID]
+		if !ok {
+			t.Fatalf("unexpected model %q", model.ID)
+		}
+		got := ""
+		if model.Thinking != nil {
+			got = joinModalities(model.Thinking.Levels)
+		}
+		if got != expected {
+			t.Fatalf("%s levels = %q, want %q", model.ID, got, expected)
+		}
+		if model.ID == "magistral-small-latest" && !model.Thinking.ZeroAllowed {
+			t.Fatalf("magistral-small-latest must allow turning reasoning off")
+		}
+		delete(want, model.ID)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing models: %v", want)
+	}
+}
