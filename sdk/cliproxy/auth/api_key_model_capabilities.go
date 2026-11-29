@@ -413,7 +413,7 @@ func compileAPIKeyModelCapabilitiesForAuth(cfg *internalconfig.Config, auth *Aut
 			compatName = strings.TrimSpace(auth.Attributes["compat_name"])
 		}
 		if entry := resolveOpenAICompatConfigForAuth(cfg, auth, providerKey, compatName); entry != nil {
-			compileOpenAICompatibleModelCapabilities(out, entry.Models)
+			compileOpenAICompatibleModelCapabilities(out, entry.BaseURL, entry.Models)
 		}
 	}
 	if len(out) == 0 {
@@ -436,11 +436,11 @@ func compileConfiguredModelCapabilities[T interface {
 	}
 }
 
-func compileOpenAICompatibleModelCapabilities(out map[string][]apiKeyModelCapabilityRoute, models []internalconfig.OpenAICompatibilityModel) {
+func compileOpenAICompatibleModelCapabilities(out map[string][]apiKeyModelCapabilityRoute, baseURL string, models []internalconfig.OpenAICompatibilityModel) {
 	for i := range models {
 		support := models[i].Thinking
 		if support == nil && !models[i].Image {
-			support = &registry.ThinkingSupport{Levels: []string{"low", "medium", "high"}}
+			support = registry.OpenAICompatThinkingSupport(baseURL, models[i].Name)
 		}
 		addConfiguredModelCapability(out, models[i].Name, models[i].Alias, "openai-compatibility", support, models[i].IsCompat)
 	}

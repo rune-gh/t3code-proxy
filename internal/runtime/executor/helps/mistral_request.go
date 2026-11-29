@@ -2,10 +2,9 @@ package helps
 
 import (
 	"fmt"
-	"net/url"
-	"strings"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/rune-oai/t3code-proxy/internal/registry"
 )
 
 // mistralEchoedReasoningKeys are the reasoning fields OpenAI-compatible
@@ -23,12 +22,7 @@ var mistralEchoedReasoningKeys = []string{
 
 // IsMistralBaseURL reports whether baseURL points at Mistral's API.
 func IsMistralBaseURL(baseURL string) bool {
-	parsed, err := url.Parse(strings.TrimSpace(baseURL))
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(parsed.Hostname())
-	return host == "mistral.ai" || strings.HasSuffix(host, ".mistral.ai")
+	return registry.IsMistralBaseURL(baseURL)
 }
 
 // StripMistralEchoedReasoningDoc removes echoed reasoning fields from every

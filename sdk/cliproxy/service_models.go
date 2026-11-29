@@ -812,7 +812,7 @@ func buildOpenAICompatibilityConfigModels(compat *config.OpenAICompatibility) []
 		}
 		thinkingSupport := model.Thinking
 		if thinkingSupport == nil && !model.Image {
-			thinkingSupport = &registry.ThinkingSupport{Levels: []string{"low", "medium", "high"}}
+			thinkingSupport = registry.OpenAICompatThinkingSupport(compat.BaseURL, model.Name)
 		}
 		if model.Thinking != nil {
 			info.ExplicitThinking = true
