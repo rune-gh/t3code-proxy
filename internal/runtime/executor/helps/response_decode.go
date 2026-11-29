@@ -23,7 +23,6 @@ type AcceptedResponseError struct{ Err error }
 func (e *AcceptedResponseError) Error() string           { return e.Err.Error() }
 func (e *AcceptedResponseError) Unwrap() error           { return e.Err }
 func (e *AcceptedResponseError) IsStreamTruncated() bool { return true }
-func (e *AcceptedResponseError) StatusCode() int         { return http.StatusBadGateway }
 
 type compositeReadCloser struct {
 	io.Reader
