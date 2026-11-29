@@ -352,7 +352,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 		if errClose := httpResp.Body.Close(); errClose != nil {
 			log.Errorf("response body close error: %v", errClose)
 		}
-		return nil, wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, err)
+		return nil, wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, &helps.AcceptedResponseError{Err: err})
 	}
 	out := make(chan cliproxyexecutor.StreamChunk, 1)
 	go func() {
@@ -454,12 +454,12 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 				if emitCancellation(scanner.Err()) {
 					return
 				}
-				errScan := scanner.Err()
-				if errScan == nil {
-					errScan = upstreamStreamErr
+				errScan := upstreamStreamErr
+				if errScan == nil && scanner.Err() != nil {
+					errScan = &helps.AcceptedResponseError{Err: scanner.Err()}
 				}
 				if errScan == nil && ctx.Err() == nil {
-					errScan = statusErr{code: http.StatusBadGateway, msg: "upstream stream closed before message_stop"}
+					errScan = statusErr{code: http.StatusBadGateway, msg: "upstream stream closed before message_stop", streamTruncated: true}
 				}
 				if errScan != nil {
 					errScan = wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, errScan)
@@ -557,12 +557,12 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			if emitCancellation(scanner.Err()) {
 				return
 			}
-			errScan := scanner.Err()
-			if errScan == nil {
-				errScan = upstreamStreamErr
+			errScan := upstreamStreamErr
+			if errScan == nil && scanner.Err() != nil {
+				errScan = &helps.AcceptedResponseError{Err: scanner.Err()}
 			}
 			if errScan == nil && ctx.Err() == nil {
-				errScan = statusErr{code: http.StatusBadGateway, msg: "upstream stream closed before message_stop"}
+				errScan = statusErr{code: http.StatusBadGateway, msg: "upstream stream closed before message_stop", streamTruncated: true}
 			}
 			if errScan != nil {
 				errScan = wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, errScan)
@@ -594,6 +594,7 @@ func validateClaudeStreamingResponse(data []byte) error {
 	hasData := false
 	hasMessageStart := false
 	hasMessageDelta := false
+	hasMessageStop := false
 
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
@@ -606,7 +607,7 @@ func validateClaudeStreamingResponse(data []byte) error {
 		}
 		hasData = true
 		if !ojson.ValidBytes(payload) {
-			return statusErr{code: http.StatusBadGateway, msg: "claude executor: upstream returned malformed stream data"}
+			return statusErr{code: http.StatusBadGateway, msg: "claude executor: upstream returned malformed stream data", streamTruncated: true}
 		}
 
 		root := util.ParseGJSONBytesNoCopy(payload)
@@ -623,24 +624,26 @@ func validateClaudeStreamingResponse(data []byte) error {
 		case "message_start":
 			message := root.Get("message")
 			if strings.TrimSpace(message.Get("id").String()) == "" || strings.TrimSpace(message.Get("model").String()) == "" {
-				return statusErr{code: http.StatusBadGateway, msg: "claude executor: upstream stream message_start is missing id or model"}
+				return statusErr{code: http.StatusBadGateway, msg: "claude executor: upstream stream message_start is missing id or model", streamTruncated: true}
 			}
 			hasMessageStart = true
 		case "message_delta":
 			hasMessageDelta = true
+		case "message_stop":
+			hasMessageStop = true
 		}
 	}
 	if errScan := scanner.Err(); errScan != nil {
-		return errScan
+		return &helps.AcceptedResponseError{Err: errScan}
 	}
 	if !hasData {
-		return statusErr{code: http.StatusBadGateway, msg: "claude executor: upstream returned empty stream response"}
+		return statusErr{code: http.StatusBadGateway, msg: "claude executor: upstream returned empty stream response", streamTruncated: true}
 	}
 	if !hasMessageStart {
-		return statusErr{code: http.StatusBadGateway, msg: "claude executor: upstream stream response is missing message_start"}
+		return statusErr{code: http.StatusBadGateway, msg: "claude executor: upstream stream response is missing message_start", streamTruncated: true}
 	}
-	if !hasMessageDelta {
-		return statusErr{code: http.StatusBadGateway, msg: "claude executor: upstream stream response ended before message completion"}
+	if !hasMessageDelta || !hasMessageStop {
+		return statusErr{code: http.StatusBadGateway, msg: "claude executor: upstream stream response ended before message completion", streamTruncated: true}
 	}
 	return nil
 }

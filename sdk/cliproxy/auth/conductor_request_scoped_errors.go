@@ -194,7 +194,8 @@ func ResolveRequestScopedErrorRules(auth *Auth, cfg *internalconfig.Config) []in
 
 // MatchRequestScopedErrorRules evaluates an error against a pre-resolved rule list.
 func MatchRequestScopedErrorRules(rules []internalconfig.RequestScopedErrorRule, err error) (string, bool) {
-	if err == nil || len(rules) == 0 || cliproxyexecutor.IsUpstreamWebsocketTurnError(err) {
+	// A locally truncated response already reached the provider and must not be retried.
+	if err == nil || len(rules) == 0 || isStreamTruncatedError(err) || cliproxyexecutor.IsUpstreamWebsocketTurnError(err) {
 		return "", false
 	}
 
