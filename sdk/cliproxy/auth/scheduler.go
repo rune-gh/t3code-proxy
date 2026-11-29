@@ -830,6 +830,15 @@ func (s *authScheduler) mixedUnavailableErrorLocked(providers []string, model st
 			HTTPStatus: http.StatusServiceUnavailable,
 		}, terminalCause)
 	}
+	var candidates []*Auth
+	for _, providerKey := range providers {
+		if providerState := s.providers[providerKey]; providerState != nil {
+			candidates = append(candidates, providerState.ensureModelLocked(canonicalModelLookupKey(model), now).candidateAuthsLocked(predicate)...)
+		}
+	}
+	if candidatesRejectedModel(candidates, func(*Auth) string { return model }) {
+		return newModelRejectedError(model, lastCandidateErr)
+	}
 	return newAuthUnavailableErrorWithCause(earliest, now, lastCandidateErr)
 }
 
@@ -1582,7 +1591,25 @@ func (m *modelScheduler) unavailableErrorLocked(provider, model string, predicat
 			HTTPStatus: http.StatusServiceUnavailable,
 		}, terminalCause)
 	}
+	if candidatesRejectedModel(m.candidateAuthsLocked(predicate), func(*Auth) string { return model }) {
+		return newModelRejectedError(model, lastCandidateErr)
+	}
 	return newAuthUnavailableErrorWithCause(earliest, now, lastCandidateErr)
+}
+
+// candidateAuthsLocked returns the auths of the shard entries that pass predicate.
+func (m *modelScheduler) candidateAuthsLocked(predicate func(*scheduledAuth) bool) []*Auth {
+	if m == nil {
+		return nil
+	}
+	auths := make([]*Auth, 0, len(m.entries))
+	for _, entry := range m.entries {
+		if entry == nil || entry.auth == nil || (predicate != nil && !predicate(entry)) {
+			continue
+		}
+		auths = append(auths, entry.auth)
+	}
+	return auths
 }
 
 func (m *modelScheduler) latestCandidateErrorWithTimeLocked(model string, predicate func(*scheduledAuth) bool) (error, time.Time, string) {
