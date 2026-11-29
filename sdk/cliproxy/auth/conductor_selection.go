@@ -942,6 +942,9 @@ func (m *Manager) availableAuthsForRouteModelForRequest(ctx context.Context, aut
 				HTTPStatus: http.StatusServiceUnavailable,
 			}, terminalCause)
 		}
+		if candidatesRejectedModel(auths, func(candidate *Auth) string { return m.selectionModelForAuth(candidate, routeModel) }) {
+			return nil, newModelRejectedError(routeModel, lastCandidateErr)
+		}
 		return nil, newAuthUnavailableErrorWithCause(earliest, now, lastCandidateErr)
 	}
 
