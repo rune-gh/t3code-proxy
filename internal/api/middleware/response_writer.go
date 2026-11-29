@@ -326,7 +326,7 @@ func (w *ResponseWriterWrapper) currentCapturedRequestBody() []byte {
 	if len(w.requestInfo.Body) > 0 {
 		return w.requestInfo.Body
 	}
-	if w.requestInfo.deferredBodyCapture == nil || w.requestInfo.deferredBodyCapture.bytesRead == 0 {
+	if w.requestInfo.deferredBodyCapture == nil || !w.requestInfo.deferredBodyCapture.hasRead() {
 		return nil
 	}
 	body, _, errRead := w.requestInfo.deferredBodyCapture.Bytes()
