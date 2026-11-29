@@ -108,6 +108,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A model that every account's upstream rejects as unknown (Anthropic `not_found_error`, for
+  example `claude-mythos-5-2`) now keeps answering `404 model_not_found`. Before, only the first
+  request got the 404. Later requests got `503 auth_unavailable: no auth available`, which Claude
+  Code shows as a temporary server problem and retries, including during context compaction.
+  If only some accounts reject the model, the hub still answers with the retryable error.
+
 - Multi-turn conversations with reasoning models on Mistral (GLM, DeepSeek, Magistral) no
   longer fail on their second turn with `422 extra_forbidden`. OpenAI-compatible clients such as
   OpenCode echo earlier reasoning back as `reasoning_content` and similar fields, and the hub adds
