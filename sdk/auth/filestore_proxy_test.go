@@ -92,3 +92,37 @@ func TestFileTokenStoreList_DoesNotBlockColdStartWithUnproxiedNetworkRequest(t *
 		t.Fatalf("List took %v, expected < 2s (should not perform blocking network calls during file load)", elapsed)
 	}
 }
+
+// TestFileTokenStoreList_LoadsProxyConnectionPool verifies that an auth file can opt
+// its proxied transport into connection pooling, which config-only credentials could
+// do before.
+func TestFileTokenStoreList_LoadsProxyConnectionPool(t *testing.T) {
+	dir := t.TempDir()
+	store := NewFileTokenStore()
+	store.SetBaseDir(dir)
+
+	content := []byte(`{
+		"type": "xai",
+		"proxy_url": "socks5://user:pass@127.0.0.1:1080",
+		"proxy_connection_pool": {"idle-conn-timeout": "120s"},
+		"access_token": "test-token"
+	}`)
+	if err := os.WriteFile(filepath.Join(dir, "xai.json"), content, 0o600); err != nil {
+		t.Fatalf("failed to write test file: %v", err)
+	}
+
+	auths, err := store.List(context.Background())
+	if err != nil {
+		t.Fatalf("List error: %v", err)
+	}
+	if len(auths) != 1 {
+		t.Fatalf("got %d auths, want 1", len(auths))
+	}
+	pool := auths[0].ProxyConnectionPool
+	if pool == nil {
+		t.Fatal("ProxyConnectionPool = nil, want the file's block")
+	}
+	if pool.IdleConnTimeout != "120s" {
+		t.Fatalf("IdleConnTimeout = %q, want 120s", pool.IdleConnTimeout)
+	}
+}

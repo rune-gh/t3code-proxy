@@ -662,6 +662,10 @@ func syncAuthFileMetadataFields(auth *coreauth.Auth, touchedRoots map[string]str
 			auth.ProxyURL = strings.TrimSpace(proxyURL)
 		}
 	}
+	if _, ok := touchedRoots[coreauth.ProxyConnectionPoolMetadataKey]; ok {
+		auth.ProxyConnectionPool = nil
+		coreauth.ApplyProxyConnectionPoolMetadata(auth, auth.Metadata)
+	}
 	if _, ok := touchedRoots["headers"]; ok {
 		syncAuthFileHeaderAttributes(auth)
 	}
