@@ -142,7 +142,7 @@ func TestOpenCodeCatalogListsHubModelsInModelsDevFormat(t *testing.T) {
 
 func TestRestrictedOpenCodeCatalogAndDispatch(t *testing.T) {
 	stubOpenCodeUpstream(t, func(context.Context, string) ([]byte, error) {
-		return []byte(`{"opencode":{"models":{
+		return []byte(`{"opencode":{"name":"OpenCode Zen","models":{
 			"example-free":{"id":"example-free","cost":{"input":0,"output":0}},
 			"paid":{"id":"paid","cost":{"input":1,"output":2}},
 			"unknown-free":{"id":"unknown-free"},
@@ -151,16 +151,19 @@ func TestRestrictedOpenCodeCatalogAndDispatch(t *testing.T) {
 	})
 	server, executors := newProviderScopeServer(t)
 	cfg := *server.getConfig()
-	cfg.Client.OpenCode = &config.OpenCodeClientConfig{Providers: map[string]string{"mistral": "Mistral API"}}
+	cfg.Client.OpenCode = &config.OpenCodeClientConfig{Providers: map[string]string{"mistral": "Mistral $15"}}
 	server.UpdateClients(&cfg)
 	headers := map[string]string{"X-Opencode-Client": "cli"}
 	resp := scopedRequest(server, http.MethodGet, "/opencode/test-key/api.json", "", nil)
 	catalog := ojson.ParseBytes(resp.Body.Bytes()).Map()
 	allowed := catalog["t3code-proxy-mistral"]
-	if resp.Code != 200 || len(catalog) != 2 || allowed.Get("name").String() != "Mistral API" ||
+	if resp.Code != 200 || len(catalog) != 2 || allowed.Get("name").String() != "Mistral $15" ||
 		!strings.HasSuffix(allowed.Get("api").String(), "/provider/mistral/v1") ||
 		len(allowed.Get("models").Map()) != 1 || allowed.Get("models").Map()[scopedSharedModel].Get("name").String() != "mistral shared" {
 		t.Fatalf("scoped catalog = %s", resp.Body.String())
+	}
+	if name := catalog["opencode"].Get("name").String(); name != openCodeUpstreamProviderName {
+		t.Fatalf("opencode provider name = %q, want %q", name, openCodeUpstreamProviderName)
 	}
 	if models := catalog["opencode"].Get("models").Map(); len(models) != 1 || !models["example-free"].Exists() {
 		t.Fatalf("free models = %v", models)
@@ -181,6 +184,43 @@ func TestRestrictedOpenCodeCatalogAndDispatch(t *testing.T) {
 	}
 	if got := scopedRequest(server, http.MethodGet, "/v1/models", "", nil); got.Code != 200 || !strings.Contains(got.Body.String(), scopedOutsideModel) {
 		t.Fatalf("other client's catalog = %d, %s", got.Code, got.Body.String())
+	}
+}
+
+func TestOpenCodeProviderLabelNormalization(t *testing.T) {
+	for _, tc := range []struct {
+		route, label, want string
+	}{
+		{"mistral", "Mistral $15", "Mistral $15"},
+		{"mistral-vibe", "Mistral $150", "Mistral $150"},
+		{"mistral", "Mistral $15 (API key, external models)", "Mistral $15"},
+		{"mistral-vibe", "Mistral $150 (Vibe credit)", "Mistral $150"},
+		{"mistral", "  Mistral $15 (API key (v2))  ", "Mistral $15"},
+		{"mistral", "Mistral $15 (API) (extra)", "Mistral $15"},
+		{"mistral", "   ", "mistral"},
+		{"mistral", "(Mistral)", "(Mistral)"},
+	} {
+		if got := openCodeProviderLabel(tc.route, tc.label); got != tc.want {
+			t.Errorf("openCodeProviderLabel(%q, %q) = %q, want %q", tc.route, tc.label, got, tc.want)
+		}
+	}
+
+	stubOpenCodeUpstream(t, func(context.Context, string) ([]byte, error) {
+		return []byte(`{"opencode":{"models":{"big-pickle":{"id":"big-pickle","cost":{"input":0,"output":0}}}}}`), nil
+	})
+	server, _ := newProviderScopeServer(t)
+	cfg := *server.getConfig()
+	cfg.Client.OpenCode = &config.OpenCodeClientConfig{Providers: map[string]string{
+		"mistral": "Mistral $15 (API key, external models)",
+	}}
+	server.UpdateClients(&cfg)
+	resp := scopedRequest(server, http.MethodGet, "/opencode/test-key/api.json", "", nil)
+	catalog := ojson.ParseBytes(resp.Body.Bytes()).Map()
+	if got := catalog["t3code-proxy-mistral"].Get("name").String(); resp.Code != http.StatusOK || got != "Mistral $15" {
+		t.Fatalf("mistral label = %q (status %d): %s", got, resp.Code, resp.Body.String())
+	}
+	if got := catalog["opencode"].Get("name").String(); got != openCodeUpstreamProviderName {
+		t.Fatalf("opencode label = %q, want %q", got, openCodeUpstreamProviderName)
 	}
 }
 

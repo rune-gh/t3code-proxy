@@ -61,7 +61,7 @@ func (s *Server) openCodeCatalogHandler(c *gin.Context) {
 				continue
 			}
 			id := openCodeProviderID + "-" + route
-			catalog[id] = buildOpenCodeProvider(id, label, base+"/provider/"+url.PathEscape(route)+"/v1", models)
+			catalog[id] = buildOpenCodeProvider(id, openCodeProviderLabel(route, label), base+"/provider/"+url.PathEscape(route)+"/v1", models)
 		}
 	}
 	if upstream := openCodeUpstream.Provider(openCodeUpstreamFirstWait); upstream != nil {
@@ -73,6 +73,42 @@ func (s *Server) openCodeCatalogHandler(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, catalog)
+}
+
+// openCodeProviderLabel keeps picker labels concise by trimming whitespace and
+// dropping trailing parenthetical notes (e.g. "Mistral $15 (API key, ...)" -> "Mistral $15").
+func openCodeProviderLabel(route, label string) string {
+	label = strings.TrimSpace(label)
+	for strings.HasSuffix(label, ")") {
+		depth := 0
+		open := -1
+		for i := len(label) - 1; i >= 0; i-- {
+			switch label[i] {
+			case ')':
+				depth++
+			case '(':
+				depth--
+				if depth == 0 {
+					open = i
+				}
+			}
+			if open >= 0 {
+				break
+			}
+		}
+		if open <= 0 || label[open-1] != ' ' {
+			break
+		}
+		trimmed := strings.TrimSpace(label[:open])
+		if trimmed == "" {
+			break
+		}
+		label = trimmed
+	}
+	if label == "" {
+		return strings.TrimSpace(route)
+	}
+	return label
 }
 
 // A stale catch-all profile must not spend another provider's allowance.

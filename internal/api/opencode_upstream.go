@@ -21,8 +21,9 @@ import (
 // for those models itself; the hub never proxies them.
 
 const (
-	openCodeUpstreamCatalogURL = "https://models.dev/api.json"
-	openCodeUpstreamProviderID = "opencode"
+	openCodeUpstreamCatalogURL   = "https://models.dev/api.json"
+	openCodeUpstreamProviderID   = "opencode"
+	openCodeUpstreamProviderName = "OpenCode"
 
 	openCodeUpstreamTTL        = time.Hour
 	openCodeUpstreamRetryAfter = 5 * time.Minute
@@ -124,6 +125,9 @@ func freeOpenCodeProvider(provider json.RawMessage) json.RawMessage {
 		if zero {
 			free[id] = json.RawMessage(model.Raw)
 		}
+	}
+	if err := doc.Set("name", openCodeUpstreamProviderName); err != nil {
+		return nil
 	}
 	if err := doc.Set("models", free); err != nil {
 		return nil
