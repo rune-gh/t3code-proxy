@@ -2,6 +2,7 @@ package quotahistory
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -16,16 +17,21 @@ import (
 func TestPollWithAllowanceClearsEarlyRenewedCodexCooldown(t *testing.T) {
 	coreauth.SetQuotaCooldownDisabled(false)
 	ctx := context.Background()
+	window := func(used string, seconds int) string {
+		return fmt.Sprintf(`{"used_percent":%s,"limit_window_seconds":%d,"reset_after_seconds":3600}`, used, seconds)
+	}
 	for _, tc := range []struct {
 		name        string
-		usedPercent string
+		usage       string
 		wantCleared bool
 	}{
-		{name: "renewed early", usedPercent: "0", wantCleared: true},
-		{name: "still spent", usedPercent: "100", wantCleared: false},
+		{name: "renewed early", usage: `{"rate_limit":{"primary_window":` + window("0", 18000) + `,"secondary_window":` + window("0", 604800) + `}}`, wantCleared: true},
+		{name: "still spent", usage: `{"rate_limit":{"primary_window":` + window("100", 18000) + `,"secondary_window":` + window("100", 604800) + `}}`, wantCleared: false},
+		// A spent window stated only through limit_reached still blocks.
+		{name: "limit reached without percentage", usage: `{"rate_limit":{"limit_reached":true,"primary_window":{"limit_window_seconds":18000},"secondary_window":` + window("0", 604800) + `}}`, wantCleared: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			auth := &coreauth.Auth{ID: "qh-recover-" + tc.usedPercent, Index: "qh-recover-" + tc.usedPercent, Provider: "codex", Status: coreauth.StatusActive, Metadata: map[string]any{"access_token": "a"}}
+			auth := &coreauth.Auth{ID: "qh-recover-" + tc.name, Index: "qh-recover-" + tc.name, Provider: "codex", Status: coreauth.StatusActive, Metadata: map[string]any{"access_token": "a"}}
 			t.Cleanup(func() { coreauth.ForgetQuotaWindows(auth.ID) })
 			manager := coreauth.NewManager(nil, nil, nil)
 			if _, errRegister := manager.Register(ctx, auth); errRegister != nil {
@@ -39,10 +45,9 @@ func TestPollWithAllowanceClearsEarlyRenewedCodexCooldown(t *testing.T) {
 				t.Fatal("setup: want a quota cooldown")
 			}
 
-			usage := `{"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":` + tc.usedPercent + `,"limit_window_seconds":18000,"reset_after_seconds":3600},"secondary_window":{"used_percent":` + tc.usedPercent + `,"limit_window_seconds":604800,"reset_after_seconds":140000}}}`
 			request := func(_ context.Context, _ *coreauth.Auth, _, url string, _ map[string]string, _ []byte) (int, []byte, error) {
 				if url == CodexUsageURL {
-					return 200, []byte(usage), nil
+					return 200, []byte(tc.usage), nil
 				}
 				return 404, nil, nil
 			}

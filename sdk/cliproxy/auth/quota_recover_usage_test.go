@@ -20,7 +20,7 @@ func TestRecoverQuotaFromUsageClearsEarlyRenewedCodexCooldown(t *testing.T) {
 	m.SetCooldownStateStore(NewFileCooldownStateStore(dir))
 	r := registry.GetGlobalRegistry()
 	authID := "recover-usage-codex"
-	models := []*registry.ModelInfo{{ID: "recover-astra"}, {ID: "recover-luna"}, {ID: "recover-rejected"}}
+	models := []*registry.ModelInfo{{ID: "recover-astra"}, {ID: "recover-luna"}, {ID: "recover-rejected"}, {ID: "recover-challenged"}}
 	if _, err := m.Register(ctx, &Auth{ID: authID, Provider: "codex", Status: StatusActive}); err != nil {
 		t.Fatal(err)
 	}
@@ -32,8 +32,15 @@ func TestRecoverQuotaFromUsageClearsEarlyRenewedCodexCooldown(t *testing.T) {
 	// The account does not serve this model; that cooldown is not about quota.
 	m.MarkResult(ctx, Result{AuthID: authID, Provider: "codex", Model: "recover-rejected",
 		Error: &Error{HTTPStatus: http.StatusNotFound, Code: "model_not_found", Message: "model not found"}})
+	// A Cloudflare challenge also sets Quota.Exceeded but is not a usage quota.
+	m.MarkResult(ctx, Result{AuthID: authID, Provider: "codex", Model: "recover-challenged",
+		Error: &Error{HTTPStatus: http.StatusForbidden, Message: "cloudflare challenge"}})
 	rejectedAuth, _ := m.GetByID(authID)
 	rejectedBefore := rejectedAuth.ModelStates["recover-rejected"].Clone()
+	challengedBefore := rejectedAuth.ModelStates["recover-challenged"].Clone()
+	if !challengedBefore.Quota.Exceeded || challengedBefore.Quota.Reason != "cloudflare challenge" || !challengedBefore.Unavailable {
+		t.Fatalf("setup: want a Cloudflare challenge cooldown, got %+v", challengedBefore)
+	}
 	retry := 39 * time.Hour
 	m.MarkResult(ctx, Result{AuthID: authID, Provider: "codex", Model: "recover-astra",
 		Error:      &Error{HTTPStatus: http.StatusTooManyRequests, Code: "usage_limit_reached", Message: "The usage limit has been reached"},
@@ -69,12 +76,18 @@ func TestRecoverQuotaFromUsageClearsEarlyRenewedCodexCooldown(t *testing.T) {
 				t.Fatalf("%s: model %s still cooling down: %+v", label, id, state)
 			}
 		}
-		if auth.Quota.Exceeded || (auth.Unavailable && auth.NextRetryAfter.After(now.Add(time.Hour))) {
+		// The kept short Cloudflare cooldown may still aggregate onto the
+		// account; the 39-hour usage quota must not.
+		if (auth.Quota.Exceeded && auth.Quota.NextRecoverAt.After(now.Add(time.Hour))) || (auth.Unavailable && auth.NextRetryAfter.After(now.Add(time.Hour))) {
 			t.Fatalf("%s: account still blocked: unavailable=%v next=%v quota=%+v", label, auth.Unavailable, auth.NextRetryAfter, auth.Quota)
 		}
 		rejected := auth.ModelStates["recover-rejected"]
 		if rejected == nil || !rejected.Unavailable || !rejected.NextRetryAfter.Equal(rejectedBefore.NextRetryAfter) {
 			t.Fatalf("%s: rejected model cooldown changed: %+v, want %+v", label, rejected, rejectedBefore)
+		}
+		challenged := auth.ModelStates["recover-challenged"]
+		if challenged == nil || !challenged.Unavailable || !challenged.NextRetryAfter.Equal(challengedBefore.NextRetryAfter) || challenged.Quota.Reason != "cloudflare challenge" {
+			t.Fatalf("%s: Cloudflare challenge cooldown changed: %+v, want %+v", label, challenged, challengedBefore)
 		}
 	}
 	check("live", updated)

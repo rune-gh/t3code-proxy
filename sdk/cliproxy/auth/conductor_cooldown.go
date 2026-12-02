@@ -1075,16 +1075,22 @@ func (m *Manager) RecoverQuotaFromUsage(ctx context.Context, authID string, obse
 	return m.resetQuota(ctx, authID, observedAt)
 }
 
+// isQuotaReason reports whether a quota state records a usage quota, not
+// another block such as a Cloudflare challenge.
+func isQuotaReason(quota QuotaState) bool {
+	return quota.Exceeded && (quota.Reason == "quota" || quota.Reason == "credential_quota")
+}
+
 // isQuotaModelCooldown reports whether a model state carries a quota cooldown,
 // its own or one propagated from the credential.
 func isQuotaModelCooldown(state *ModelState) bool {
-	return state != nil && (state.Quota.Exceeded || state.credentialQuotaShadow != nil || state.credentialQuotaPropagated)
+	return state != nil && (isQuotaReason(state.Quota) || state.credentialQuotaShadow != nil || state.credentialQuotaPropagated)
 }
 
 // quotaCooldownRecoverable reports whether auth has an active quota cooldown
 // and none recorded after observedAt, which a usage poll at observedAt could not see.
 func quotaCooldownRecoverable(auth *Auth, observedAt, now time.Time) bool {
-	active := auth.Quota.Exceeded && auth.Quota.NextRecoverAt.After(now)
+	active := isQuotaReason(auth.Quota) && auth.Quota.NextRecoverAt.After(now)
 	for _, state := range auth.ModelStates {
 		if !isQuotaModelCooldown(state) || !isModelStateActiveCooldown(state, now) {
 			continue
@@ -1142,21 +1148,21 @@ func (m *Manager) resetQuota(ctx context.Context, authID string, recoverObserved
 		cooldownRecordsBefore = m.cooldownStateRecordsForAuthLocked(auth, now)
 	}
 
-	// A recovery keeps cooldowns that are not about quota, such as a model the
-	// account rejects.
+	// A recovery leaves model states without a quota cooldown as they are,
+	// including other cooldowns such as a model the account rejects.
 	kept := make(map[string]*ModelState)
 	for modelKey, state := range auth.ModelStates {
 		if strings.TrimSpace(modelKey) == "" {
 			continue
 		}
 		if recovering && state != nil {
-			if !isQuotaModelCooldown(state) && isModelStateActiveCooldown(state, now) {
+			if !isQuotaModelCooldown(state) {
 				kept[modelKey] = state.Clone()
 				continue
 			}
 			// A credential quota wrapped over the model's own failure: drop
 			// the quota layer and reinstate the failure beneath it.
-			if shadow := state.credentialQuotaShadow; shadow != nil && !shadow.Quota.Exceeded && isModelStateActiveCooldown(shadow, now) {
+			if shadow := state.credentialQuotaShadow; shadow != nil && !isQuotaReason(shadow.Quota) && isModelStateActiveCooldown(shadow, now) {
 				independent := shadow.cloneShallow()
 				independent.credentialQuotaShadow = nil
 				independent.credentialQuotaPropagated = false
