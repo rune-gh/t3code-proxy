@@ -28,6 +28,8 @@ func TestPollWithAllowanceClearsEarlyRenewedCodexCooldown(t *testing.T) {
 		{name: "renewed early", usage: `{"rate_limit":{"primary_window":` + window("0", 18000) + `,"secondary_window":` + window("0", 604800) + `}}`, wantCleared: true},
 		{name: "still spent", usage: `{"rate_limit":{"primary_window":` + window("100", 18000) + `,"secondary_window":` + window("100", 604800) + `}}`, wantCleared: false},
 		// A spent window stated only through limit_reached still blocks.
+		// limit_reached can come from a limit outside the parsed windows.
+		{name: "limit reached with room in parsed windows", usage: `{"rate_limit":{"limit_reached":true,"primary_window":` + window("0", 18000) + `,"secondary_window":` + window("0", 604800) + `}}`, wantCleared: false},
 		{name: "limit reached without percentage", usage: `{"rate_limit":{"limit_reached":true,"primary_window":{"limit_window_seconds":18000},"secondary_window":` + window("0", 604800) + `}}`, wantCleared: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

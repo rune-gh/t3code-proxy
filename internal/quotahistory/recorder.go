@@ -463,7 +463,7 @@ func showsAllowance(auth *coreauth.Auth, windows map[string]Window) bool {
 		return false
 	}
 	for _, window := range windows {
-		if window.UsedPercent >= 100 {
+		if window.UsedPercent >= 100 || window.denied {
 			return false
 		}
 	}
