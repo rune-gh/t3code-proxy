@@ -1097,7 +1097,9 @@ func isQuotaModelCooldown(state *ModelState, now time.Time) bool {
 // and none recorded after observedAt, which a usage poll at observedAt could not see.
 func quotaCooldownRecoverable(auth *Auth, observedAt, now time.Time) bool {
 	// A credential quota recorded without a model key only touches the account.
-	if hasActiveQuota(auth.Quota, now) && auth.UpdatedAt.After(observedAt) {
+	// It blocks every model, so no later traffic moves this timestamp; an
+	// account quota aggregated from model states is judged by those states.
+	if auth.Quota.Reason == "credential_quota" && hasActiveQuota(auth.Quota, now) && auth.UpdatedAt.After(observedAt) {
 		return false
 	}
 	active, hasStates := false, false

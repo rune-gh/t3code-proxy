@@ -161,3 +161,29 @@ func TestRecoverQuotaFromUsageKeepsLiveFailureUnderLapsedQuotaFields(t *testing.
 		t.Fatalf("second poll cleared the live 404: %+v", state)
 	}
 }
+
+// Traffic on another model after the poll started must not hold back the
+// recovery of an older model quota.
+func TestRecoverQuotaFromUsageIgnoresLaterTrafficOnOtherModels(t *testing.T) {
+	withQuotaCooldownEnabled(t)
+	ctx := context.Background()
+	m := NewManager(nil, nil, nil)
+	authID := "recover-usage-busy"
+	if _, err := m.Register(ctx, &Auth{ID: authID, Provider: "codex", Status: StatusActive}); err != nil {
+		t.Fatal(err)
+	}
+	retry := 39 * time.Hour
+	m.MarkResult(ctx, Result{AuthID: authID, Provider: "codex", Model: "recover-spent",
+		Error:      &Error{HTTPStatus: http.StatusTooManyRequests, Code: "usage_limit_reached", Message: "The usage limit has been reached"},
+		RetryAfter: &retry})
+	// The poll starts between the rejection and the later success.
+	pollAt := time.Now()
+	m.MarkResult(ctx, Result{AuthID: authID, Provider: "codex", Model: "recover-busy", Success: true})
+	updated, _, err := m.RecoverQuotaFromUsage(ctx, authID, pollAt)
+	if err != nil || updated == nil {
+		t.Fatalf("RecoverQuotaFromUsage: updated=%v err=%v, want recovery", updated != nil, err)
+	}
+	if state := updated.ModelStates["recover-spent"]; state == nil || state.Quota.Exceeded || state.Unavailable {
+		t.Fatalf("model quota not cleared: %+v", state)
+	}
+}
