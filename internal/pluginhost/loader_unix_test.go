@@ -462,16 +462,33 @@ func TestUnixPluginProbeDoesNotBlockOnInheritedStdioGrandchild(t *testing.T) {
 	pluginPath := filepath.Join(dir, "grandchild"+testPluginLibraryExtension())
 	buildReloadTestPlugin(t, 7, pluginPath)
 
-	pidFile := filepath.Join(dir, "grandchild.pid")
-	t.Setenv("CLIPROXY_TEST_GRANDCHILD_PID_FILE", pidFile)
+	lockFile := func(env string) *os.File {
+		t.Helper()
+		f, err := os.CreateTemp(dir, "lock-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := f.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		t.Setenv(env, f.Name())
+		return f
+	}
+	release := lockFile("CLIPROXY_TEST_GRANDCHILD_RELEASE")
+	alive := lockFile("CLIPROXY_TEST_GRANDCHILD_ALIVE")
+	if err := syscall.Flock(int(release.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
-		raw, errRead := os.ReadFile(pidFile)
-		if errRead != nil {
+		if err := syscall.Flock(int(release.Fd()), syscall.LOCK_UN); err != nil {
+			t.Error(err)
 			return
 		}
-		pid, errParse := strconv.Atoi(strings.TrimSpace(string(raw)))
-		if errParse == nil && pid > 0 {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+		// The child's exit releases its lock and closes its inherited stderr.
+		if err := syscall.Flock(int(alive.Fd()), syscall.LOCK_SH); err != nil {
+			t.Error(err)
 		}
 	})
 
@@ -489,13 +506,8 @@ func TestUnixPluginProbeDoesNotBlockOnInheritedStdioGrandchild(t *testing.T) {
 	if errProbe := probePluginLibrary(file.Path, loadPath); errProbe != nil {
 		t.Fatalf("probePluginLibrary() error = %v, want nil without blocking on grandchild stdio", errProbe)
 	}
-	raw, errRead := os.ReadFile(pidFile)
-	if errRead != nil {
-		t.Fatalf("ReadFile(%s) error = %v, want grandchild pid recorded", pidFile, errRead)
-	}
-	pid, errParse := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if errParse != nil || pid <= 0 {
-		t.Fatalf("grandchild pid = %q (%v), want positive pid", string(raw), errParse)
+	if err := syscall.Flock(int(alive.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
+		t.Fatalf("grandchild lock after probe returned = %v, want EWOULDBLOCK while stderr is still open", err)
 	}
 }
 
