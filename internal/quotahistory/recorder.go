@@ -471,16 +471,17 @@ func (r *Recorder) publishWindows(auth *coreauth.Auth, plan string, windows map[
 }
 
 // showsAllowance reports whether a Claude or Codex reading has allowance left
-// in every window. Their usage endpoints report the same allowance that the
-// quota rejection enforced, so an early renewal shows up here first.
-func showsAllowance(auth *coreauth.Auth, observations []coreauth.QuotaWindow) bool {
+// in every window it reported, including windows routing does not use. Their
+// usage endpoints report the same allowance that the quota rejection
+// enforced, so an early renewal shows up here first.
+func showsAllowance(auth *coreauth.Auth, windows map[string]Window) bool {
 	if provider := providerOf(auth); provider != "claude" && provider != "codex" {
 		return false
 	}
-	if len(observations) == 0 {
+	if len(windows) == 0 {
 		return false
 	}
-	for _, window := range observations {
+	for _, window := range windows {
 		if window.UsedPercent >= 100 {
 			return false
 		}
