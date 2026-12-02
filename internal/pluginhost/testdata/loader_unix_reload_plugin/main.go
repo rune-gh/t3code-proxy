@@ -57,25 +57,9 @@ __attribute__((constructor)) static void cliproxyTestSigkillOnDlopen(void) {
 	raise(SIGKILL);
 }
 #elif PLUGIN_VERSION == 7
-#include <stdio.h>
-#include <unistd.h>
-__attribute__((constructor)) static void cliproxyTestInheritedStdioGrandchildOnDlopen(void) {
-	pid_t pid = fork();
-	if (pid == 0) {
-		pause();
-		_exit(0);
-	}
-	if (pid > 0) {
-		const char* pid_path = getenv("CLIPROXY_TEST_GRANDCHILD_PID_FILE");
-		if (pid_path != NULL && pid_path[0] != '\0') {
-			FILE* fp = fopen(pid_path, "w");
-			if (fp != NULL) {
-				fprintf(fp, "%d\n", (int)pid);
-				fclose(fp);
-			}
-		}
-	}
-}
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #endif
 
 static const char* cliproxyTestMarker(void) {
@@ -101,7 +85,33 @@ static void cliproxyTestStoreHost(const cliproxy_host_api* host) {
 }
 
 static void cliproxyTestOnShutdown(void) {
-#if PLUGIN_VERSION == 8
+#if PLUGIN_VERSION == 7
+	// Fork in the callback because cgo copies constructors in an export preamble.
+	const char *release_path = getenv("CLIPROXY_TEST_GRANDCHILD_RELEASE");
+	const char *alive_path = getenv("CLIPROXY_TEST_GRANDCHILD_ALIVE");
+	if (release_path == NULL || alive_path == NULL) {
+		_exit(1);
+	}
+	int release = open(release_path, O_RDONLY);
+	int alive = open(alive_path, O_RDWR);
+	if (release < 0 || alive < 0 || flock(alive, LOCK_EX | LOCK_NB) < 0) {
+		_exit(1);
+	}
+	pid_t pid = fork();
+	if (pid < 0) {
+		_exit(1);
+	}
+	if (pid == 0) {
+		// Keep stderr and the inherited lock until the test releases us.
+		int rc;
+		do {
+			rc = flock(release, LOCK_SH);
+		} while (rc < 0 && errno == EINTR);
+		_exit(rc < 0);
+	}
+	close(alive);
+	close(release);
+#elif PLUGIN_VERSION == 8
 	if (cliproxy_test_stored_host != NULL && cliproxy_test_stored_host->call != NULL) {
 		cliproxy_buffer resp = {0};
 		(void)cliproxy_test_stored_host->call(cliproxy_test_stored_host->host_ctx, "host.log", NULL, 0, &resp);

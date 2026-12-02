@@ -1,6 +1,6 @@
 module github.com/rune-oai/t3code-proxy/examples/plugin/claude-web-search-router/go
 
-go 1.26.10
+go 1.26.11
 
 require (
 	github.com/MoeForge/moego v0.1.0-alpha.3
@@ -10,7 +10,7 @@ require (
 
 require (
 	github.com/sirupsen/logrus v1.9.3 // indirect
-	golang.org/x/sys v0.48.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
 )
 
 replace github.com/rune-oai/t3code-proxy => ../../../..

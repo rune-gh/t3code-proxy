@@ -65,7 +65,11 @@ func RequestLoggingMiddleware(logger logging.RequestLogger) gin.HandlerFunc {
 		// Create response writer wrapper
 		wrapper := NewResponseWriterWrapper(c.Writer, logger, requestInfo)
 		wrapper.ginContext = c
-		if !loggerEnabled {
+		if loggerEnabled {
+			// Full logging owns this request even if the executor configuration
+			// changes before a stream finishes.
+			c.Request = c.Request.WithContext(logging.WithDeferredAPIRequestCaptureDisabled(c.Request.Context()))
+		} else {
 			wrapper.logOnErrorOnly = true
 			deferredAPICapture := logging.NewDeferredAPICapture()
 			wrapper.deferredAPICapture = deferredAPICapture

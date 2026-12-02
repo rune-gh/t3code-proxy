@@ -921,28 +921,29 @@ func TestCaptureRequestInfoBoundsZstdExpansionWithoutAConfiguredLimit(t *testing
 	}
 }
 
-// The classic bomb (one segment frame that declares its whole content as its window, 49 KB for 512 MiB) is not decoded at all: its
-// window is past the bound, so the raw bytes are logged and nothing large is allocated.
-func TestCaptureRequestInfoDoesNotDecodeASingleSegmentBomb(t *testing.T) {
+func TestCaptureRequestInfoRejectsOversizedSingleSegmentWindow(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	encoder, errNewWriter := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedBestCompression))
-	if errNewWriter != nil {
-		t.Fatal(errNewWriter)
+	// A single segment uses its content size as its window. The decoder must
+	// reject the header before it attempts to read a block.
+	header := zstd.Header{SingleSegment: true, FrameContentSize: maxCapturedZstdWindowBytes + 1}
+	raw, errHeader := header.AppendTo(nil)
+	if errHeader != nil {
+		t.Fatal(errHeader)
 	}
-	bomb := encoder.EncodeAll(make([]byte, 64<<20), nil)
-	if int64(len(bomb)) > maxErrorOnlyCapturedRequestBodyBytes {
-		t.Fatalf("the probe body is %d bytes", len(bomb))
+	_, _, errDecode := decodeCapturedZstdRequestBodyWithLimit(raw, maxDeferredErrorRequestBodyBytes)
+	if !errors.Is(errDecode, zstd.ErrDecoderSizeExceeded) && !errors.Is(errDecode, zstd.ErrWindowSizeExceeded) {
+		t.Fatalf("expected the window limit to reject the header, got %v", errDecode)
 	}
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	captured, restored := captureOf(t, bomb, 0)
+	captured, restored := captureOf(t, raw, 0)
 	runtime.ReadMemStats(&after)
-	if !bytes.Equal(captured, bomb) || !bytes.Equal(restored, bomb) {
+	if !bytes.Equal(captured, raw) || !bytes.Equal(restored, raw) {
 		t.Fatalf("the raw bytes must be logged and restored, captured %d restored %d", len(captured), len(restored))
 	}
 	if grown := after.TotalAlloc - before.TotalAlloc; grown > 16<<20 {
-		t.Fatalf("decoding a window-bomb allocated %d MiB", grown>>20)
+		t.Fatalf("rejecting an oversized window allocated %d MiB", grown>>20)
 	}
 }
 

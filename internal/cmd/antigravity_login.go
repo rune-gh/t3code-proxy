@@ -10,7 +10,7 @@ import (
 )
 
 // DoAntigravityLogin triggers the OAuth flow for the antigravity provider and saves tokens.
-func DoAntigravityLogin(cfg *config.Config, options *LoginOptions) {
+func DoAntigravityLogin(cfg *config.Config, options *LoginOptions) int {
 	if options == nil {
 		options = &LoginOptions{}
 	}
@@ -32,7 +32,7 @@ func DoAntigravityLogin(cfg *config.Config, options *LoginOptions) {
 	record, savedPath, err := manager.Login(context.Background(), "antigravity", cfg, authOpts)
 	if err != nil {
 		log.Errorf("Antigravity authentication failed: %v", err)
-		return
+		return 1
 	}
 
 	if savedPath != "" {
@@ -42,4 +42,5 @@ func DoAntigravityLogin(cfg *config.Config, options *LoginOptions) {
 		fmt.Printf("Authenticated as %s\n", record.Label)
 	}
 	fmt.Println("Antigravity authentication successful!")
+	return 0
 }

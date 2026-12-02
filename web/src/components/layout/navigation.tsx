@@ -22,6 +22,7 @@ import {
   IconSidebarRouting,
   IconSidebarSystem,
 } from '@/components/ui/icons';
+import { PluginNavIcon } from './PluginNavIcon';
 
 export interface NavLinkItem {
   kind: 'link';
@@ -53,15 +54,6 @@ export interface NavGroup {
 }
 
 const ICON_SIZE = 16;
-
-function PluginNavIcon({ src }: { src: string }) {
-  const [failed, setFailed] = useState(false);
-  return src && !failed ? (
-    <img src={src} alt="" onError={() => setFailed(true)} />
-  ) : (
-    <IconSidebarPlugins size={ICON_SIZE} />
-  );
-}
 
 /** Whether `pathname` belongs to a nav link (exact, alias, or nested route). */
 export const isNavLinkActive = (item: NavLinkItem, pathname: string) => {
@@ -177,6 +169,7 @@ export function useNavigation() {
   }
   const pluginPageItems: NavItem[] = [...pluginGroups.entries()].map(([pluginID, entries]) => {
     const logo = resolvePluginAssetURL(entries[0]?.pluginLogo ?? '', apiBase);
+    const icon = <PluginNavIcon src={logo} size={ICON_SIZE} />;
     if (entries.length === 1) {
       const resource = entries[0];
       return {
@@ -184,7 +177,7 @@ export function useNavigation() {
         path: resource.route,
         label: resource.label,
         meta: resource.description,
-        icon: <PluginNavIcon src={logo} />,
+        icon,
       };
     }
     return {
@@ -192,7 +185,7 @@ export function useNavigation() {
       id: `plugin-pages-${pluginID}`,
       label: entries[0]?.pluginTitle ?? pluginID,
       meta: t('plugin_resource.page_count', { count: entries.length }),
-      icon: <PluginNavIcon src={logo} />,
+      icon,
       children: entries.map((resource) => ({
         kind: 'link',
         path: resource.route,

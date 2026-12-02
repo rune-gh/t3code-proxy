@@ -16,8 +16,8 @@ import (
 // Parameters:
 //   - cfg: The application configuration containing proxy and auth directory settings
 //   - options: Login options including browser behavior settings
-func DoKimiLogin(cfg *config.Config, options *LoginOptions) {
-	doKimiLoginWithProvider(cfg, options, "kimi", "Kimi")
+func DoKimiLogin(cfg *config.Config, options *LoginOptions) int {
+	return doKimiLoginWithProvider(cfg, options, "kimi", "Kimi")
 }
 
 // DoKimiAILogin triggers the OAuth device flow for Kimi.ai (Moonshot AI) and saves tokens.
@@ -25,11 +25,11 @@ func DoKimiLogin(cfg *config.Config, options *LoginOptions) {
 // Parameters:
 //   - cfg: The application configuration containing proxy and auth directory settings
 //   - options: Login options including browser behavior settings
-func DoKimiAILogin(cfg *config.Config, options *LoginOptions) {
-	doKimiLoginWithProvider(cfg, options, "kimi-ai", "Kimi.ai")
+func DoKimiAILogin(cfg *config.Config, options *LoginOptions) int {
+	return doKimiLoginWithProvider(cfg, options, "kimi-ai", "Kimi.ai")
 }
 
-func doKimiLoginWithProvider(cfg *config.Config, options *LoginOptions, provider string, displayName string) {
+func doKimiLoginWithProvider(cfg *config.Config, options *LoginOptions, provider string, displayName string) int {
 	if options == nil {
 		options = &LoginOptions{}
 	}
@@ -45,7 +45,7 @@ func doKimiLoginWithProvider(cfg *config.Config, options *LoginOptions, provider
 	record, savedPath, err := manager.Login(context.Background(), provider, cfg, authOpts)
 	if err != nil {
 		log.Errorf("%s authentication failed: %v", displayName, err)
-		return
+		return 1
 	}
 
 	if savedPath != "" {
@@ -55,4 +55,5 @@ func doKimiLoginWithProvider(cfg *config.Config, options *LoginOptions, provider
 		fmt.Printf("Authenticated as %s\n", record.Label)
 	}
 	fmt.Printf("%s authentication successful!\n", displayName)
+	return 0
 }
