@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/rune-oai/t3code-proxy/internal/auth/codex"
 	"github.com/rune-oai/t3code-proxy/internal/config"
@@ -19,7 +18,7 @@ const (
 
 // DoCodexDeviceLogin triggers the Codex device-code flow while keeping the
 // existing codex-login OAuth callback flow intact.
-func DoCodexDeviceLogin(cfg *config.Config, options *LoginOptions) {
+func DoCodexDeviceLogin(cfg *config.Config, options *LoginOptions) int {
 	if options == nil {
 		options = &LoginOptions{}
 	}
@@ -46,16 +45,17 @@ func DoCodexDeviceLogin(cfg *config.Config, options *LoginOptions) {
 		if authErr, ok := errors.AsType[*codex.AuthenticationError](err); ok {
 			log.Error(codex.GetUserFriendlyMessage(authErr))
 			if authErr.Type == codex.ErrPortInUse.Type {
-				os.Exit(codex.ErrPortInUse.Code)
+				return codex.ErrPortInUse.Code
 			}
-			return
+			return 1
 		}
 		fmt.Printf("Codex device authentication failed: %v\n", err)
-		return
+		return 1
 	}
 
 	if savedPath != "" {
 		fmt.Printf("Authentication saved to %s\n", savedPath)
 	}
 	fmt.Println("Codex device authentication successful!")
+	return 0
 }

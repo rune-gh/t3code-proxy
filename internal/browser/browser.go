@@ -21,8 +21,6 @@ import (
 // Returns:
 //   - An error if the URL cannot be opened, otherwise nil.
 func OpenURL(url string) error {
-	fmt.Printf("Attempting to open URL in browser: %s\n", url)
-
 	// Try using the open-golang library first
 	err := open.Run(url)
 	if err == nil {
@@ -68,7 +66,7 @@ func openURLPlatformSpecific(url string) error {
 		return fmt.Errorf("unsupported operating system: %s", runtime.GOOS)
 	}
 
-	log.Debugf("Running command: %s %v", cmd.Path, cmd.Args[1:])
+	log.Debugf("Starting browser command: %s", cmd.Path)
 	err := cmd.Start()
 	if err != nil {
 		return fmt.Errorf("failed to start browser command: %w", err)

@@ -748,26 +748,26 @@ func run() (exitStatus int) {
 		cmd.DoSIWCBind(cfg, siwcBind, options)
 	} else if antigravityLogin {
 		// Handle Antigravity login
-		cmd.DoAntigravityLogin(cfg, options)
+		return cmd.DoAntigravityLogin(cfg, options)
 	} else if codexLogin {
 		// Handle Codex login
-		cmd.DoCodexLogin(cfg, options)
+		return cmd.DoCodexLogin(cfg, options)
 	} else if codexDeviceLogin {
 		// Handle Codex device-code login
-		cmd.DoCodexDeviceLogin(cfg, options)
+		return cmd.DoCodexDeviceLogin(cfg, options)
 	} else if claudeLogin {
 		// Handle Claude login
-		cmd.DoClaudeLogin(cfg, options)
+		return cmd.DoClaudeLogin(cfg, options)
 	} else if kimiLogin {
-		cmd.DoKimiLogin(cfg, options)
+		return cmd.DoKimiLogin(cfg, options)
 	} else if kimiAILogin {
-		cmd.DoKimiAILogin(cfg, options)
+		return cmd.DoKimiAILogin(cfg, options)
 	} else if xaiLogin {
-		cmd.DoXAILogin(cfg, options)
+		return cmd.DoXAILogin(cfg, options)
 	} else if devinLogin {
-		cmd.DoDevinLogin(cfg, options)
+		return cmd.DoDevinLogin(cfg, options)
 	} else if metaLogin {
-		cmd.DoMetaLogin(cfg, options)
+		return cmd.DoMetaLogin(cfg, options)
 	} else {
 		// In cloud deploy mode without config file, just wait for shutdown signals
 		if isCloudDeploy && !configFileExists {
