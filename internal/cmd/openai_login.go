@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/rune-oai/t3code-proxy/internal/auth/codex"
 	"github.com/rune-oai/t3code-proxy/internal/config"
@@ -35,7 +34,7 @@ type LoginOptions struct {
 // Parameters:
 //   - cfg: The application configuration
 //   - options: Login options including browser behavior and prompts
-func DoCodexLogin(cfg *config.Config, options *LoginOptions) {
+func DoCodexLogin(cfg *config.Config, options *LoginOptions) int {
 	if options == nil {
 		options = &LoginOptions{}
 	}
@@ -60,16 +59,17 @@ func DoCodexLogin(cfg *config.Config, options *LoginOptions) {
 		if authErr, ok := errors.AsType[*codex.AuthenticationError](err); ok {
 			log.Error(codex.GetUserFriendlyMessage(authErr))
 			if authErr.Type == codex.ErrPortInUse.Type {
-				os.Exit(codex.ErrPortInUse.Code)
+				return codex.ErrPortInUse.Code
 			}
-			return
+			return 1
 		}
 		fmt.Printf("Codex authentication failed: %v\n", err)
-		return
+		return 1
 	}
 
 	if savedPath != "" {
 		fmt.Printf("Authentication saved to %s\n", savedPath)
 	}
 	fmt.Println("Codex authentication successful!")
+	return 0
 }

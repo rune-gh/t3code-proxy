@@ -72,16 +72,50 @@ function Get-LatestVersion {
   return $release.tag_name.TrimStart("v")
 }
 
-function Set-UserPath([string]$PathDir, [bool]$Add) {
-  $current = [Environment]::GetEnvironmentVariable("Path", "User")
-  $parts = @()
-  if ($current) { $parts = $current.Split(";") | Where-Object { $_ -and ($_.TrimEnd("\") -ne $PathDir.TrimEnd("\")) } }
-  if ($Add) { $parts += $PathDir }
-  $updated = $parts -join ";"
-  if ($updated -ne $current) {
-    Invoke-Step "update user PATH ($(if ($Add) { 'add' } else { 'remove' }) $PathDir)" {
-      [Environment]::SetEnvironmentVariable("Path", $updated, "User")
+function Get-UpdatedUserPath([string]$Current, [string]$PathDir, [bool]$Add, [bool]$ExpandEntries = $false) {
+  $found = $false
+  $parts = @(foreach ($part in $Current.Split(";")) {
+    if (-not $part) { continue }
+    $entry = if ($ExpandEntries) { [Environment]::ExpandEnvironmentVariables($part) } else { $part }
+    if ($entry.TrimEnd("\") -eq $PathDir.TrimEnd("\")) {
+      if (-not $Add -or $found) { continue }
+      $found = $true
     }
+    $part
+  })
+  if ($Add -and -not $found) { $parts += $PathDir }
+  return $parts -join ";"
+}
+
+function Set-UserPath([string]$PathDir, [bool]$Add, [string]$RegistryPath = 'HKCU:\Environment') {
+  $key = Get-Item -LiteralPath $RegistryPath -ErrorAction SilentlyContinue
+  $current = $null
+  $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+  if ($key) {
+    try {
+      $current = $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+      if ($null -ne $current) { $kind = $key.GetValueKind('Path') }
+    } finally { $key.Dispose() }
+  }
+  $updated = Get-UpdatedUserPath $current $PathDir $Add ($kind -eq 'ExpandString')
+  if ($updated -ceq [string]$current) { return }
+  Invoke-Step "update user PATH ($(if ($Add) { 'add' } else { 'remove' }) $PathDir)" {
+    if ($updated) {
+      if (-not (Test-Path -LiteralPath $RegistryPath)) { New-Item -Path $RegistryPath | Out-Null }
+      New-ItemProperty -LiteralPath $RegistryPath -Name Path -Value $updated -PropertyType $kind -Force | Out-Null
+    } else {
+      Remove-ItemProperty -LiteralPath $RegistryPath -Name Path
+    }
+    # Notify Explorer so newly launched programs inherit the updated environment.
+    if (-not ('T3Proxy.EnvironmentChange' -as [type])) {
+      Add-Type -Namespace T3Proxy -Name EnvironmentChange -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern System.IntPtr SendMessageTimeout(System.IntPtr window, uint message,
+    System.UIntPtr wParam, string lParam, uint flags, uint timeout, out System.UIntPtr result);
+'@
+    }
+    $result = [UIntPtr]::Zero
+    [void][T3Proxy.EnvironmentChange]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [UIntPtr]::Zero, 'Environment', 2, 1000, [ref]$result)
   }
 }
 
@@ -93,6 +127,9 @@ function Remove-Task {
     }
   }
 }
+
+# Dot sourcing exposes the installer helpers without running an installation.
+if ($MyInvocation.InvocationName -eq '.') { return }
 
 $Dir = [System.IO.Path]::GetFullPath($Dir)
 $exe = Join-Path $Dir "$Name.exe"

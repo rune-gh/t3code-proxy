@@ -71,7 +71,8 @@ func ParseOAuthCallback(input string) (*OAuthCallback, error) {
 
 	parsedURL, err := url.Parse(candidate)
 	if err != nil {
-		return nil, err
+		// url.Error includes the input, which may contain an authorization code.
+		return nil, fmt.Errorf("invalid callback URL")
 	}
 
 	query := parsedURL.Query()

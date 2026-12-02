@@ -29,6 +29,8 @@ jobs:
         run: go vet ./...
       - name: build
         run: make build
+      - name: OAuth login exit status and log redaction
+        run: python3 test/login_cli.py bin/t3code-proxy
       - name: test
         run: go test ./...
 
@@ -65,3 +67,10 @@ jobs:
             foreach ($e in $errors) { Write-Host "$($f): line $($e.Extent.StartLineNumber): $($e.Message)"; $failed = $true }
           }
           if ($failed) { exit 1 }
+  windows-path:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Windows installer PATH
+        shell: pwsh
+        run: ./test/windows-install-path.ps1

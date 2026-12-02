@@ -181,12 +181,11 @@ waitForCallback:
 	}
 
 	if result.State != state {
-		log.Errorf("State mismatch: expected %s, got %s", state, result.State)
+		log.Error("Claude OAuth state mismatch")
 		return nil, claude.NewAuthenticationError(claude.ErrInvalidState, fmt.Errorf("state mismatch"))
 	}
 
 	log.Debug("Claude authorization code received; exchanging for tokens")
-	log.Debugf("Code: %s, State: %s", result.Code[:min(20, len(result.Code))], state)
 
 	authBundle, err := authSvc.ExchangeCodeForTokens(ctx, result.Code, state, pkceCodes)
 	if err != nil {

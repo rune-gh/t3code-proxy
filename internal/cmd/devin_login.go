@@ -10,7 +10,7 @@ import (
 )
 
 // DoDevinLogin triggers the OAuth PKCE or headless token flow for Devin / Cognition and saves credentials.
-func DoDevinLogin(cfg *config.Config, options *LoginOptions) {
+func DoDevinLogin(cfg *config.Config, options *LoginOptions) int {
 	if options == nil {
 		options = &LoginOptions{}
 	}
@@ -32,7 +32,7 @@ func DoDevinLogin(cfg *config.Config, options *LoginOptions) {
 	record, savedPath, err := manager.Login(context.Background(), "devin", cfg, authOpts)
 	if err != nil {
 		log.Errorf("Devin authentication failed: %v", err)
-		return
+		return 1
 	}
 
 	if savedPath != "" {
@@ -42,4 +42,5 @@ func DoDevinLogin(cfg *config.Config, options *LoginOptions) {
 		fmt.Printf("Authenticated as %s\n", record.Label)
 	}
 	fmt.Println("Devin authentication successful!")
+	return 0
 }

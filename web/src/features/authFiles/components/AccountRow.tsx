@@ -43,10 +43,11 @@ import {
   type AccountStatus,
   type AccountStatusKind,
 } from '@/features/authFiles/accountRow';
+import { useAccountQuota } from '@/features/authFiles/hooks/useAccountQuota';
 import { getSiwcBindingStatus, supportsSiwcBinding } from '@/features/oauth/siwcBinding';
 import { SiwcStatusBadge } from '@/features/oauth/components/SiwcStatusBadge';
 import { AuthFileCooldownSection } from './AuthFileCooldownSection';
-import { AuthFileQuotaSection, useAccountQuota } from './AuthFileQuotaSection';
+import { AuthFileQuotaSection } from './AuthFileQuotaSection';
 import { RequestSparkline } from './RequestSparkline';
 import styles from './AccountsTable.module.scss';
 

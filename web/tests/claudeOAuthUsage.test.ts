@@ -405,6 +405,10 @@ describe('Claude usage snapshot rendering and retention', () => {
       new URL('../src/features/authFiles/components/AuthFileQuotaSection.tsx', import.meta.url),
       'utf8'
     );
+    const hook = readFileSync(
+      new URL('../src/features/authFiles/hooks/useAccountQuota.ts', import.meta.url),
+      'utf8'
+    );
     // One action button: "Load quota" while idle, "Refresh quota" afterwards.
     expect(source).toContain('<div className={styles.quotaCardActions}>');
     expect(source).toContain('onClick={() => void refreshQuotaForFile()}');
@@ -412,8 +416,8 @@ describe('Claude usage snapshot rendering and retention', () => {
     expect(source).toContain("loading={quotaStatus === 'loading'}");
     expect(source).toContain("t('auth_files.quota_refresh_single')");
     expect(source).toContain("t('auth_files.quota_load')");
-    expect(source).toContain("if (quota?.status === 'loading' || resettingQuota) return;");
-    expect(source).toContain(
+    expect(hook).toContain("if (quota?.status === 'loading' || resettingQuota) return;");
+    expect(hook).toContain(
       'const canRefreshQuota = !disableControls && !file.disabled && !resettingQuota;'
     );
     expect(source).toContain('{resetQuotaAction}');

@@ -11,7 +11,7 @@ export type ConfigNavProps = {
 };
 
 /** Accessible name of a section link: title, then error count and unsaved state. */
-export function useSectionLabel() {
+function useSectionLabel() {
   const { t } = useTranslation();
   return (id: ConfigSectionId, errors: number, dirty: boolean) =>
     [

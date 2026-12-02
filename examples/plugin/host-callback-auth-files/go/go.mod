@@ -1,6 +1,6 @@
 module github.com/rune-oai/t3code-proxy/examples/plugin/host-callback-auth-files/go
 
-go 1.26.10
+go 1.26.11
 
 require github.com/rune-oai/t3code-proxy v0.0.0
 
