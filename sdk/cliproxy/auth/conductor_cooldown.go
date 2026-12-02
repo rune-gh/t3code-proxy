@@ -1081,6 +1081,12 @@ func isQuotaReason(quota QuotaState) bool {
 	return quota.Exceeded && (quota.Reason == "quota" || quota.Reason == "credential_quota")
 }
 
+// hasActiveQuota reports whether a usage quota is still in force; a lapsed one
+// left in the fields does not explain a live cooldown.
+func hasActiveQuota(quota QuotaState, now time.Time) bool {
+	return isQuotaReason(quota) && (quota.NextRecoverAt.IsZero() || quota.NextRecoverAt.After(now))
+}
+
 // isQuotaModelCooldown reports whether a model state carries a quota cooldown,
 // its own or one propagated from the credential.
 func isQuotaModelCooldown(state *ModelState) bool {
@@ -1090,7 +1096,11 @@ func isQuotaModelCooldown(state *ModelState) bool {
 // quotaCooldownRecoverable reports whether auth has an active quota cooldown
 // and none recorded after observedAt, which a usage poll at observedAt could not see.
 func quotaCooldownRecoverable(auth *Auth, observedAt, now time.Time) bool {
-	active := isQuotaReason(auth.Quota) && auth.Quota.NextRecoverAt.After(now)
+	if len(auth.ModelStates) == 0 {
+		return isQuotaReason(auth.Quota) && auth.Quota.NextRecoverAt.After(now) && !auth.UpdatedAt.After(observedAt)
+	}
+	// With model states, the account-level quota is aggregated from them.
+	active := false
 	for _, state := range auth.ModelStates {
 		if !isQuotaModelCooldown(state) || !isModelStateActiveCooldown(state, now) {
 			continue
@@ -1155,14 +1165,17 @@ func (m *Manager) resetQuota(ctx context.Context, authID string, recoverObserved
 		if strings.TrimSpace(modelKey) == "" {
 			continue
 		}
-		if recovering && state != nil {
+		if recovering {
+			if state == nil {
+				continue
+			}
 			if !isQuotaModelCooldown(state) {
 				kept[modelKey] = state.Clone()
 				continue
 			}
 			// A credential quota wrapped over the model's own failure: drop
 			// the quota layer and reinstate the failure beneath it.
-			if shadow := state.credentialQuotaShadow; shadow != nil && !isQuotaReason(shadow.Quota) && isModelStateActiveCooldown(shadow, now) {
+			if shadow := state.credentialQuotaShadow; shadow != nil && !hasActiveQuota(shadow.Quota, now) && isModelStateActiveCooldown(shadow, now) {
 				independent := shadow.cloneShallow()
 				independent.credentialQuotaShadow = nil
 				independent.credentialQuotaPropagated = false

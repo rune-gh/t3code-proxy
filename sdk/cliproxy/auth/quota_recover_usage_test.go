@@ -123,3 +123,33 @@ func TestRecoverQuotaFromUsageIgnoresAccountWithoutQuotaCooldown(t *testing.T) {
 		t.Fatalf("got updated=%v err=%v, want no change", updated != nil, err)
 	}
 }
+
+// A model's own live failure kept beneath a propagated credential quota is
+// reinstated even when it still carries the fields of an earlier, lapsed 429.
+func TestRecoverQuotaFromUsageKeepsLiveFailureUnderLapsedQuotaFields(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	failureUntil := now.Add(12 * time.Hour)
+	quotaUntil := now.Add(39 * time.Hour)
+	credentialQuota := QuotaState{Exceeded: true, Reason: "credential_quota", NextRecoverAt: quotaUntil}
+	m := NewManager(nil, nil, nil)
+	authID := "recover-usage-lapsed-shadow"
+	if _, err := m.Register(ctx, &Auth{ID: authID, Provider: "codex", Status: StatusError, Unavailable: true, NextRetryAfter: quotaUntil, Quota: credentialQuota,
+		ModelStates: map[string]*ModelState{"recover-rejected": {
+			Status: StatusError, Unavailable: true, NextRetryAfter: quotaUntil, Quota: credentialQuota, UpdatedAt: now.Add(-time.Minute),
+			credentialQuotaPropagated: true,
+			credentialQuotaShadow: &ModelState{Status: StatusError, Unavailable: true, NextRetryAfter: failureUntil,
+				LastError: &Error{HTTPStatus: http.StatusNotFound, Code: "model_not_found", Message: "model not found"},
+				Quota:     QuotaState{Exceeded: true, Reason: "quota", NextRecoverAt: now.Add(-time.Hour)}},
+		}}}); err != nil {
+		t.Fatal(err)
+	}
+	updated, _, err := m.RecoverQuotaFromUsage(ctx, authID, now)
+	if err != nil || updated == nil {
+		t.Fatalf("RecoverQuotaFromUsage: updated=%v err=%v", updated != nil, err)
+	}
+	state := updated.ModelStates["recover-rejected"]
+	if state == nil || !state.Unavailable || !state.NextRetryAfter.Equal(failureUntil) || state.LastError == nil {
+		t.Fatalf("live 404 cooldown not reinstated: %+v", state)
+	}
+}
