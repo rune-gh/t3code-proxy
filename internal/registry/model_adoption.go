@@ -233,7 +233,12 @@ func (r *ModelRegistry) ClientCatalog(scope, client string) []RegisteredModel {
 // OpenCodeModels includes cooling credentials and those reserved for OpenCode, but
 // excludes credentials reserved for other clients.
 func (r *ModelRegistry) OpenCodeModels() []RegisteredModel {
-	return r.clientCatalog("", ReservedForOpenCode, true)
+	return r.OpenCodeProviderModels("")
+}
+
+// OpenCodeProviderModels includes only credentials eligible within the given provider.
+func (r *ModelRegistry) OpenCodeProviderModels(scope string) []RegisteredModel {
+	return r.clientCatalog(scope, ReservedForOpenCode, true)
 }
 
 // Project each registration onto eligible credentials before resolving availability,

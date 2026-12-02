@@ -2,10 +2,12 @@ package api
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rune-oai/t3code-proxy/internal/config"
 	"github.com/rune-oai/t3code-proxy/internal/registry"
 )
 
@@ -45,15 +47,48 @@ func openCodePathKeyToHeader(c *gin.Context) {
 
 func (s *Server) openCodeCatalogHandler(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	hub := buildOpenCodeCatalog(requestBaseURL(c.Request)+"/v1", registry.GetGlobalRegistry().OpenCodeModels())
-	catalog := make(map[string]any, len(hub)+1)
-	for id, provider := range hub {
-		catalog[id] = provider
+	base := requestBaseURL(c.Request)
+	reg := registry.GetGlobalRegistry()
+	policy := s.getConfig().Client.OpenCode
+	catalog := make(map[string]any)
+	if policy == nil {
+		catalog[openCodeProviderID] = buildOpenCodeProvider(openCodeProviderID, openCodeProviderID, base+"/v1", reg.OpenCodeModels())
+	} else {
+		for route, label := range policy.Providers {
+			scope := resolveProviderKey(route)
+			models := reg.OpenCodeProviderModels(scope)
+			if len(models) == 0 {
+				continue
+			}
+			id := openCodeProviderID + "-" + route
+			catalog[id] = buildOpenCodeProvider(id, label, base+"/provider/"+url.PathEscape(route)+"/v1", models)
+		}
 	}
 	if upstream := openCodeUpstream.Provider(openCodeUpstreamFirstWait); upstream != nil {
-		catalog[openCodeUpstreamProviderID] = upstream
+		if policy != nil {
+			upstream = freeOpenCodeProvider(upstream)
+		}
+		if upstream != nil {
+			catalog[openCodeUpstreamProviderID] = upstream
+		}
 	}
 	c.JSON(http.StatusOK, catalog)
+}
+
+// A stale catch-all profile must not spend another provider's allowance.
+func openCodeRouteAllowed(c *gin.Context, policy *config.OpenCodeClientConfig) bool {
+	switch c.FullPath() {
+	case "/healthz", "/opencode/:key/api.json":
+		return true
+	case "/provider/:provider/v1/models", "/provider/:provider/v1/models/*model",
+		"/provider/:provider/v1/chat/completions", "/provider/:provider/v1/completions",
+		"/provider/:provider/v1/responses", "/provider/:provider/v1/responses/compact",
+		"/provider/:provider/v1/messages", "/provider/:provider/v1/messages/count_tokens",
+		"/provider/:provider/v1beta/models", "/provider/:provider/v1beta/models/*action":
+		_, allowed := policy.Providers[c.Param("provider")]
+		return allowed
+	}
+	return false
 }
 
 // isOpenCodeRequest recognizes OpenCode, which may use credentials reserved for it
@@ -130,14 +165,14 @@ type openCodeModelProviderAPI struct {
 	API string `json:"api"`
 }
 
-// buildOpenCodeCatalog renders the hub's text models as one models.dev
+// buildOpenCodeProvider renders the hub's text models as one models.dev
 // provider. Each model names the API shape that serves it best: Claude models
 // the Anthropic Messages API, Codex models the Responses API, and the rest
 // OpenAI chat completions.
-func buildOpenCodeCatalog(apiBase string, models []registry.RegisteredModel) map[string]openCodeProvider {
+func buildOpenCodeProvider(id, label, apiBase string, models []registry.RegisteredModel) openCodeProvider {
 	provider := openCodeProvider{
-		ID:     openCodeProviderID,
-		Name:   "t3code-proxy",
+		ID:     id,
+		Name:   label,
 		Env:    []string{openCodeAPIKeyEnv},
 		NPM:    openCodeNPMOpenAICompatible,
 		API:    apiBase,
@@ -157,7 +192,7 @@ func buildOpenCodeCatalog(apiBase string, models []registry.RegisteredModel) map
 		entry.Name = registry.CatalogDisplayName(entry.Name, id, names[entry.Name])
 		provider.Models[id] = entry
 	}
-	return map[string]openCodeProvider{openCodeProviderID: provider}
+	return provider
 }
 
 func openCodeModelFor(info *registry.ModelInfo, providers []string, apiBase string) openCodeModel {

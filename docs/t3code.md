@@ -140,7 +140,7 @@ Clearing the binary path returns to T3 Code's bundled runtime and its fixed Gemi
 
 ## OpenCode
 
-OpenCode takes its model catalog from a models.dev-style URL. The hub serves its own catalog at
+By default, OpenCode takes its model catalog from a models.dev-style URL. The hub serves its own catalog at
 `https://<hub>/opencode/<access key>/api.json`: every model the hub serves, under one provider
 called `t3code-proxy`, refreshed by OpenCode every few minutes. Claude models use the Anthropic
 Messages API, Codex models the Responses API, and the rest OpenAI chat completions, all on the hub.
@@ -166,6 +166,29 @@ in its logs.
 
 3. Pick a `t3code-proxy/<model>` or `opencode/<free model>` model in the thread. The instance
    lists only those; your own OpenCode setup outside T3 Code is unchanged.
+
+To give OpenCode just the two Mistral budgets and OpenCode's free models, configure the hub:
+
+```yaml
+client:
+  opencode:
+    providers:
+      mistral: Mistral API
+      mistral-vibe: Mistral Vibe
+```
+
+The keys match the names in `/provider/<name>/v1`. The catalog then lists each allowed
+provider under its own label and scoped URL, and includes only explicitly free, zero-priced
+OpenCode offerings. An empty `providers: {}` allows only those free offerings. The hub
+returns HTTP 403 when a recognized OpenCode client uses the general API or another provider.
+It identifies the client by its OpenCode headers. A shared hub key still grants its normal
+access to other clients.
+
+For OpenCode profiles with locally configured providers, remove any general hub provider
+and its `provider.use` allowance from each active config, including `OPENCODE_CONFIG_DIR`.
+Check any scheduled catalog refresh for writes that could recreate it. Keep the two scoped
+Mistral base URLs, set their provider names to the labels above, then run `opencode reload`
+and check `opencode models` in the same profile as T3 Code.
 
 The standalone hub reserves its Claude subscription credentials for Claude Code and its Google
 Antigravity logins for the Antigravity CLI. OpenCode lists a model when an eligible credential

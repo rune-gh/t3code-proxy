@@ -127,8 +127,16 @@ func (c *SDKConfig) TLSHandshakeTimeout() time.Duration {
 
 // ClientConfig configures client-facing compatibility behavior.
 type ClientConfig struct {
-	Codex  CodexClientConfig  `yaml:"codex" json:"codex"`
-	Claude ClaudeClientConfig `yaml:"claude" json:"claude"`
+	// OpenCode, when present, opts into a provider-scoped catalog and routing.
+	OpenCode *OpenCodeClientConfig `yaml:"opencode,omitempty" json:"opencode,omitempty"`
+	Codex    CodexClientConfig     `yaml:"codex" json:"codex"`
+	Claude   ClaudeClientConfig    `yaml:"claude" json:"claude"`
+}
+
+// OpenCodeClientConfig maps allowed /provider route names to their picker labels.
+// An empty map exposes only OpenCode's own free models.
+type OpenCodeClientConfig struct {
+	Providers map[string]string `yaml:"providers" json:"providers"`
 }
 
 // ClaudeClientConfig controls client-facing Claude protocol compatibility.

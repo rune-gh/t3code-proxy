@@ -17,15 +17,19 @@ import (
 	"github.com/rune-oai/t3code-proxy/sdk/cliproxy/auth"
 )
 
+func resolveProviderKey(provider string) string {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if registry.GetGlobalRegistry().HasProvider(provider) {
+		return provider
+	}
+	return util.OpenAICompatibleProviderKey(provider)
+}
+
 func (s *Server) setupProviderRoutes(openaiHandler *openai.OpenAIAPIHandler, claudeHandler *claude.ClaudeCodeAPIHandler, responsesHandler *openai.OpenAIResponsesAPIHandler, geminiHandler *gemini.GeminiAPIHandler) {
 	group := s.engine.Group("/provider/:provider", AuthMiddleware(s.accessManager))
 	group.Use(func(c *gin.Context) {
-		provider := strings.ToLower(strings.TrimSpace(c.Param("provider")))
-		modelRegistry := registry.GetGlobalRegistry()
-		if !modelRegistry.HasProvider(provider) {
-			provider = util.OpenAICompatibleProviderKey(provider)
-		}
-		if !modelRegistry.HasProvider(provider) {
+		provider := resolveProviderKey(c.Param("provider"))
+		if !registry.GetGlobalRegistry().HasProvider(provider) {
 			message := fmt.Sprintf("unknown provider %q", c.Param("provider"))
 			errMsg := &interfaces.ErrorMessage{StatusCode: http.StatusNotFound, Error: errors.New(message)}
 			switch {
