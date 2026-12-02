@@ -1089,20 +1089,24 @@ func hasActiveQuota(quota QuotaState, now time.Time) bool {
 
 // isQuotaModelCooldown reports whether a model state carries a quota cooldown,
 // its own or one propagated from the credential.
-func isQuotaModelCooldown(state *ModelState) bool {
-	return state != nil && (isQuotaReason(state.Quota) || state.credentialQuotaShadow != nil || state.credentialQuotaPropagated)
+func isQuotaModelCooldown(state *ModelState, now time.Time) bool {
+	return state != nil && (hasActiveQuota(state.Quota, now) || state.credentialQuotaShadow != nil || state.credentialQuotaPropagated)
 }
 
 // quotaCooldownRecoverable reports whether auth has an active quota cooldown
 // and none recorded after observedAt, which a usage poll at observedAt could not see.
 func quotaCooldownRecoverable(auth *Auth, observedAt, now time.Time) bool {
-	if len(auth.ModelStates) == 0 {
-		return isQuotaReason(auth.Quota) && auth.Quota.NextRecoverAt.After(now) && !auth.UpdatedAt.After(observedAt)
+	// A credential quota recorded without a model key only touches the account.
+	if hasActiveQuota(auth.Quota, now) && auth.UpdatedAt.After(observedAt) {
+		return false
 	}
-	// With model states, the account-level quota is aggregated from them.
-	active := false
+	active, hasStates := false, false
 	for _, state := range auth.ModelStates {
-		if !isQuotaModelCooldown(state) || !isModelStateActiveCooldown(state, now) {
+		if state == nil {
+			continue
+		}
+		hasStates = true
+		if !isQuotaModelCooldown(state, now) || !isModelStateActiveCooldown(state, now) {
 			continue
 		}
 		if state.UpdatedAt.After(observedAt) {
@@ -1110,6 +1114,10 @@ func quotaCooldownRecoverable(auth *Auth, observedAt, now time.Time) bool {
 		}
 		active = true
 	}
+	if !hasStates {
+		return isQuotaReason(auth.Quota) && auth.Quota.NextRecoverAt.After(now)
+	}
+	// With model states, the account-level quota is aggregated from them.
 	return active
 }
 
@@ -1169,7 +1177,7 @@ func (m *Manager) resetQuota(ctx context.Context, authID string, recoverObserved
 			if state == nil {
 				continue
 			}
-			if !isQuotaModelCooldown(state) {
+			if !isQuotaModelCooldown(state, now) {
 				kept[modelKey] = state.Clone()
 				continue
 			}

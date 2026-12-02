@@ -144,12 +144,20 @@ func TestRecoverQuotaFromUsageKeepsLiveFailureUnderLapsedQuotaFields(t *testing.
 		}}}); err != nil {
 		t.Fatal(err)
 	}
-	updated, _, err := m.RecoverQuotaFromUsage(ctx, authID, now)
+	updated, _, err := m.RecoverQuotaFromUsage(ctx, authID, time.Now().Add(time.Second))
 	if err != nil || updated == nil {
 		t.Fatalf("RecoverQuotaFromUsage: updated=%v err=%v", updated != nil, err)
 	}
 	state := updated.ModelStates["recover-rejected"]
 	if state == nil || !state.Unavailable || !state.NextRetryAfter.Equal(failureUntil) || state.LastError == nil {
 		t.Fatalf("live 404 cooldown not reinstated: %+v", state)
+	}
+	// The next poll finds no quota left to recover and keeps the 404.
+	if again, _, errAgain := m.RecoverQuotaFromUsage(ctx, authID, now.Add(10*time.Minute)); errAgain != nil || again != nil {
+		t.Fatalf("second poll: updated=%v err=%v, want no change", again != nil, errAgain)
+	}
+	after, _ := m.GetByID(authID)
+	if state := after.ModelStates["recover-rejected"]; state == nil || !state.NextRetryAfter.Equal(failureUntil) {
+		t.Fatalf("second poll cleared the live 404: %+v", state)
 	}
 }
