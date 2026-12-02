@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	claudemodels "github.com/rune-oai/t3code-proxy/internal/client/claude/models"
+	"github.com/rune-oai/t3code-proxy/internal/config"
 	"github.com/rune-oai/t3code-proxy/internal/registry"
 	"github.com/rune-oai/t3code-proxy/internal/util"
 	"github.com/rune-oai/t3code-proxy/sdk/cliproxy/auth"
@@ -135,6 +137,50 @@ func TestOpenCodeCatalogListsHubModelsInModelsDevFormat(t *testing.T) {
 		if got := labels[id]; got != "Codestral ("+id+")" {
 			t.Errorf("Claude model %q label = %q", id, got)
 		}
+	}
+}
+
+func TestRestrictedOpenCodeCatalogAndDispatch(t *testing.T) {
+	stubOpenCodeUpstream(t, func(context.Context, string) ([]byte, error) {
+		return []byte(`{"opencode":{"models":{
+			"example-free":{"id":"example-free","cost":{"input":0,"output":0}},
+			"paid":{"id":"paid","cost":{"input":1,"output":2}},
+			"unknown-free":{"id":"unknown-free"},
+			"cache-free":{"id":"cache-free","cost":{"input":0,"output":0,"cache_read":1}}
+		}}}`), nil
+	})
+	server, executors := newProviderScopeServer(t)
+	cfg := *server.getConfig()
+	cfg.Client.OpenCode = &config.OpenCodeClientConfig{Providers: map[string]string{"mistral": "Mistral API"}}
+	server.UpdateClients(&cfg)
+	headers := map[string]string{"X-Opencode-Client": "cli"}
+	resp := scopedRequest(server, http.MethodGet, "/opencode/test-key/api.json", "", nil)
+	catalog := ojson.ParseBytes(resp.Body.Bytes()).Map()
+	allowed := catalog["t3code-proxy-mistral"]
+	if resp.Code != 200 || len(catalog) != 2 || allowed.Get("name").String() != "Mistral API" ||
+		!strings.HasSuffix(allowed.Get("api").String(), "/provider/mistral/v1") ||
+		len(allowed.Get("models").Map()) != 1 || allowed.Get("models").Map()[scopedSharedModel].Get("name").String() != "mistral shared" {
+		t.Fatalf("scoped catalog = %s", resp.Body.String())
+	}
+	if models := catalog["opencode"].Get("models").Map(); len(models) != 1 || !models["example-free"].Exists() {
+		t.Fatalf("free models = %v", models)
+	}
+	body := `{"model":"` + scopedSharedModel + `","messages":[{"role":"user","content":"test"}]}`
+	for _, path := range []string{"/v1/chat/completions", "/provider/claude/v1/chat/completions", "/backend-api/codex/responses"} {
+		if got := scopedRequest(server, http.MethodPost, path, body, headers); got.Code != http.StatusForbidden {
+			t.Fatalf("%s = %d", path, got.Code)
+		}
+	}
+	for _, agent := range []string{"opencode", "opencode/2.3"} {
+		if got := scopedRequest(server, http.MethodGet, "/v1/models", "", map[string]string{"User-Agent": agent}); got.Code != http.StatusForbidden {
+			t.Fatalf("unscoped catalog for %s = %d", agent, got.Code)
+		}
+	}
+	if got := scopedRequest(server, http.MethodPost, "/provider/mistral/v1/chat/completions", body, headers); got.Code != 200 || len(executors["mistral"].authIDs) != 1 || len(executors["claude"].authIDs) != 0 {
+		t.Fatalf("allowed dispatch = %d, %s", got.Code, got.Body.String())
+	}
+	if got := scopedRequest(server, http.MethodGet, "/v1/models", "", nil); got.Code != 200 || !strings.Contains(got.Body.String(), scopedOutsideModel) {
+		t.Fatalf("other client's catalog = %d, %s", got.Code, got.Body.String())
 	}
 }
 
@@ -347,6 +393,7 @@ func TestReservedForOpenCodeServesOnlyOpenCode(t *testing.T) {
 		{"/opencode/test-key/api.json", nil, true},
 		{"/v1/models", openCode, true},
 		{"/v1/models", openCodeHeaderOnly, true},
+		{"/v1/models", map[string]string{"User-Agent": "opencode"}, false},
 		{"/v1/models", vibe, false},
 		{"/v1/models", claudeCode, false},
 		{"/v1/models", map[string]string{"User-Agent": testAntigravityCLIUA}, false},

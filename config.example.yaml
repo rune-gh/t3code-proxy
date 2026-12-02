@@ -420,6 +420,12 @@ requests:
 
 # Client-facing compatibility settings apply to both OAuth and API-key routes.
 client:
+  # Optional OpenCode allowlist. Keys are /provider route names, values are picker labels.
+  # With this section enabled, OpenCode uses scoped routes and its own free models.
+  # opencode:
+  #   providers:
+  #     mistral: Mistral API
+  #     mistral-vibe: Mistral Vibe
   codex:
     # When false (default), only models that natively declare freeform apply_patch advertise it.
     # When true, non-template and bridged models supported by every routing executor also advertise "freeform".

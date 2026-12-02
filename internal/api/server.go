@@ -275,7 +275,7 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 
 	// Home heartbeat gate: when home is enabled, block all endpoints with 503 until the
 	// subscribe-config heartbeat connection is healthy.
-	engine.Use(subscriptionClientMiddleware)
+	engine.Use(s.subscriptionClientMiddleware)
 	engine.Use(s.homeHeartbeatMiddleware())
 	engine.Use(s.exampleAPIKeySafeModeMiddleware())
 
@@ -536,13 +536,21 @@ func (s *Server) Stop(ctx context.Context) error {
 // reservations: the standalone Antigravity CLI may use the Google Antigravity logins,
 // OpenCode the credentials reserved for it, and everyone else no reserved credential.
 // The Claude handler upgrades a verified Claude Code request to the Claude subscriptions.
-func subscriptionClientMiddleware(c *gin.Context) {
+func (s *Server) subscriptionClientMiddleware(c *gin.Context) {
 	client := ""
 	switch {
 	case antigravitycli.IsAntigravityCLIUserAgent(c.GetHeader("User-Agent")):
 		client = registry.ReservedForAntigravityCLI
 	case isOpenCodeRequest(c.Request):
 		client = registry.ReservedForOpenCode
+	}
+	// A bare OpenCode user agent is subject to the route restriction, but does
+	// not establish eligibility for reserved credentials.
+	if client == registry.ReservedForOpenCode || strings.EqualFold(strings.TrimSpace(c.Request.UserAgent()), "opencode") {
+		if policy := s.getConfig().Client.OpenCode; policy != nil && !openCodeRouteAllowed(c, policy) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "OpenCode requires an allowed provider-scoped route"})
+			return
+		}
 	}
 	c.Request = c.Request.WithContext(auth.WithSubscriptionClient(c.Request.Context(), client))
 }
