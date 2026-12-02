@@ -35,6 +35,9 @@ type Window struct {
 	modelScope []string
 	// estimated marks a used percent the payload did not state.
 	estimated bool
+	// denied marks a reading whose payload said requests are refused, which
+	// can come from a limit the parsed windows do not show.
+	denied bool
 }
 
 var errEmptyPayload = errors.New("empty or invalid usage payload")
@@ -221,7 +224,7 @@ func ParseCodexUsage(body []byte, now time.Time) (map[string]Window, string, err
 				reset = &ms
 			}
 		}
-		windows[id] = Window{UsedPercent: used, ResetsAt: reset, PeriodHours: seconds / 3600, estimated: estimated}
+		windows[id] = Window{UsedPercent: used, ResetsAt: reset, PeriodHours: seconds / 3600, estimated: estimated, denied: limitReached}
 	}
 	return windows, plan, nil
 }

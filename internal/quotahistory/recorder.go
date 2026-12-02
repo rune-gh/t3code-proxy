@@ -81,6 +81,9 @@ type Deps struct {
 	FetchPlugin func(context.Context, *coreauth.Auth) ([]byte, error)
 	// Label returns the display label of a credential (optional).
 	Label func(*coreauth.Auth) string
+	// RecoverQuota clears the account's quota cooldown after a poll observed
+	// at the given time showed allowance left in every window (optional).
+	RecoverQuota func(context.Context, *coreauth.Auth, time.Time)
 }
 
 // Account describes one tracked credential.
@@ -442,7 +445,29 @@ func (r *Recorder) sample(ctx context.Context, auth *coreauth.Auth) record {
 	if providerOf(auth) == "claude" {
 		coreauth.ObserveScopedWeeklyWindows(auth.ID, time.UnixMilli(rec.T), scopedWeeklyWindows(windows))
 	}
+	if r.deps.RecoverQuota != nil && showsAllowance(auth, windows) {
+		r.deps.RecoverQuota(ctx, auth, time.UnixMilli(rec.T))
+	}
 	return rec
+}
+
+// showsAllowance reports whether a Claude or Codex reading has allowance left
+// in every window it reported, including windows routing does not use. Their
+// usage endpoints report the same allowance that the quota rejection
+// enforced, so an early renewal shows up here first.
+func showsAllowance(auth *coreauth.Auth, windows map[string]Window) bool {
+	if provider := providerOf(auth); provider != "claude" && provider != "codex" {
+		return false
+	}
+	if len(windows) == 0 {
+		return false
+	}
+	for _, window := range windows {
+		if window.UsedPercent >= 100 || window.denied {
+			return false
+		}
+	}
+	return true
 }
 
 // publishRouting hands routing the plan and 5-hour reading of one account, so

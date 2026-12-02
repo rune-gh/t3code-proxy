@@ -1059,9 +1059,77 @@ func dedupeStrings(values []string) []string {
 
 // ResetQuota clears quota/cooldown state for an auth and resumes registry routing.
 func (m *Manager) ResetQuota(ctx context.Context, authID string) (*Auth, []string, error) {
+	return m.resetQuota(ctx, authID, time.Time{})
+}
+
+// RecoverQuotaFromUsage clears an account's quota cooldown when a usage poll
+// observed at observedAt shows allowance left in every window. Providers can
+// renew a window before the reset time sent with the rejection, and no request
+// reaches a cooling account to notice it. Only quota cooldowns recorded at or
+// before observedAt are cleared; other model cooldowns stay. It returns nil
+// when there was nothing to recover.
+func (m *Manager) RecoverQuotaFromUsage(ctx context.Context, authID string, observedAt time.Time) (*Auth, []string, error) {
+	if observedAt.IsZero() {
+		return nil, nil, nil
+	}
+	return m.resetQuota(ctx, authID, observedAt)
+}
+
+// isQuotaReason reports whether a quota state records a usage quota, not
+// another block such as a Cloudflare challenge.
+func isQuotaReason(quota QuotaState) bool {
+	return quota.Exceeded && (quota.Reason == "quota" || quota.Reason == "credential_quota")
+}
+
+// hasActiveQuota reports whether a usage quota is still in force; a lapsed one
+// left in the fields does not explain a live cooldown.
+func hasActiveQuota(quota QuotaState, now time.Time) bool {
+	return isQuotaReason(quota) && (quota.NextRecoverAt.IsZero() || quota.NextRecoverAt.After(now))
+}
+
+// isQuotaModelCooldown reports whether a model state carries a quota cooldown,
+// its own or one propagated from the credential.
+func isQuotaModelCooldown(state *ModelState, now time.Time) bool {
+	return state != nil && (hasActiveQuota(state.Quota, now) || state.credentialQuotaShadow != nil || state.credentialQuotaPropagated)
+}
+
+// quotaCooldownRecoverable reports whether auth has an active quota cooldown
+// and none recorded after observedAt, which a usage poll at observedAt could not see.
+func quotaCooldownRecoverable(auth *Auth, observedAt, now time.Time) bool {
+	// A credential quota recorded without a model key only touches the account.
+	// It blocks every model, so no later traffic moves this timestamp; an
+	// account quota aggregated from model states is judged by those states.
+	if auth.Quota.Reason == "credential_quota" && hasActiveQuota(auth.Quota, now) && auth.UpdatedAt.After(observedAt) {
+		return false
+	}
+	active, hasStates := false, false
+	for _, state := range auth.ModelStates {
+		if state == nil {
+			continue
+		}
+		hasStates = true
+		if !isQuotaModelCooldown(state, now) || !isModelStateActiveCooldown(state, now) {
+			continue
+		}
+		if state.UpdatedAt.After(observedAt) {
+			return false
+		}
+		active = true
+	}
+	if !hasStates {
+		return isQuotaReason(auth.Quota) && auth.Quota.NextRecoverAt.After(now)
+	}
+	// With model states, the account-level quota is aggregated from them.
+	return active
+}
+
+// resetQuota clears quota cooldowns. A zero recoverObservedAt is a manual reset
+// of every cooldown; otherwise it recovers quota cooldowns from a usage poll.
+func (m *Manager) resetQuota(ctx context.Context, authID string, recoverObservedAt time.Time) (*Auth, []string, error) {
 	if m == nil {
 		return nil, nil, nil
 	}
+	recovering := !recoverObservedAt.IsZero()
 	authID = strings.TrimSpace(authID)
 	if authID == "" {
 		return nil, nil, fmt.Errorf("auth id is required")
@@ -1081,11 +1149,18 @@ func (m *Manager) ResetQuota(ctx context.Context, authID string) (*Auth, []strin
 		m.mu.Unlock()
 		return nil, nil, nil
 	}
-	// A manual reset also drops recorded "spent" readings, so routing does not
-	// keep avoiding the account until the next poll.
-	ForgetQuotaWindows(authID)
-	ForgetScopedWeeklyWindows(authID)
-	ForgetShortWindowUsage(authID)
+	if recovering && !quotaCooldownRecoverable(auth, recoverObservedAt, now) {
+		m.mu.Unlock()
+		return nil, nil, nil
+	}
+	if !recovering {
+		// A manual reset also drops recorded "spent" readings, so routing does not
+		// keep avoiding the account until the next poll. A recovery keeps the
+		// fresh reading that showed the allowance.
+		ForgetQuotaWindows(authID)
+		ForgetScopedWeeklyWindows(authID)
+		ForgetShortWindowUsage(authID)
+	}
 
 	var cooldownRecordsBefore []CooldownStateRecord
 	trackCooldownState := m.cooldownStore != nil
@@ -1093,24 +1168,45 @@ func (m *Manager) ResetQuota(ctx context.Context, authID string) (*Auth, []strin
 		cooldownRecordsBefore = m.cooldownStateRecordsForAuthLocked(auth, now)
 	}
 
+	// A recovery leaves model states without a quota cooldown as they are,
+	// including other cooldowns such as a model the account rejects.
+	kept := make(map[string]*ModelState)
 	for modelKey, state := range auth.ModelStates {
 		if strings.TrimSpace(modelKey) == "" {
 			continue
+		}
+		if recovering {
+			if state == nil {
+				continue
+			}
+			if !isQuotaModelCooldown(state, now) {
+				kept[modelKey] = state.Clone()
+				continue
+			}
+			// A credential quota wrapped over the model's own failure: drop
+			// the quota layer and reinstate the failure beneath it.
+			if shadow := state.credentialQuotaShadow; shadow != nil && !hasActiveQuota(shadow.Quota, now) && isModelStateActiveCooldown(shadow, now) {
+				independent := shadow.cloneShallow()
+				independent.credentialQuotaShadow = nil
+				independent.credentialQuotaPropagated = false
+				kept[modelKey] = independent
+				continue
+			}
 		}
 		models = append(models, modelKey)
 		if state != nil {
 			resetModelState(state, now)
 		}
 	}
-	if clearCooldownStateForAuth(auth, now) {
-		if len(models) == 0 {
-			models = append(models, registeredModels...)
-		}
-	} else if len(auth.ModelStates) > 0 {
+	cleared := clearCooldownStateForAuth(auth, now)
+	for modelKey, state := range kept {
+		auth.ModelStates[modelKey] = state
+	}
+	if (!cleared || len(kept) > 0) && len(auth.ModelStates) > 0 {
 		updateAggregatedAvailability(auth, now)
 	}
 
-	if len(models) == 0 {
+	if len(models) == 0 && len(kept) == 0 {
 		models = append(models, registeredModels...)
 	}
 	models = dedupeStrings(models)

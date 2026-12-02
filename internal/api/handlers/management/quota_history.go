@@ -43,6 +43,7 @@ func (h *Handler) quotaHistoryRecorder() *quotahistory.Recorder {
 			PluginProviders: h.quotaHistoryPluginProviders,
 			FetchPlugin:     h.quotaHistoryPlugin,
 			Label:           authEmail,
+			RecoverQuota:    h.quotaHistoryRecover,
 		})
 	})
 	return h.quotaHistory.rec
@@ -83,6 +84,26 @@ func (h *Handler) quotaHistoryAuths() []*coreauth.Auth {
 		return nil
 	}
 	return manager.List()
+}
+
+// quotaHistoryRecover clears a quota cooldown that a usage poll showed has
+// renewed early. It only changes the hub's routing state.
+func (h *Handler) quotaHistoryRecover(ctx context.Context, auth *coreauth.Auth, observedAt time.Time) {
+	h.mu.Lock()
+	manager := h.authManager
+	h.mu.Unlock()
+	if manager == nil || auth == nil {
+		return
+	}
+	// The poll's deadline may be nearly spent; persisting must still finish.
+	updated, models, errRecover := manager.RecoverQuotaFromUsage(context.WithoutCancel(ctx), auth.ID, observedAt)
+	if errRecover != nil {
+		log.WithError(errRecover).Warnf("quota-history: clear renewed quota cooldown for %s auth %s", auth.Provider, auth.Index)
+		return
+	}
+	if updated != nil {
+		log.Infof("quota-history: %s auth %s has allowance again; cleared its quota cooldown for %d models", auth.Provider, auth.Index, len(models))
+	}
 }
 
 // quotaHistoryDo sends one request with the credential's token, using the same
