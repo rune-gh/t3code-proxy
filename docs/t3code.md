@@ -173,22 +173,25 @@ To give OpenCode just the two Mistral budgets and OpenCode's free models, config
 client:
   opencode:
     providers:
-      mistral: Mistral API
-      mistral-vibe: Mistral Vibe
+      mistral: Mistral $15
+      mistral-vibe: Mistral $150
 ```
 
 The keys match the names in `/provider/<name>/v1`. The catalog then lists each allowed
-provider under its own label and scoped URL, and includes only explicitly free, zero-priced
-OpenCode offerings. An empty `providers: {}` allows only those free offerings. The hub
-returns HTTP 403 when a recognized OpenCode client uses the general API or another provider.
-It identifies the client by its OpenCode headers. A shared hub key still grants its normal
-access to other clients.
+provider under its own short label (trailing parenthetical notes are stripped) and scoped URL,
+and includes only explicitly free, zero-priced OpenCode offerings under the `OpenCode` provider
+name (which T3 Code displays with no sub-provider label). An empty `providers: {}` allows only
+those free offerings. The hub returns HTTP 403 when a recognized OpenCode client uses the
+general API or another provider. It identifies the client by its OpenCode headers. A shared hub
+key still grants its normal access to other clients.
 
 For OpenCode profiles with locally configured providers, remove any general hub provider
 and its `provider.use` allowance from each active config, including `OPENCODE_CONFIG_DIR`.
 Check any scheduled catalog refresh for writes that could recreate it. Keep the two scoped
-Mistral base URLs, set their provider names to the labels above, then run `opencode reload`
-and check `opencode models` in the same profile as T3 Code.
+Mistral base URLs, set their provider names to `Mistral $15` and `Mistral $150` (without
+parenthetical notes or redundant suffixes on model display names), leave the `opencode`
+provider unlabelled, then run `opencode reload` and check `opencode models` in the same
+profile as T3 Code.
 
 The standalone hub reserves its Claude subscription credentials for Claude Code and its Google
 Antigravity logins for the Antigravity CLI. OpenCode lists a model when an eligible credential
