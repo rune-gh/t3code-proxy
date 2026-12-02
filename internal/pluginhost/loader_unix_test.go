@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/rune-oai/t3code-proxy/internal/config"
@@ -462,18 +463,32 @@ func TestUnixPluginProbeDoesNotBlockOnInheritedStdioGrandchild(t *testing.T) {
 	pluginPath := filepath.Join(dir, "grandchild"+testPluginLibraryExtension())
 	buildReloadTestPlugin(t, 7, pluginPath)
 
-	pidFile := filepath.Join(dir, "grandchild.pid")
-	t.Setenv("CLIPROXY_TEST_GRANDCHILD_PID_FILE", pidFile)
-	t.Cleanup(func() {
-		raw, errRead := os.ReadFile(pidFile)
-		if errRead != nil {
-			return
+	lockFile := func(env string) *os.File {
+		t.Helper()
+		f, err := os.CreateTemp(dir, "lock-*")
+		if err != nil {
+			t.Fatal(err)
 		}
-		pid, errParse := strconv.Atoi(strings.TrimSpace(string(raw)))
-		if errParse == nil && pid > 0 {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Cleanup(func() {
+			if err := f.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		t.Setenv(env, f.Name())
+		return f
+	}
+	release := lockFile("CLIPROXY_TEST_GRANDCHILD_RELEASE")
+	alive := lockFile("CLIPROXY_TEST_GRANDCHILD_ALIVE")
+	flock := func(f *os.File, op int) error {
+		for {
+			if err := syscall.Flock(int(f.Fd()), op); err != syscall.EINTR {
+				return err
+			}
 		}
-	})
+	}
+	if err := flock(release, syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
 
 	file := pluginFile{ID: "grandchild", Path: pluginPath, Version: "7"}
 	loadPath, errShadow := shadowCopyPlugin(file)
@@ -486,16 +501,33 @@ func TestUnixPluginProbeDoesNotBlockOnInheritedStdioGrandchild(t *testing.T) {
 	cacheKey := filepath.Base(loadPath)
 	probedPluginShadows.Delete(cacheKey)
 
-	if errProbe := probePluginLibrary(file.Path, loadPath); errProbe != nil {
-		t.Fatalf("probePluginLibrary() error = %v, want nil without blocking on grandchild stdio", errProbe)
+	done := make(chan struct{})
+	var errProbe error
+	go func() {
+		errProbe = probePluginLibrary(file.Path, loadPath)
+		close(done)
+	}()
+	defer func() {
+		if err := flock(release, syscall.LOCK_UN); err != nil {
+			t.Error(err)
+			return
+		}
+		<-done
+		// The child's exit releases its lock and closes its inherited stderr.
+		if err := flock(alive, syscall.LOCK_SH); err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-done:
+		if errProbe != nil {
+			t.Fatalf("probePluginLibrary() error = %v, want nil without blocking on grandchild stdio", errProbe)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("probe did not return while the grandchild held stderr open")
 	}
-	raw, errRead := os.ReadFile(pidFile)
-	if errRead != nil {
-		t.Fatalf("ReadFile(%s) error = %v, want grandchild pid recorded", pidFile, errRead)
-	}
-	pid, errParse := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if errParse != nil || pid <= 0 {
-		t.Fatalf("grandchild pid = %q (%v), want positive pid", string(raw), errParse)
+	if err := flock(alive, syscall.LOCK_SH|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
+		t.Fatalf("grandchild lock after probe returned = %v, want EWOULDBLOCK while stderr is still open", err)
 	}
 }
 
