@@ -652,6 +652,11 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 			helps.RecordAPIWebsocketRequest(capture.Context(turnCtx), e.cfg, helps.UpstreamRequestLog{
 				URL: initial.wsURL, Method: "WEBSOCKET", Body: payload, Provider: e.Identifier(), AuthID: auth.ID,
 			})
+			// A create on an idle socket starts a fresh idle window; an in-flight
+			// silent upstream is not extended by outbound writes.
+			if !sess.hasActiveTurn(conn) {
+				extendCodexWebsocketReadDeadline(conn)
+			}
 			if errWrite := writeCodexWebsocketMessage(sess, conn, payload); errWrite != nil {
 				fail(mapCodexWebsocketWriteError(sess, conn, errWrite))
 				return false
@@ -785,6 +790,9 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 					helps.RecordAPIWebsocketRequest(steerArchive.Context(steerCtx), e.cfg, helps.UpstreamRequestLog{
 						URL: initial.wsURL, Method: "WEBSOCKET", Body: payload, Provider: e.Identifier(), AuthID: auth.ID,
 					})
+					if !sess.hasActiveTurn(conn) {
+						extendCodexWebsocketReadDeadline(conn)
+					}
 					if errWrite := writeCodexWebsocketMessage(sess, conn, payload); errWrite != nil {
 						fail(mapCodexWebsocketWriteError(sess, conn, errWrite))
 						return
