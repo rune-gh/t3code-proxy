@@ -267,6 +267,8 @@ func (p *sessionAffinityPersistence) flush() {
 			ttl := expiresAt.Sub(p.now())
 			if ttl > 0 {
 				_, errWrite = client.KVSet(context.Background(), affinitySnapshotKey, doc.Bytes(), kvstore.KVSetOptions{PX: ttl})
+			} else {
+				_, errWrite = client.KVDel(context.Background(), affinitySnapshotKey)
 			}
 		}
 	}

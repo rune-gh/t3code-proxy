@@ -30,8 +30,11 @@ func (a *Applier) Apply(body []byte, config thinking.ThinkingConfig, modelInfo *
 	if len(body) == 0 || !ojson.ValidBytes(body) {
 		body = []byte("{}")
 	}
-	result, _ := ojson.SetBytes(body, "reasoning.effort", effort)
-	return result, nil
+	doc := ojson.NewDoc(body)
+	if errSet := doc.Set("reasoning.effort", effort); errSet != nil {
+		return body, nil
+	}
+	return doc.Bytes(), nil
 }
 
 // ApplyDoc applies thinking configuration onto doc in place.

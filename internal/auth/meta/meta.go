@@ -199,17 +199,32 @@ func (ts *MetaTokenStorage) SaveTokenToFile(authFilePath string) error {
 	if err != nil {
 		return fmt.Errorf("meta token storage: create token file: %w", err)
 	}
-	defer func() { _ = os.Remove(file.Name()) }()
+	tmpPath := file.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if errChmod := file.Chmod(0o600); errChmod != nil {
+		_ = file.Close()
+		return fmt.Errorf("meta token storage: chmod token file: %w", errChmod)
+	}
 	if _, errWrite := file.Write(append(raw, '\n')); errWrite != nil {
 		_ = file.Close()
 		return fmt.Errorf("meta token storage: write token file: %w", errWrite)
 	}
+	if errSync := file.Sync(); errSync != nil {
+		_ = file.Close()
+		return fmt.Errorf("meta token storage: sync token file: %w", errSync)
+	}
 	if errClose := file.Close(); errClose != nil {
 		return fmt.Errorf("meta token storage: close token file: %w", errClose)
 	}
-	if errRename := os.Rename(file.Name(), authFilePath); errRename != nil {
+	if errRename := os.Rename(tmpPath, authFilePath); errRename != nil {
 		return fmt.Errorf("meta token storage: replace token file: %w", errRename)
 	}
+	cleanupTmp = false
 
 	return nil
 }

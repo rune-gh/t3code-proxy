@@ -71,6 +71,12 @@ func (s *PostgresStore) ensureRefreshSchema(ctx context.Context) error {
 }
 
 func (s *PostgresStore) RefreshRead(ctx context.Context, key string) ([]byte, error) {
+	if s == nil || s.db == nil {
+		return nil, fmt.Errorf("postgres refresh journal is unavailable")
+	}
+	if errSchema := s.ensureRefreshSchema(ctx); errSchema != nil {
+		return nil, errSchema
+	}
 	var receipt []byte
 	errRead := s.db.QueryRowContext(ctx, "SELECT receipt FROM "+s.refreshTable()+" WHERE id = $1", key).Scan(&receipt)
 	if errors.Is(errRead, sql.ErrNoRows) {
@@ -83,6 +89,12 @@ func (s *PostgresStore) RefreshRead(ctx context.Context, key string) ([]byte, er
 }
 
 func (s *PostgresStore) RefreshComplete(ctx context.Context, key string, receipt []byte) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("postgres refresh journal is unavailable")
+	}
+	if errSchema := s.ensureRefreshSchema(ctx); errSchema != nil {
+		return errSchema
+	}
 	s.refreshClaims.Delete(key)
 	result, errUpdate := s.db.ExecContext(ctx, "UPDATE "+s.refreshTable()+" SET receipt = $2 WHERE id = $1 AND receipt IS NULL", key, receipt)
 	if errUpdate != nil {

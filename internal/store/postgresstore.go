@@ -95,6 +95,9 @@ func NewPostgresStore(ctx context.Context, cfg PostgresStoreConfig) (*PostgresSt
 	if err != nil {
 		return nil, fmt.Errorf("postgres store: open database connection: %w", err)
 	}
+	db.SetMaxOpenConns(16)
+	db.SetMaxIdleConns(8)
+	db.SetConnMaxLifetime(30 * time.Minute)
 	if err = db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("postgres store: ping database: %w", err)
@@ -232,6 +235,11 @@ func (s *PostgresStore) Save(ctx context.Context, auth *cliproxyauth.Auth) (stri
 	// Runtime updates must not recreate a disabled credential whose source file
 	// was deliberately removed. Login and migration callers explicitly mark the
 	// save when creating a missing disabled credential is intentional.
+	relID, err := s.relativeAuthID(path)
+	if err != nil {
+		return "", err
+	}
+
 	if auth.Disabled && !cliproxyauth.HasAuthCreationIntent(ctx) {
 		if _, statErr := os.Stat(path); errors.Is(statErr, fs.ErrNotExist) {
 			return "", nil
@@ -275,12 +283,8 @@ func (s *PostgresStore) Save(ctx context.Context, auth *cliproxyauth.Auth) (stri
 				return "", fmt.Errorf("postgres store: read existing metadata: %w", errRead)
 			}
 			if !contentsMatch {
-				tmp := path + ".tmp"
-				if errWrite := os.WriteFile(tmp, raw, 0o600); errWrite != nil {
-					return "", fmt.Errorf("postgres store: write temp auth file: %w", errWrite)
-				}
-				if errRename := os.Rename(tmp, path); errRename != nil {
-					return "", fmt.Errorf("postgres store: rename auth file: %w", errRename)
+				if errWrite := misc.WriteFileAtomic(path, raw, 0o600); errWrite != nil {
+					return "", fmt.Errorf("postgres store: write auth file: %w", errWrite)
 				}
 			}
 		default:
@@ -298,10 +302,6 @@ func (s *PostgresStore) Save(ctx context.Context, auth *cliproxyauth.Auth) (stri
 		auth.FileName = auth.ID
 	}
 
-	relID, err := s.relativeAuthID(path)
-	if err != nil {
-		return "", err
-	}
 	if err = s.upsertAuthRecord(ctx, relID, path); err != nil {
 		return "", err
 	}
@@ -390,16 +390,16 @@ func (s *PostgresStore) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	relID, err := s.relativeAuthID(path)
+	if err != nil {
+		return err
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if err = os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("postgres store: delete auth file: %w", err)
-	}
-	relID, err := s.relativeAuthID(path)
-	if err != nil {
-		return err
 	}
 	return s.deleteAuthRecord(ctx, relID)
 }
@@ -643,10 +643,14 @@ func (s *PostgresStore) resolveAuthPath(auth *cliproxyauth.Auth) (string, error)
 }
 
 func (s *PostgresStore) resolveDeletePath(id string) (string, error) {
-	if strings.ContainsRune(id, os.PathSeparator) || filepath.IsAbs(id) {
-		return id, nil
+	if filepath.IsAbs(id) {
+		return filepath.Clean(id), nil
 	}
 	return filepath.Join(s.authDir, filepath.FromSlash(id)), nil
+}
+
+func isOutsideManagedDir(rel string) bool {
+	return rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel)
 }
 
 func (s *PostgresStore) relativeAuthID(path string) (string, error) {
@@ -654,14 +658,14 @@ func (s *PostgresStore) relativeAuthID(path string) (string, error) {
 		return "", fmt.Errorf("postgres store: store not initialized")
 	}
 	if !filepath.IsAbs(path) {
-		path = filepath.Join(s.authDir, path)
+		path = filepath.Join(s.authDir, filepath.FromSlash(path))
 	}
 	clean := filepath.Clean(path)
 	rel, err := filepath.Rel(s.authDir, clean)
 	if err != nil {
 		return "", fmt.Errorf("postgres store: compute relative path: %w", err)
 	}
-	if strings.HasPrefix(rel, "..") {
+	if isOutsideManagedDir(rel) {
 		return "", fmt.Errorf("postgres store: path %s outside managed directory", path)
 	}
 	return filepath.ToSlash(rel), nil
@@ -672,7 +676,7 @@ func (s *PostgresStore) absoluteAuthPath(id string) (string, error) {
 		return "", fmt.Errorf("postgres store: store not initialized")
 	}
 	clean := filepath.Clean(filepath.FromSlash(id))
-	if strings.HasPrefix(clean, "..") {
+	if isOutsideManagedDir(clean) {
 		return "", fmt.Errorf("postgres store: invalid auth identifier %s", id)
 	}
 	path := filepath.Join(s.authDir, clean)
@@ -680,7 +684,7 @@ func (s *PostgresStore) absoluteAuthPath(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if strings.HasPrefix(rel, "..") {
+	if isOutsideManagedDir(rel) {
 		return "", fmt.Errorf("postgres store: resolved auth path escapes auth directory")
 	}
 	return path, nil

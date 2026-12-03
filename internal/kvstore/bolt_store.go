@@ -87,6 +87,8 @@ func WithSweepBatchSize(batchSize int) BoltStoreOption {
 
 // BoltStore implements KVClient backed by a local bbolt database file.
 type BoltStore struct {
+	dbMu              sync.RWMutex
+	closed            bool
 	db                *bbolt.DB
 	path              string
 	nowFunc           func() time.Time
@@ -171,6 +173,9 @@ func (s *BoltStore) Close() error {
 	s.closeOnce.Do(func() {
 		close(s.stopCh)
 		<-s.doneCh
+		s.dbMu.Lock()
+		defer s.dbMu.Unlock()
+		s.closed = true
 		if s.db != nil {
 			s.closeErr = s.db.Close()
 		}
@@ -186,12 +191,22 @@ func (s *BoltStore) now() time.Time {
 }
 
 func (s *BoltStore) view(fn func(tx *bbolt.Tx, now time.Time) error) error {
+	s.dbMu.RLock()
+	defer s.dbMu.RUnlock()
+	if s.closed || s.db == nil {
+		return errStoreClosed
+	}
 	return s.db.View(func(tx *bbolt.Tx) error {
 		return fn(tx, s.now())
 	})
 }
 
 func (s *BoltStore) update(fn func(tx *bbolt.Tx, now time.Time) error) error {
+	s.dbMu.RLock()
+	defer s.dbMu.RUnlock()
+	if s.closed || s.db == nil {
+		return errStoreClosed
+	}
 	runner := s.db.Update
 	if s.runUpdate != nil {
 		runner = s.runUpdate
@@ -332,26 +347,28 @@ func (s *BoltStore) KVSet(ctx context.Context, key string, value []byte, opts KV
 		if b == nil {
 			return fmt.Errorf("kvstore: bucket not found")
 		}
-		var exists bool
-		if raw := b.Get(keyBytes); raw != nil {
-			_, _, expired, errDecode := decodeEnvelope(raw, nowNano)
-			if errDecode != nil {
-				return errDecode
-			}
-			if expired {
-				if errDel := b.Delete(keyBytes); errDel != nil {
-					return errDel
+		if opts.NX || opts.XX {
+			var exists bool
+			if raw := b.Get(keyBytes); raw != nil {
+				_, _, expired, errDecode := decodeEnvelope(raw, nowNano)
+				if errDecode != nil {
+					return errDecode
 				}
-				exists = false
-			} else {
-				exists = true
+				if expired {
+					if errDel := b.Delete(keyBytes); errDel != nil {
+						return errDel
+					}
+					exists = false
+				} else {
+					exists = true
+				}
 			}
-		}
-		if opts.NX && exists {
-			return nil
-		}
-		if opts.XX && !exists {
-			return nil
+			if opts.NX && exists {
+				return nil
+			}
+			if opts.XX && !exists {
+				return nil
+			}
 		}
 		if errPut := b.Put(keyBytes, encodeEnvelope(value, expiresAt)); errPut != nil {
 			return errPut

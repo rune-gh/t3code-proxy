@@ -6,6 +6,7 @@ package quotahistory
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -116,10 +117,18 @@ func parseDuration(raw string) (time.Duration, bool) {
 	}
 	if days, found := strings.CutSuffix(raw, "d"); found {
 		n, errParse := strconv.ParseFloat(days, 64)
-		if errParse != nil || n <= 0 {
+		if errParse != nil || math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 {
 			return 0, false
 		}
-		return time.Duration(n * float64(24*time.Hour)), true
+		const maxDays = float64(math.MaxInt64) / float64(24*time.Hour)
+		if n >= maxDays {
+			return 0, false
+		}
+		d := time.Duration(n * float64(24*time.Hour))
+		if d <= 0 {
+			return 0, false
+		}
+		return d, true
 	}
 	d, errParse := time.ParseDuration(raw)
 	if errParse != nil || d <= 0 {

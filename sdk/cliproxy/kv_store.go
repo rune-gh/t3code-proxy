@@ -24,7 +24,13 @@ func (s *Service) applyKVStoreConfig(cfg *config.Config) {
 		}
 		return
 	}
-	if errConfigure := kvstore.ConfigureLocal(true, cfg.EffectiveKVStorePath()); errConfigure == nil && s.coreManager != nil {
+	if errConfigure := kvstore.ConfigureLocal(true, cfg.EffectiveKVStorePath()); errConfigure != nil {
+		if s.coreManager != nil {
+			s.coreManager.SetSessionAffinityPersistenceEnabled(false)
+		}
+		return
+	}
+	if s.coreManager != nil {
 		s.coreManager.SetSessionAffinityPersistenceEnabled(true)
 	}
 }
