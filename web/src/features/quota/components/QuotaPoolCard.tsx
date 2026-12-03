@@ -1,7 +1,8 @@
 /**
- * One provider's pooled quota: a section with the window picker, a panel
- * holding the headline, projection stats, chart and legend, then the
- * per-account table. All numbers come from the pure pool model (poolModel.ts).
+ * One provider's pooled quota: a section holding the headline (or, with
+ * several windows, one stats row per window), the chart with one coloured
+ * line per window, the legend, then the per-account table. All numbers come
+ * from the pure pool model (poolModel.ts).
  *
  * Pools are capacity-weighted by plan and read in percent of the heaviest plan
  * in the pool: with a Max 5x and a Pro account, Max 5x is 100% and Pro 20%, so
@@ -27,8 +28,6 @@ import { IconSlidersHorizontal } from '@/components/ui/icons';
 import { Section } from '@/components/ui/Section';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Stat } from '@/components/ui/Stat';
-import { Select } from '@/components/ui/Select';
-import { SegmentedControl } from '@/components/ui/Tabs';
 import type { QuotaHistory } from '@/services/api';
 import type { ResolvedTheme } from '@/types';
 import { getAuthFileIcon, getTypeColor, getTypeLabel } from '@/features/authFiles/constants';
@@ -39,24 +38,23 @@ import {
   type FutureUsage,
   type PlanWeights,
   type PoolProvider,
+  type PoolView,
   type PoolWindowChoice,
 } from '../poolModel';
 import { formatDuration, formatMonthDay, formatWeekdayTime, POOL_UNITS } from '../poolFormat';
 import { formatPlanName, formatWeight, planKey } from '../poolPrefs';
-import { groupWindowChoices, windowLabel } from '../poolWindowLabels';
+import { windowLabel } from '../poolWindowLabels';
 import type { PlanWeightsMode } from '../hooks/usePlanWeights';
-import { PoolChart, type PoolChartMode } from './PoolChart';
+import { PoolChart, type PoolChartSeries } from './PoolChart';
 import styles from './QuotaPoolCard.module.scss';
 
 export interface QuotaPoolCardProps {
   provider: PoolProvider;
   history: QuotaHistory;
-  window: PoolWindowChoice;
-  /** Choices for the window picker; hidden when there is only one. */
-  windowChoices: readonly PoolWindowChoice[];
+  /** Windows drawn as lines, the provider's main window first. */
+  windows: readonly PoolWindowChoice[];
   /** Names the provider gives its own windows, by window key. */
   windowLabels?: Record<string, string>;
-  onWindowChange: (window: PoolWindowChoice) => void;
   /** Effective plan weights (plan → weight). */
   weights: PlanWeights;
   /** Hub defaults per plan; empty when the hub does not report them. */
@@ -68,7 +66,6 @@ export interface QuotaPoolCardProps {
   weightsError?: string;
   /** Save edits: a weight, or null to go back to the default. Rejects on failure. */
   onSaveWeights: (changes: Record<string, number | null>) => Promise<void>;
-  mode: PoolChartMode;
   showAccounts: boolean;
   spanStart: number;
   spanEnd: number;
@@ -84,8 +81,8 @@ export interface QuotaPoolCardProps {
   /** Newest recorded reading; null hides the line (live-only view). */
   lastReadAt?: number | null;
   stale?: boolean;
-  /** A line under the headline, e.g. money spent in a window with a budget. */
-  headlineHint?: string;
+  /** A line under a window's figure, e.g. money spent in a window with a budget. */
+  headlineHint?: (window: PoolWindowChoice) => string | undefined;
   /** Codex: banked resets over all accounts; null while unknown. */
   bankedResets?: number | null;
   /** Per-account table. */
@@ -96,8 +93,11 @@ export interface QuotaPoolCardProps {
   reading?: boolean;
 }
 
-/** More window choices than this switch the picker to a menu so it fits narrow screens. */
-const MAX_SEGMENTED_WINDOWS = 3;
+/** Line colour by position: the provider colour first, then the panel's series palette. */
+const seriesColor = (index: number) =>
+  index === 0 ? 'var(--pool-color)' : `var(--pool-series-${Math.min(index, 4)})`;
+
+type StatItem = { key: string; label: string; value: ReactNode };
 
 const formatClock = (ms: number, locale: string) =>
   new Date(ms).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
@@ -106,17 +106,14 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
   const {
     provider,
     history,
-    window: windowChoice,
-    windowChoices,
+    windows,
     windowLabels,
-    onWindowChange,
     weights,
     defaultWeights = {},
     configuredWeights = {},
     weightsMode,
     weightsError = '',
     onSaveWeights,
-    mode,
     showAccounts,
     spanStart,
     spanEnd,
@@ -142,11 +139,12 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
   const [saveError, setSaveError] = useState('');
   const weightsRef = useRef<HTMLDivElement>(null);
 
-  const view = useMemo(
-    () =>
-      buildPoolView(history, {
+  const lines = useMemo(() => {
+    const built = windows.map((window) => ({
+      window,
+      view: buildPoolView(history, {
         provider,
-        window: windowChoice,
+        window,
         weights,
         now,
         spanStart,
@@ -154,18 +152,11 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
         burnWindowHours,
         futureUsage,
       }),
-    [
-      burnWindowHours,
-      futureUsage,
-      history,
-      now,
-      provider,
-      spanEnd,
-      spanStart,
-      weights,
-      windowChoice,
-    ]
-  );
+    }));
+    // A window no account draws on (Fable on a Pro-only pool) gets no line.
+    const drawn = built.filter((line) => line.view.tracks.length > 0);
+    return drawn.length > 0 ? drawn : built.slice(0, 1);
+  }, [burnWindowHours, futureUsage, history, now, provider, spanEnd, spanStart, weights, windows]);
 
   const plans = useMemo(() => {
     const set = new Set<string>();
@@ -176,7 +167,14 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
   }, [history.accounts, provider]);
 
   const units = POOL_UNITS;
-  const single = view.tracks.length === 1;
+  const series: PoolChartSeries[] = lines.map((line, index) => ({
+    key: line.window,
+    label: windowLabel(t, line.window, windowLabels),
+    color: seriesColor(index),
+    view: line.view,
+  }));
+  const primary = series[0];
+  const multi = series.length > 1;
 
   const currentWeight = (plan: string) => weights[plan] ?? defaultWeights[plan] ?? 1;
   const openWeights = () => {
@@ -244,98 +242,81 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
   const providerLabel = getTypeLabel(t, provider);
   const notBy = t('quota_pool.not_by', { date: formatMonthDay(spanEnd, locale) });
 
-  const hasData = view.tracks.length > 0;
-  const firstEmptyValue = view.firstEmpty ? (
-    <>
-      <span className={styles.label} data-sensitive title={view.firstEmpty.label}>
-        {view.firstEmpty.label}
-      </span>{' '}
-      {view.firstEmpty.at <= now
-        ? t('quota_pool.empty_now')
-        : t('quota_pool.in_duration', { duration: formatDuration(view.firstEmpty.at - now) })}
-    </>
-  ) : (
-    notBy
-  );
-
-  const currentWindowLabel = windowLabel(t, windowChoice, windowLabels);
-  // Many scoped windows (Antigravity): a group picker plus short period tabs.
-  const windowGroups = groupWindowChoices(t, windowChoices, windowLabels);
-  const currentItem = windowGroups?.items.find((item) => item.choice === windowChoice);
-  const currentGroup = currentItem?.group ?? windowGroups?.groups[0] ?? '';
-  const groupItems = windowGroups
-    ? windowGroups.items.filter((item) => (item.group ?? '') === currentGroup)
-    : [];
-  const selectGroup = (group: string) => {
-    if (!windowGroups) return;
-    const inGroup = windowGroups.items.filter((item) => (item.group ?? '') === group);
-    // Keep the period the user is looking at when the new group has it.
-    const same = inGroup.find((item) => item.period === currentItem?.period);
-    const next = same ?? inGroup[0];
-    if (next) onWindowChange(next.choice);
-  };
-  const stats: { key: string; label: string; value: ReactNode }[] = [
-    {
-      key: 'pool-empty',
-      label: t(
-        view.burnEstimate.confidence === 'limited'
-          ? 'quota_pool.stat_pool_empty_limited'
-          : 'quota_pool.stat_pool_empty'
-      ),
-      value: !hasData
-        ? '—'
-        : !view.burnEstimate.ready && futureUsage !== 'none'
-          ? t('quota_pool.collecting_data')
-          : view.poolEmptyAt !== null
-            ? formatWeekdayTime(view.poolEmptyAt, locale)
-            : notBy,
-    },
-    {
-      key: 'first-empty',
-      label: t('quota_pool.stat_first_empty'),
-      value: !hasData
-        ? '—'
-        : !view.burnEstimate.ready && futureUsage !== 'none'
-          ? t('quota_pool.collecting_data')
-          : firstEmptyValue,
-    },
-    {
-      key: 'next-reset',
-      label: t('quota_pool.stat_next_reset'),
-      value: view.nextReset
-        ? `${units.signed(view.nextReset.amount)}, ${formatWeekdayTime(view.nextReset.at, locale)}`
-        : '—',
-    },
-    {
-      key: 'burn',
-      label: t(
-        view.burnEstimate.confidence === 'limited'
-          ? 'quota_pool.stat_burn_limited'
-          : 'quota_pool.stat_burn',
-        {
-          hours: Number(view.burnEstimate.windowHours.toFixed(1)),
-        }
-      ),
-      value: !hasData
-        ? '—'
-        : view.burnEstimate.ready
-          ? units.rate(view.burnRate)
-          : t('quota_pool.collecting_data'),
-    },
-  ];
-  // With one account the first account to run dry is the pool itself.
-  if (single)
-    stats.splice(
-      stats.findIndex((stat) => stat.key === 'first-empty'),
-      1
+  const hasData = series.some((line) => line.view.tracks.length > 0);
+  const firstEmptyValue = (view: PoolView): ReactNode =>
+    view.firstEmpty ? (
+      <>
+        <span className={styles.label} data-sensitive title={view.firstEmpty.label}>
+          {view.firstEmpty.label}
+        </span>{' '}
+        {view.firstEmpty.at <= now
+          ? t('quota_pool.empty_now')
+          : t('quota_pool.in_duration', { duration: formatDuration(view.firstEmpty.at - now) })}
+      </>
+    ) : (
+      notBy
     );
-  if (bankedResets !== undefined) {
-    stats.push({
-      key: 'banked',
-      label: t('quota_pool.stat_banked'),
-      value: bankedResets === null ? '—' : String(bankedResets),
-    });
-  }
+
+  // Labels follow the main window; every line uses the same burn window.
+  const limited = primary?.view.burnEstimate.confidence === 'limited';
+  const statsFor = (view: PoolView): StatItem[] => {
+    const hasTracks = view.tracks.length > 0;
+    const collecting = !view.burnEstimate.ready && futureUsage !== 'none';
+    return [
+      {
+        key: 'pool-empty',
+        label: t(limited ? 'quota_pool.stat_pool_empty_limited' : 'quota_pool.stat_pool_empty'),
+        value: !hasTracks
+          ? '—'
+          : collecting
+            ? t('quota_pool.collecting_data')
+            : view.poolEmptyAt !== null
+              ? formatWeekdayTime(view.poolEmptyAt, locale)
+              : notBy,
+      },
+      {
+        key: 'first-empty',
+        label: t('quota_pool.stat_first_empty'),
+        // With one account the first account to run dry is the pool itself.
+        value:
+          view.tracks.length < 2
+            ? '—'
+            : collecting
+              ? t('quota_pool.collecting_data')
+              : firstEmptyValue(view),
+      },
+      {
+        key: 'next-reset',
+        label: t('quota_pool.stat_next_reset'),
+        value: view.nextReset
+          ? `${units.signed(view.nextReset.amount)}, ${formatWeekdayTime(view.nextReset.at, locale)}`
+          : '—',
+      },
+      {
+        key: 'burn',
+        label: t(limited ? 'quota_pool.stat_burn_limited' : 'quota_pool.stat_burn', {
+          hours: Number((primary?.view.burnEstimate.windowHours ?? burnWindowHours).toFixed(1)),
+        }),
+        value: !hasTracks
+          ? '—'
+          : view.burnEstimate.ready
+            ? units.rate(view.burnRate)
+            : t('quota_pool.collecting_data'),
+      },
+    ];
+  };
+  // The first-empty stat only means something when a line pools several accounts.
+  const showFirstEmpty = series.some((line) => line.view.tracks.length > 1);
+  const shownStats = (view: PoolView) =>
+    statsFor(view).filter((stat) => stat.key !== 'first-empty' || showFirstEmpty);
+  const banked: StatItem | null =
+    bankedResets === undefined
+      ? null
+      : {
+          key: 'banked',
+          label: t('quota_pool.stat_banked'),
+          value: bankedResets === null ? '—' : String(bankedResets),
+        };
 
   const description = (
     <span className={styles.meta}>
@@ -351,6 +332,93 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
     </span>
   );
 
+  let summary: ReactNode = null;
+  if (loading) {
+    summary = (
+      <div className={styles.stats}>
+        <Stat
+          size="lg"
+          className={styles.headline}
+          label={t('quota_pool.headline_label', { window: primary?.label ?? '' })}
+          value={<Skeleton width={96} height={32} />}
+        />
+      </div>
+    );
+  } else if (hasData && primary && !multi) {
+    summary = (
+      <div className={styles.stats}>
+        <Stat
+          size="lg"
+          className={styles.headline}
+          label={t('quota_pool.headline_label', { window: primary.label })}
+          value={units.value(primary.view.current)}
+          unit={
+            // One account: "38%" says it all; "of 100%" adds nothing.
+            primary.view.tracks.length === 1
+              ? undefined
+              : t('quota_pool.of_max', { max: units.value(primary.view.max) })
+          }
+          hint={headlineHint?.(primary.key)}
+        />
+        <div className={styles.statRow}>
+          {[...shownStats(primary.view), ...(banked ? [banked] : [])].map((stat) => (
+            <Stat key={stat.key} label={stat.label} value={stat.value} className={styles.stat} />
+          ))}
+        </div>
+      </div>
+    );
+  } else if (hasData && primary) {
+    summary = (
+      <div className={styles.seriesTableWrap}>
+        <table className={styles.seriesTable}>
+          <thead>
+            <tr>
+              <th scope="col">{t('quota_pool.series_window')}</th>
+              <th scope="col">{t('quota_pool.series_left')}</th>
+              {shownStats(primary.view).map((stat) => (
+                <th key={stat.key} scope="col">
+                  {stat.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {series.map((line) => {
+              const hint = headlineHint?.(line.key);
+              return (
+                <tr key={line.key} style={{ '--series-color': line.color } as CSSProperties}>
+                  <th scope="row">
+                    <span className={styles.seriesName}>
+                      <span className={styles.seriesSwatch} aria-hidden="true" />
+                      {line.label}
+                    </span>
+                  </th>
+                  <td>
+                    <span className={styles.seriesValue}>{units.value(line.view.current)}</span>
+                    {line.view.tracks.length > 1 && (
+                      <span className={styles.seriesMax}>
+                        {t('quota_pool.of_max', { max: units.value(line.view.max) })}
+                      </span>
+                    )}
+                    {hint && <span className={styles.seriesHint}>{hint}</span>}
+                  </td>
+                  {shownStats(line.view).map((stat) => (
+                    <td key={stat.key}>{stat.value}</td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {banked && (
+          <div className={styles.statRow}>
+            <Stat label={banked.label} value={banked.value} className={styles.stat} />
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <Section
       className={styles.pool}
@@ -363,55 +431,6 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
       description={description}
       actions={
         <div className={styles.headControls}>
-          {windowGroups ? (
-            <>
-              <Select
-                className={styles.windowSelect}
-                fullWidth={false}
-                size="sm"
-                ariaLabel={t('quota_pool.window_group_label')}
-                value={currentGroup}
-                options={windowGroups.groups.map((group) => ({
-                  value: group,
-                  label: group || t('quota_pool.window_group_account'),
-                }))}
-                onChange={selectGroup}
-              />
-              {groupItems.length > 1 && (
-                <SegmentedControl
-                  ariaLabel={t('quota_pool.window_label')}
-                  size="sm"
-                  items={groupItems.map((item) => ({ value: item.choice, label: item.period }))}
-                  value={windowChoice}
-                  onChange={onWindowChange}
-                />
-              )}
-            </>
-          ) : windowChoices.length > MAX_SEGMENTED_WINDOWS ? (
-            <Select
-              className={styles.windowSelect}
-              fullWidth={false}
-              size="sm"
-              ariaLabel={t('quota_pool.window_label')}
-              value={windowChoice}
-              options={windowChoices.map((choice) => ({
-                value: choice,
-                label: windowLabel(t, choice, windowLabels),
-              }))}
-              onChange={onWindowChange}
-            />
-          ) : windowChoices.length > 1 ? (
-            <SegmentedControl
-              ariaLabel={t('quota_pool.window_label')}
-              size="sm"
-              items={windowChoices.map((choice) => ({
-                value: choice,
-                label: windowLabel(t, choice, windowLabels),
-              }))}
-              value={windowChoice}
-              onChange={onWindowChange}
-            />
-          ) : null}
           <div className={styles.weightsAnchor} ref={weightsRef}>
             <IconButton
               size="sm"
@@ -540,41 +559,7 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
         aria-label={t('quota_pool.card_label', { provider: providerLabel })}
       >
         {/* Nothing read yet: the empty-state panel alone, no row of dashes. */}
-        {(hasData || loading) && (
-          <div className={styles.stats}>
-            <Stat
-              size="lg"
-              className={styles.headline}
-              label={t('quota_pool.headline_label', { window: currentWindowLabel })}
-              value={
-                loading ? (
-                  <Skeleton width={96} height={32} />
-                ) : hasData ? (
-                  units.value(view.current)
-                ) : (
-                  '—'
-                )
-              }
-              unit={
-                // One account: "38%" says it all; "of 100%" adds nothing.
-                !hasData || single
-                  ? undefined
-                  : t('quota_pool.of_max', { max: units.value(view.max) })
-              }
-              hint={hasData && !loading ? headlineHint : undefined}
-            />
-            <div className={styles.statRow}>
-              {stats.map((stat) => (
-                <Stat
-                  key={stat.key}
-                  label={stat.label}
-                  value={stat.value}
-                  className={styles.stat}
-                />
-              ))}
-            </div>
-          </div>
-        )}
+        {summary}
 
         {loading ? (
           <Skeleton height={280} rounded={6} />
@@ -589,8 +574,7 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
           </div>
         ) : (
           <PoolChart
-            view={view}
-            mode={mode}
+            series={series}
             showAccounts={showAccounts}
             spanStart={spanStart}
             spanEnd={spanEnd}
@@ -604,15 +588,11 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
           <ul className={styles.legend} aria-label={t('quota_pool.legend_label')}>
             <li className={styles.legendItem}>
               <span className={styles.swatchSolid} aria-hidden="true" />
-              {mode === 'drain'
-                ? t('quota_pool.legend_recorded_drain')
-                : t('quota_pool.legend_recorded')}
+              {t('quota_pool.legend_recorded')}
             </li>
             <li className={styles.legendItem}>
               <span className={styles.swatchDashed} aria-hidden="true" />
-              {mode === 'drain'
-                ? t('quota_pool.legend_projected_drain')
-                : t('quota_pool.legend_projected')}
+              {t('quota_pool.legend_projected')}
             </li>
             {showAccounts && (
               <li className={styles.legendItem}>

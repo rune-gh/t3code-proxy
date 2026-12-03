@@ -1,4 +1,4 @@
-/* Pool chart: series colour comes from the panel's --pool-color; the rest is neutral. */
+/* Pool chart: each line sets --series-color (the first is the panel's --pool-color); the rest is neutral. */
 
 .wrap {
   position: relative;
@@ -15,7 +15,7 @@
 
 .areaRecorded,
 .areaProjected {
-  fill: var(--pool-color);
+  fill: var(--series-color, var(--pool-color));
   stroke: none;
 }
 
@@ -46,7 +46,7 @@
 
 .line {
   fill: none;
-  stroke: var(--pool-color);
+  stroke: var(--series-color, var(--pool-color));
   stroke-width: 1.75;
   stroke-linejoin: round;
   stroke-linecap: round;
@@ -59,7 +59,7 @@
 
 .accountLine {
   fill: none;
-  stroke: var(--pool-color);
+  stroke: var(--series-color, var(--pool-color));
   stroke-opacity: 0.4;
   stroke-width: 1;
   stroke-linejoin: round;
@@ -88,7 +88,7 @@
 
 .nowDot,
 .hoverDot {
-  fill: var(--pool-color);
+  fill: var(--series-color, var(--pool-color));
   stroke: var(--card);
   stroke-width: 2;
 }
@@ -108,6 +108,14 @@
   stroke-width: 1.5;
 }
 
+.emptyRingSeries {
+  stroke: var(--series-color);
+}
+
+.jumpLabelSeries {
+  fill: var(--series-color);
+}
+
 .tooltip {
   position: absolute;
   z-index: 2;
@@ -122,4 +130,18 @@
   white-space: nowrap;
   pointer-events: none;
   box-shadow: var(--shadow-popover);
+}
+
+.tooltipRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.tooltipSwatch {
+  display: inline-block;
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--series-color);
 }

@@ -338,15 +338,31 @@ export function defaultPoolWindow(
   return windows[0]?.key ?? null;
 }
 
-/** A remembered choice when it is still offered, else the provider default. */
-export function resolvePoolWindow(
+/** Windows shorter than a day (5-hour) refill too often to plan a pool around. */
+const SHORT_WINDOW_HOURS = 24;
+
+/**
+ * Windows a provider's chart draws, one line each: every choice except
+ * sub-day windows (kept only when a provider reports nothing longer), with the
+ * provider default first so it gets the provider colour.
+ */
+export function poolChartWindows(
   provider: PoolProvider,
-  history: QuotaHistory,
-  chosen: PoolWindowChoice | undefined
-): PoolWindowChoice | null {
-  const choices = poolWindowChoices(provider, history);
-  if (chosen && choices.includes(chosen)) return chosen;
-  return defaultPoolWindow(provider, history);
+  history?: QuotaHistory
+): PoolWindowChoice[] {
+  const choices = isLivePoolProvider(provider)
+    ? poolWindowChoices(provider).filter((choice) => choice !== 'five_hour')
+    : (() => {
+        const windows = history ? providerWindows(history, provider) : [];
+        const long = windows.filter(
+          (window) => window.periodHours === null || window.periodHours >= SHORT_WINDOW_HOURS
+        );
+        return (long.length > 0 ? long : windows).map((window) => window.key);
+      })();
+  const first = defaultPoolWindow(provider, history);
+  return first && choices.includes(first)
+    ? [first, ...choices.filter((choice) => choice !== first)]
+    : choices;
 }
 
 /* ---------------------------------------------------------------------------

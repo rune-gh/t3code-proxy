@@ -1,6 +1,6 @@
 /**
- * Pool chart toolbar: chart value and date range up front; the rarely
- * changed burn window, future usage and per-account lines sit in a menu.
+ * Pool chart toolbar: the date range up front; the rarely changed burn
+ * window, future usage and per-account lines sit in a menu.
  */
 
 import { useTranslation } from 'react-i18next';
@@ -11,10 +11,8 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/DropdownMenu';
 import { IconSlidersHorizontal } from '@/components/ui/icons';
-import { SegmentedControl } from '@/components/ui/Tabs';
 import { Toolbar } from '@/components/ui/Toolbar';
 import type { FutureUsage } from '../poolModel';
-import type { PoolChartMode } from './PoolChart';
 import { SpanNav } from './SpanNav';
 import styles from './QuotaPoolToolbar.module.scss';
 
@@ -28,8 +26,6 @@ const FUTURE_OPTIONS: { value: FutureUsage; key: string }[] = [
 ];
 
 export interface QuotaPoolToolbarProps {
-  mode: PoolChartMode;
-  onModeChange: (mode: PoolChartMode) => void;
   burnWindow: BurnWindowHours;
   onBurnWindowChange: (hours: BurnWindowHours) => void;
   futureUsage: FutureUsage;
@@ -46,8 +42,6 @@ export interface QuotaPoolToolbarProps {
 
 export function QuotaPoolToolbar(props: QuotaPoolToolbarProps) {
   const {
-    mode,
-    onModeChange,
     burnWindow,
     onBurnWindowChange,
     futureUsage,
@@ -114,16 +108,6 @@ export function QuotaPoolToolbar(props: QuotaPoolToolbarProps) {
         </DropdownMenu>
       }
     >
-      <SegmentedControl
-        ariaLabel={t('quota_pool.mode_label')}
-        size="sm"
-        items={[
-          { value: 'remaining' as const, label: t('quota_pool.mode_remaining') },
-          { value: 'drain' as const, label: t('quota_pool.mode_drain') },
-        ]}
-        value={mode}
-        onChange={onModeChange}
-      />
       <SpanNav
         spanStart={spanStart}
         spanEnd={spanEnd}

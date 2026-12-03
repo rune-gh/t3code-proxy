@@ -35,11 +35,6 @@
   max-width: 100%;
 }
 
-.windowSelect {
-  min-width: 0;
-  max-width: 220px;
-}
-
 /* ---------- plan weights popover ---------- */
 
 .weightsAnchor {
@@ -125,6 +120,11 @@
 
 .panel {
   --pool-color: #c96442;
+  /* Further lines on a multi-window chart, chosen to stay apart from every provider colour. */
+  --pool-series-1: #7c4ddb;
+  --pool-series-2: #0f9d76;
+  --pool-series-3: #c2417e;
+  --pool-series-4: #8a7a12;
 
   display: flex;
   flex-direction: column;
@@ -142,6 +142,10 @@
 
 :global([data-theme='dark']) .panel {
   --pool-color: #d97757;
+  --pool-series-1: #a98bf5;
+  --pool-series-2: #3ccf9f;
+  --pool-series-3: #f07ab3;
+  --pool-series-4: #d8c552;
 
   &[data-provider='codex'] {
     --pool-color: #7aa2f7;
@@ -191,6 +195,79 @@
   color: var(--muted-foreground);
   font-size: var(--text-base);
   text-align: center;
+}
+
+/* ---------- per-window summary (several lines) ---------- */
+
+.seriesTableWrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.seriesTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+
+  th,
+  td {
+    padding: var(--space-2) var(--space-4) var(--space-2) 0;
+    text-align: left;
+    vertical-align: baseline;
+    white-space: nowrap;
+  }
+
+  thead th {
+    padding-top: 0;
+    color: var(--muted-foreground);
+    font-weight: 400;
+  }
+
+  tbody tr + tr > * {
+    border-top: 1px solid var(--border);
+  }
+
+  tbody th {
+    font-weight: 500;
+    color: var(--foreground);
+  }
+
+  td {
+    color: var(--foreground);
+  }
+}
+
+.seriesName {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.seriesSwatch {
+  display: inline-block;
+  width: 16px;
+  height: 0;
+  border-top: 2px solid var(--series-color);
+}
+
+.seriesValue {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.seriesMax {
+  margin-left: var(--space-1);
+  color: var(--muted-foreground);
+}
+
+.seriesHint {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
 }
 
 /* ---------- legend ---------- */

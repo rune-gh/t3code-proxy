@@ -47,24 +47,21 @@ import { RESETS_FILTER_ALL } from './resetCalendarModel';
 import { UseResetDialog, type UseResetTarget } from './components/UseResetDialog';
 import { QuotaPoolCard } from './components/QuotaPoolCard';
 import { QuotaPoolToolbar, type BurnWindowHours } from './components/QuotaPoolToolbar';
-import type { PoolChartMode } from './components/PoolChart';
 import {
   LIVE_POOL_PROVIDERS,
   defaultPoolSpan,
   historyFromLiveSnapshots,
   isLivePoolProvider,
   mergeLiveHistory,
+  poolChartWindows,
   poolProvidersFromHistory,
-  poolWindowChoices,
   providerWindowLabels,
   providerWindows,
-  resolvePoolWindow,
   shiftPoolSpan,
   type FutureUsage,
   type LiveAccountInput,
   type PoolProvider,
   type PoolSpan,
-  type PoolWindowChoice,
 } from './poolModel';
 import { formatPlanName, formatWeight } from './poolPrefs';
 import { liveReadFor, type LiveRead } from './liveWindows';
@@ -278,12 +275,9 @@ export function QuotaPage() {
   // null = follow today (Now a quarter into a 14-day span).
   const [pinnedSpan, setPinnedSpan] = useState<PoolSpan | null>(null);
   const span = pinnedSpan ?? defaultPoolSpan(now);
-  const [chartMode, setChartMode] = useState<PoolChartMode>('remaining');
   const [burnWindow, setBurnWindow] = useState<BurnWindowHours>(3);
   const [futureUsage, setFutureUsage] = useState<FutureUsage>('same');
   const [showAccounts, setShowAccounts] = useState(false);
-  // Only choices the user made; each card falls back to its provider default.
-  const [poolWindows, setPoolWindows] = useState<Record<PoolProvider, PoolWindowChoice>>({});
   const planWeights = usePlanWeights(!disableControls);
 
   // Also without credential files: the hub may record API-key upstreams (Mistral) only.
@@ -915,8 +909,6 @@ export function QuotaPage() {
       {showViews && view === 'pools' && (
         <>
           <QuotaPoolToolbar
-            mode={chartMode}
-            onModeChange={setChartMode}
             burnWindow={burnWindow}
             onBurnWindowChange={setBurnWindow}
             futureUsage={futureUsage}
@@ -972,7 +964,6 @@ export function QuotaPage() {
             const providerEntries = pooledEntries.filter((entry) => entry.type === provider);
             const rows = rowsByProvider[provider] ?? [];
             const lastReadAt = historyReady ? latestReadingAt(rows) : null;
-            const windowChoice = resolvePoolWindow(provider, poolHistory, poolWindows[provider]);
             const windows = isLivePoolProvider(provider)
               ? []
               : providerWindows(poolHistory, provider);
@@ -993,19 +984,14 @@ export function QuotaPage() {
                 key={provider}
                 provider={provider}
                 history={poolHistory}
-                window={windowChoice ?? ''}
-                windowChoices={poolWindowChoices(provider, poolHistory)}
+                windows={poolChartWindows(provider, poolHistory)}
                 windowLabels={windowLabels}
-                onWindowChange={(choice) =>
-                  setPoolWindows((previous) => ({ ...previous, [provider]: choice }))
-                }
                 weights={planWeights.effectiveFor(provider)}
                 defaultWeights={planWeights.defaultsFor(provider)}
                 configuredWeights={planWeights.configuredFor(provider)}
                 weightsMode={planWeights.mode}
                 weightsError={planWeights.error}
                 onSaveWeights={(changes) => handleSaveWeights(provider, changes)}
-                mode={chartMode}
                 showAccounts={showAccounts}
                 spanStart={span.start}
                 spanEnd={span.end}
@@ -1018,7 +1004,7 @@ export function QuotaPage() {
                 loading={poolLoading}
                 lastReadAt={lastReadAt}
                 stale={isReadingStale(lastReadAt, now, historyIntervalSeconds)}
-                headlineHint={windowChoice ? budgetHint(rows, windowChoice) : undefined}
+                headlineHint={(window) => budgetHint(rows, window)}
                 bankedResets={
                   provider === 'codex'
                     ? totalBankedCredits(
