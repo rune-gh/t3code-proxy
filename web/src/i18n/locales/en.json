@@ -1790,6 +1790,7 @@
     "stat_next_reset": "Next reset",
     "stat_burn": "Burn, last {{hours}}h",
     "stat_burn_limited": "Burn, last {{hours}}h · limited data",
+    "burn_week_average": "{{rate}} on average over 7 days",
     "collecting_data": "Collecting data",
     "no_samples": "No readings for this window yet. Refresh to take one.",
     "no_reading": "No quota reading for these accounts yet.",

@@ -257,6 +257,21 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
       notBy
     );
 
+  // The projection leans on the 7-day average further out, so show it when it differs.
+  const burnValue = (view: PoolView): ReactNode => {
+    const recent = units.rate(view.burnRate);
+    const sustained = units.rate(view.burnEstimate.sustainedRate);
+    if (sustained === recent) return recent;
+    return (
+      <>
+        {recent}
+        <span className={styles.burnAverage}>
+          {t('quota_pool.burn_week_average', { rate: sustained })}
+        </span>
+      </>
+    );
+  };
+
   // Labels follow the main window; every line uses the same burn window.
   const limited = primary?.view.burnEstimate.confidence === 'limited';
   const statsFor = (view: PoolView): StatItem[] => {
@@ -305,7 +320,7 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
         value: !hasTracks
           ? '—'
           : view.burnEstimate.ready
-            ? units.rate(view.burnRate)
+            ? burnValue(view)
             : t('quota_pool.collecting_data'),
       },
     ];
