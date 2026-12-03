@@ -1,4 +1,4 @@
-import { useMemo, type Ref } from 'react';
+import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { yaml } from '@codemirror/lang-yaml';
 import { search, searchKeymap, highlightSelectionMatches } from '@codemirror/search';
@@ -25,6 +25,17 @@ export default function ConfigSourceEditor({
     () => [yaml(), search(), highlightSelectionMatches(), keymap.of(searchKeymap)],
     []
   );
+  // CodeMirror's first frame places lines from an estimated line height and
+  // corrects them once it has measured; show it only after that correction so
+  // the line numbers never jump.
+  const [measured, setMeasured] = useState(false);
+  const frameRef = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
+  const handleCreateEditor = () => {
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = requestAnimationFrame(() => setMeasured(true));
+    });
+  };
 
   return (
     <CodeMirror
@@ -36,7 +47,8 @@ export default function ConfigSourceEditor({
       editable={editable}
       placeholder={placeholder}
       height="100%"
-      style={{ height: '100%' }}
+      style={{ height: '100%', visibility: measured ? undefined : 'hidden' }}
+      onCreateEditor={handleCreateEditor}
       basicSetup={{
         lineNumbers: true,
         highlightActiveLineGutter: true,

@@ -65,10 +65,10 @@ export function QuotaPoolToolbar(props: QuotaPoolToolbarProps) {
           ariaLabel={t('quota_pool.chart_options')}
           minWidth={220}
           trigger={
-            <Button variant="secondary" size="sm">
+            <Button variant="secondary" size="sm" aria-label={t('quota_pool.chart_options')}>
               <span className={styles.triggerInner}>
                 <IconSlidersHorizontal size={16} aria-hidden="true" />
-                {t('quota_pool.chart_options')}
+                <span className={styles.triggerLabel}>{t('quota_pool.chart_options')}</span>
               </span>
             </Button>
           }

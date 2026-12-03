@@ -78,7 +78,6 @@ export function PluginsPage() {
     await Promise.all([loadInstalled(), loadStore()]);
   }, [loadInstalled, loadStore]);
 
-
   useEffect(() => {
     void loadAll();
   }, [loadAll]);

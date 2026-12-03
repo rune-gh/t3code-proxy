@@ -27,7 +27,6 @@ export function DashboardPage() {
   const { connected, loading, error, counts, traffic, providers, credentials, refresh } =
     useDashboardOverview();
 
-
   const windowLabel = (() => {
     if (traffic.windowMinutes <= 0) return '';
     const { hours, minutes } = splitWindowMinutes(traffic.windowMinutes);

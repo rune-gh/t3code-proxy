@@ -320,6 +320,21 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------------------------------------------------------- StableLabel */
+
+// Alternatives share one grid cell; the widest sets the width (see StableLabel).
+.stable-label {
+  display: inline-grid;
+
+  > * {
+    grid-area: 1 / 1;
+  }
+}
+
+.stable-label-ghost {
+  visibility: hidden;
+}
+
 /* --------------------------------------------------------------- Spinner */
 
 .loading-spinner {

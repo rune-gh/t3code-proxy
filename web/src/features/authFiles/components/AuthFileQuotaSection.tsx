@@ -5,6 +5,7 @@ import type { QuotaProviderType } from '@/features/authFiles/constants';
 import { useAccountQuota } from '@/features/authFiles/hooks/useAccountQuota';
 import { Button } from '@/components/ui/Button';
 import { IconRefreshCw } from '@/components/ui/icons';
+import { StableLabel } from '@/components/ui/StableLabel';
 import { bindQuotaClasses } from '@/features/quota/types';
 import styles from './AuthFileQuota.module.scss';
 
@@ -74,8 +75,15 @@ export function AuthFileQuotaSection(props: AuthFileQuotaSectionProps) {
           disabled={!canRefreshQuota || quotaStatus === 'loading'}
           loading={quotaStatus === 'loading'}
         >
-          {quotaStatus !== 'loading' && <IconRefreshCw size={14} />}
-          {quotaStatus === 'idle' ? t('auth_files.quota_load') : t('auth_files.quota_refresh_single')}
+          <IconRefreshCw size={14} />
+          <StableLabel
+            labels={[t('auth_files.quota_load'), t('auth_files.quota_refresh_single')]}
+            active={
+              quotaStatus === 'idle'
+                ? t('auth_files.quota_load')
+                : t('auth_files.quota_refresh_single')
+            }
+          />
         </Button>
         {resetQuotaAction}
       </div>

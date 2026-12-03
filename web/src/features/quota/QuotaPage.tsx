@@ -32,6 +32,7 @@ import { SegmentedControl, Tabs } from '@/components/ui/Tabs';
 import { Toolbar } from '@/components/ui/Toolbar';
 import { Select } from '@/components/ui/Select';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { StableLabel } from '@/components/ui/StableLabel';
 import { useNow } from '@/hooks/useNow';
 import { useAuthStore, useNotificationStore, useQuotaStore, useThemeStore } from '@/stores';
 import type { AuthFileItem, ResolvedTheme } from '@/types';
@@ -789,18 +790,19 @@ export function QuotaPage() {
     rememberLayout('quota.views', showViews);
   }, [error, filterTypes.length, firstLoad, showViews]);
 
-  const viewSwitch = showViews || (firstLoad && lastLayout.views) ? (
-    <SegmentedControl
-      ariaLabel={t('quota_overview.view_label')}
-      size="sm"
-      items={[
-        { value: 'pools' as QuotaView, label: t('quota_overview.view_pools') },
-        { value: 'resets' as QuotaView, label: t('quota_overview.view_resets') },
-      ]}
-      value={view}
-      onChange={handleViewChange}
-    />
-  ) : null;
+  const viewSwitch =
+    showViews || (firstLoad && lastLayout.views) ? (
+      <SegmentedControl
+        ariaLabel={t('quota_overview.view_label')}
+        size="sm"
+        items={[
+          { value: 'pools' as QuotaView, label: t('quota_overview.view_pools') },
+          { value: 'resets' as QuotaView, label: t('quota_overview.view_resets') },
+        ]}
+        value={view}
+        onChange={handleViewChange}
+      />
+    ) : null;
   const providerTabs =
     filterTypes.length > 1 || (firstLoad && lastLayout.tabs) ? (
       <Tabs
@@ -832,10 +834,7 @@ export function QuotaPage() {
   };
 
   return (
-    <div
-      ref={pageRef}
-      className={`${styles.page} ${showEmails ? '' : styles.hideEmails}`}
-    >
+    <div ref={pageRef} className={`${styles.page} ${showEmails ? '' : styles.hideEmails}`}>
       <PageHeader
         title={t('quota_overview.title')}
         description={description}
@@ -849,7 +848,14 @@ export function QuotaPage() {
                 ) : (
                   <IconEye size={16} aria-hidden="true" />
                 )}
-                {showEmails ? t('quota_management.hide_emails') : t('quota_management.show_emails')}
+                <StableLabel
+                  labels={[t('quota_management.hide_emails'), t('quota_management.show_emails')]}
+                  active={
+                    showEmails
+                      ? t('quota_management.hide_emails')
+                      : t('quota_management.show_emails')
+                  }
+                />
               </span>
             </Button>
             <Button

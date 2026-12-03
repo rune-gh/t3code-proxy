@@ -246,6 +246,7 @@ export function AuthFilesOAuthExcludedEditPage() {
               onRetryCatalog={() => retryCatalog(selected)}
               disabled={disabled}
               labelledBy={pickerLabelId}
+              layoutKey={`oauth-excluded.${selected}`}
             />
           </div>
         </RuleGroup>

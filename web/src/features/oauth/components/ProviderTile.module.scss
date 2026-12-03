@@ -121,9 +121,16 @@
   @include text-ellipsis;
 }
 
+// Badge-high in both states, so a sign-in status replacing the caption never
+// changes the tile's height.
 .captionLine {
   display: flex;
   align-items: center;
+  min-height: 20px;
+}
+
+.captionText {
+  line-height: 20px;
 }
 
 /* Looks like a secondary button; the real click target is the tile. */

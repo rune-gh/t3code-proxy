@@ -176,7 +176,7 @@ export function ConnectPage() {
         ) : keysLoading ? (
           <div className={styles.keyRow} aria-hidden="true">
             {lastHadKeySelect ? <Skeleton width={165} height={32} /> : null}
-            <Skeleton width={133} height={32} />
+            <Skeleton className={styles.keyValueSkeleton} height={32} />
             <Skeleton width={93} height={28} />
           </div>
         ) : keys.length === 0 ? (

@@ -1,7 +1,21 @@
+@use '../../../styles/mixins' as *;
+
 .triggerInner {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.todayIdle {
+  visibility: hidden;
+}
+
+// Phones get the icon alone, so the span controls, Today and the options fit
+// one row in every state.
+@include mobile {
+  .triggerLabel {
+    display: none;
+  }
 }
 
 .menuLabel {

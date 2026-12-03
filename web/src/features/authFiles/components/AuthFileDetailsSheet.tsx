@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { Input } from '@/components/ui/Input';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
+import { StableLabel } from '@/components/ui/StableLabel';
 import { useNotificationStore } from '@/stores';
 import type {
   PrefixProxyEditorField,
@@ -135,7 +136,10 @@ export function AuthFileDetailsSheet(props: AuthFileDetailsSheetProps) {
             onClick={handleCancelClick}
             disabled={editor?.saving === true}
           >
-            {dirty ? t('common.cancel') : t('common.close')}
+            <StableLabel
+              labels={[t('common.cancel'), t('common.close')]}
+              active={dirty ? t('common.cancel') : t('common.close')}
+            />
           </Button>
           <Button
             variant="secondary"
