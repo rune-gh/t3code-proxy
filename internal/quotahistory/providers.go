@@ -81,6 +81,7 @@ var providerPollers = map[string]providerPoller{
 	"meta":    (*Recorder).fetchMeta,
 	"devin":   (*Recorder).fetchDevin,
 	"mistral": (*Recorder).fetchMistral,
+	"qoder":   (*Recorder).fetchQoder,
 }
 
 func (r *Recorder) fetchMistral(ctx context.Context, auth *coreauth.Auth) (map[string]Window, string, error) {
