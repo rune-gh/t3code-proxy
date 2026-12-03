@@ -526,3 +526,21 @@ func metaAsCompletedEvent(data []byte) ([]byte, bool) {
 	}
 	return nil, false
 }
+
+// normalizeMetaTerminalEventForTranslation rewrites a Responses "response.done"
+// terminal event to response.completed (or response.incomplete) so downstream
+// translators that only recognize the canonical terminal types finish cleanly.
+func normalizeMetaTerminalEventForTranslation(eventData []byte, eventType string) (string, []byte) {
+	if eventType != "response.done" {
+		return eventType, eventData
+	}
+	targetType := "response.completed"
+	if strings.EqualFold(strings.TrimSpace(ojson.GetBytesNoCopy(eventData, "response.status").String()), "incomplete") {
+		targetType = "response.incomplete"
+	}
+	doc := ojson.NewDoc(eventData)
+	if errSet := doc.Set("type", targetType); errSet != nil {
+		return eventType, eventData
+	}
+	return targetType, doc.Bytes()
+}

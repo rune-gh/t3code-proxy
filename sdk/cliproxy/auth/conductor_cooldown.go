@@ -999,12 +999,20 @@ func clearCooldownStateForAuth(auth *Auth, now time.Time) bool {
 	if hasUnauthorizedAuthFailure(auth) {
 		return false
 	}
+	isDisabled := auth.Disabled || auth.Status == StatusDisabled
 	changed := false
 	auth.forceCooldownUntil = time.Time{}
 	auth.credQuotaForceUntil = time.Time{}
 	auth.credentialRetryAfter = time.Time{}
 	auth.cooldownRecordedSeq = 0
-	if auth.Unavailable || !auth.NextRetryAfter.IsZero() || auth.Quota.Exceeded || !auth.Quota.NextRecoverAt.IsZero() {
+	if isDisabled {
+		if !auth.NextRetryAfter.IsZero() || auth.Quota.Exceeded || !auth.Quota.NextRecoverAt.IsZero() {
+			auth.NextRetryAfter = time.Time{}
+			applyCooldownFields(&auth.Quota, QuotaState{})
+			auth.UpdatedAt = now
+			changed = true
+		}
+	} else if auth.Unavailable || !auth.NextRetryAfter.IsZero() || auth.Quota.Exceeded || !auth.Quota.NextRecoverAt.IsZero() {
 		auth.Unavailable = false
 		auth.NextRetryAfter = time.Time{}
 		applyCooldownFields(&auth.Quota, QuotaState{})
@@ -1017,7 +1025,16 @@ func clearCooldownStateForAuth(auth *Auth, now time.Time) bool {
 		}
 		state.forceCooldownUntil = time.Time{}
 		state.cooldownRecordedSeq = 0
-		if state.Unavailable || !state.NextRetryAfter.IsZero() || state.Quota.Exceeded || !state.Quota.NextRecoverAt.IsZero() || state.credentialQuotaShadow != nil || state.credentialQuotaPropagated {
+		if state.Status == StatusDisabled {
+			if !state.NextRetryAfter.IsZero() || state.Quota.Exceeded || !state.Quota.NextRecoverAt.IsZero() || state.credentialQuotaShadow != nil || state.credentialQuotaPropagated {
+				state.NextRetryAfter = time.Time{}
+				applyCooldownFields(&state.Quota, QuotaState{})
+				state.credentialQuotaShadow = nil
+				state.credentialQuotaPropagated = false
+				state.UpdatedAt = now
+				changed = true
+			}
+		} else if state.Unavailable || !state.NextRetryAfter.IsZero() || state.Quota.Exceeded || !state.Quota.NextRecoverAt.IsZero() || state.credentialQuotaShadow != nil || state.credentialQuotaPropagated {
 			state.Unavailable = false
 			state.NextRetryAfter = time.Time{}
 			applyCooldownFields(&state.Quota, QuotaState{})
@@ -1689,12 +1706,18 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 			!auth.credentialRetryAfter.IsZero() && auth.credentialRetryAfter.After(now) &&
 			auth.cooldownRecordedSeq > 0 && result.ExecutionSeq <= auth.cooldownRecordedSeq
 
+		isDisabled := auth.Disabled || auth.Status == StatusDisabled
 		if result.Success {
-			if result.CompletedResponse && !result.SkipQuotaObservation && !wasTerminalUnauthorized && !(auth.Quota.Reason == "credential_quota" && auth.Quota.NextRecoverAt.After(now)) && !retainModelCooldown && !retainAuthCooldown && !retainCredentialRetry {
+			if result.CompletedResponse && !result.SkipQuotaObservation && !isDisabled && !wasTerminalUnauthorized && !(auth.Quota.Reason == "credential_quota" && auth.Quota.NextRecoverAt.After(now)) && !retainModelCooldown && !retainAuthCooldown && !retainCredentialRetry {
 				auth.InferenceVerified = true
 				auth.LastInferenceVerifiedAt = now
 			}
-			if wasTerminalUnauthorized {
+			if isDisabled {
+				// A disabled credential (operator action or terminal TOS) stays
+				// unavailable until explicitly re-enabled; a late in-flight success
+				// must not reset model states or flip availability back to active.
+				auth.Unavailable = true
+			} else if wasTerminalUnauthorized {
 				if modelKey != "" {
 					state := ensureModelState(auth, modelKey)
 					modelState = state
@@ -1710,12 +1733,12 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 				resetModelState(state, now)
 				auth.credentialRetryAfter = time.Time{}
 				updateAggregatedAvailability(auth, now)
-				if !auth.Disabled && !hasModelError(auth, now) && !effectiveAuthForceUntil(auth).After(now) {
+				if !auth.Disabled && auth.Status != StatusDisabled && !hasModelError(auth, now) && !effectiveAuthForceUntil(auth).After(now) {
 					auth.LastError = nil
 					auth.StatusMessage = ""
 					auth.Status = StatusActive
 				}
-			} else if !auth.Disabled {
+			} else {
 				clearAuthStateOnSuccess(auth, now)
 			}
 		} else {
@@ -2018,7 +2041,7 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 						}
 					}
 
-					if disableCooling && state.NextRetryAfter.IsZero() && state.Quota.NextRecoverAt.IsZero() {
+					if disableCooling && !isTOSViolationResultError(result.Error) && state.NextRetryAfter.IsZero() && state.Quota.NextRecoverAt.IsZero() {
 						state.Unavailable = false
 						state.Quota.Exceeded = false
 					}
@@ -2226,7 +2249,7 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 								auth.credentialRetryAfter = ownAuthRetryDeadline
 							}
 						}
-						if isolatedModelAgg && !isCloudflareChallengeResultError(result.Error) {
+						if isolatedModelAgg && !isCloudflareChallengeResultError(result.Error) && !isTOSViolationResultError(result.Error) {
 							savedModelAggQuota.Signals = mergeQuotaObservation(auth.Quota, savedModelAggQuota).Signals
 							applyCooldownFields(&auth.Quota, savedModelAggQuota)
 							updateAggregatedAvailability(auth, now)
@@ -2249,7 +2272,7 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 			auth.Status = StatusError
 			auth.NextRefreshAfter = time.Time{}
 			auth.NextRetryAfter = time.Time{}
-		} else if auth.Status == StatusDisabled {
+		} else if auth.Disabled || auth.Status == StatusDisabled {
 			// A terminal TOS_VIOLATION already deactivated the credential inside
 			// applyAuthFailureState; preserve that state instead of overwriting
 			// it with a generic error status.
@@ -2727,6 +2750,12 @@ func updateAggregatedAvailability(auth *Auth, now time.Time) {
 	if auth == nil {
 		return
 	}
+	// A disabled credential (operator action or terminal TOS suspension) stays
+	// unavailable regardless of sibling model states.
+	if auth.Disabled || auth.Status == StatusDisabled {
+		auth.Unavailable = true
+		return
+	}
 	// A terminal unauthorized credential stays blocked until its tokens change.
 	// Model-level results must not make it selectable again.
 	if hasUnauthorizedAuthFailure(auth) {
@@ -2950,6 +2979,10 @@ func propagateCredentialQuotaToModelStatesLocked(auth *Auth, exclude *ModelState
 
 func clearAuthStateOnSuccess(auth *Auth, now time.Time) {
 	if auth == nil {
+		return
+	}
+	if auth.Disabled || auth.Status == StatusDisabled {
+		auth.Unavailable = true
 		return
 	}
 	if hasUnauthorizedAuthFailure(auth) {
@@ -3489,6 +3522,8 @@ func isTerminalRefreshGrantMessage(message string) bool {
 		"refresh_outcome_unknown",
 		"refresh_token_reused",
 		"refresh_token_expired",
+		// Anthropic returns {"error": "invalid_grant", "error_description": "Refresh token expired"}.
+		"refresh token expired",
 		"refresh_token_invalidated",
 		"token_revoked",
 		"invalid_client",
@@ -3538,6 +3573,9 @@ func terminalRefreshErrorCode(message string, statusCode int) string {
 		if strings.Contains(lower, code) {
 			return code
 		}
+	}
+	if strings.Contains(lower, "refresh token expired") {
+		return "refresh_token_expired"
 	}
 	if isInvalidGrantErrorMessage(lower) {
 		return "invalid_grant"
@@ -4248,11 +4286,11 @@ func applyAuthFailureState(auth *Auth, resultErr *Error, retryAfter *time.Durati
 	}
 	var ownAuthForceDeadline time.Time
 	isForceAuth := isForceCooldownError(resultErr)
-	if shouldSkipCredentialCooldown(resultErr) {
+	if !isTOSViolationResultError(resultErr) && shouldSkipCredentialCooldown(resultErr) {
 		return time.Time{}, time.Time{}
 	}
 	defer func() {
-		if disableCooling && auth.NextRetryAfter.IsZero() && auth.Quota.NextRecoverAt.IsZero() {
+		if disableCooling && !isTOSViolationResultError(resultErr) && auth.NextRetryAfter.IsZero() && auth.Quota.NextRecoverAt.IsZero() {
 			auth.Unavailable = false
 			auth.Quota.Exceeded = false
 		}
@@ -4267,7 +4305,21 @@ func applyAuthFailureState(auth *Auth, resultErr *Error, retryAfter *time.Durati
 		}
 	}
 	statusCode := statusCodeFromResult(resultErr)
-	if isTransientRateLimitResultError(resultErr) && statusCode == http.StatusTooManyRequests {
+	if isTOSViolationResultError(resultErr) {
+		// Terminal credential suspension: deactivate so the credential is
+		// excluded from selection/rotation, but keep OAuth refresh intact
+		// (the suspension is service-scoped per issue #7515; the token and
+		// model catalog keep working) so operator tooling can verify
+		// account liveness. The appeal detail travels on the result error's
+		// Metadata and is persisted onto the credential record below.
+		auth.StatusMessage = "tos_violation"
+		auth.Status = StatusDisabled
+		auth.Disabled = true
+		auth.Unavailable = true
+		auth.NextRetryAfter = time.Time{}
+		auth.LastError = cloneError(resultErr)
+		persistTOSAppealMetadata(auth, resultErr)
+	} else if isTransientRateLimitResultError(resultErr) && statusCode == http.StatusTooManyRequests {
 		// Without a model key the transient capacity rejection degrades to an
 		// auth-level transient cooldown (issue 7017), never quota exhaustion.
 		next := transientRateLimitRetryAfter(now, retryAfter, disableCooling)
@@ -4316,27 +4368,11 @@ func applyAuthFailureState(auth *Auth, resultErr *Error, retryAfter *time.Durati
 				auth.NextRetryAfter = now.Add(30 * time.Minute)
 			}
 		case 402, 403:
-			if isTOSViolationResultError(resultErr) {
-				// Terminal credential suspension: deactivate so the credential is
-				// excluded from selection/rotation, but keep OAuth refresh intact
-				// (the suspension is service-scoped per issue #7515; the token and
-				// model catalog keep working) so operator tooling can verify
-				// account liveness. The appeal detail travels on the result error's
-				// Metadata and is persisted onto the credential record below.
-				auth.StatusMessage = "tos_violation"
-				auth.Status = StatusDisabled
-				auth.Disabled = true
-				auth.Unavailable = true
+			auth.StatusMessage = "payment_required"
+			if disableCooling {
 				auth.NextRetryAfter = time.Time{}
-				auth.LastError = cloneError(resultErr)
-				persistTOSAppealMetadata(auth, resultErr)
 			} else {
-				auth.StatusMessage = "payment_required"
-				if disableCooling {
-					auth.NextRetryAfter = time.Time{}
-				} else {
-					auth.NextRetryAfter = now.Add(30 * time.Minute)
-				}
+				auth.NextRetryAfter = now.Add(30 * time.Minute)
 			}
 		case 404:
 			auth.StatusMessage = "not_found"
