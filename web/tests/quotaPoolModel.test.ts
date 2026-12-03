@@ -29,7 +29,7 @@ import {
   poolWindowChoices,
   providerWindowLabels,
   providerWindows,
-  resolvePoolWindow,
+  poolChartWindows,
   pooledAt,
   poolMax,
   remainingAt,
@@ -568,8 +568,11 @@ describe('pools for every provider', () => {
       })]
     );
     expect(defaultPoolWindow('antigravity', h)).toBe('group_gemini_models_gemini_weekly');
-    expect(resolvePoolWindow('antigravity', h, 'group_claude_and_gpt_models_3p_weekly'))
-      .toBe('group_claude_and_gpt_models_3p_weekly');
+    // One line per weekly group, Gemini first; the 5-hour window gets no line.
+    expect(poolChartWindows('antigravity', h)).toEqual([
+      'group_gemini_models_gemini_weekly',
+      'group_claude_and_gpt_models_3p_weekly',
+    ]);
   });
 
   test('Gemini falls back to an available window when its own models are absent', () => {
@@ -589,12 +592,20 @@ describe('pools for every provider', () => {
     expect(defaultPoolWindow('codex')).toBe('weekly');
   });
 
-  test('a remembered choice that is no longer offered falls back to the default', () => {
+  test('chart lines leave out 5-hour windows and lead with the default window', () => {
     const h = multi();
-    expect(resolvePoolWindow('xai', h, 'seven_day')).toBe('seven_day');
-    expect(resolvePoolWindow('xai', h, 'fable')).toBe('monthly');
-    expect(resolvePoolWindow('xai', h, undefined)).toBe('monthly');
-    expect(resolvePoolWindow('claude', h, undefined)).toBe('weekly');
+    expect(poolChartWindows('xai', h)).toEqual(['monthly', 'seven_day']);
+    expect(poolChartWindows('claude', h)).toEqual(['weekly', 'fable']);
+    expect(poolChartWindows('codex')).toEqual(['weekly']);
+    expect(poolChartWindows('antigravity', h)).toEqual(['seven_day_gemini_pro', 'image_gen']);
+  });
+
+  test('a provider that reports only a short window still gets its line', () => {
+    const h = history(
+      [{ id: 's', provider: 'muse' }],
+      [sample(NOW, 's', { five_hour: { used: 10, period: 5 } })]
+    );
+    expect(poolChartWindows('muse', h)).toEqual(['five_hour']);
   });
 
   test('xAI pools by the weight the hub reports per account', () => {
@@ -896,7 +907,7 @@ describe('percent of the heaviest plan (owner pools)', () => {
     };
     const view = buildPoolView(h, {
       provider: 'mistral',
-      window: resolvePoolWindow('mistral', h, undefined) as string,
+      window: poolChartWindows('mistral', h)[0],
       now: NOW,
       spanStart: NOW - 3 * 24 * H,
       spanEnd: NOW + 11 * 24 * H,
@@ -1033,9 +1044,7 @@ describe('retired windows', () => {
       'group_gemini_models_gemini_weekly',
     ]);
     expect(poolWindowChoices('antigravity', h)).toEqual(['group_gemini_models_gemini_weekly']);
-    expect(
-      resolvePoolWindow('antigravity', h, 'group_gemini_4_argon_gemini_argon_wtu_weekly')
-    ).toBe('group_gemini_models_gemini_weekly');
+    expect(poolChartWindows('antigravity', h)).toEqual(['group_gemini_models_gemini_weekly']);
   });
 
   test('partial reads and failed polls within six hours keep a window', () => {

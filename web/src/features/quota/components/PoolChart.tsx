@@ -1,29 +1,37 @@
 /**
- * Pool chart: recorded (solid line, flat area) and projected (dashed) pooled
- * quota over the span, with reset-jump annotations, a Now rule, an "Empty"
- * marker, optional per-account lines, and a hover crosshair.
+ * Pool chart: one line per window (Weekly, Fable weekly, Gemini Models, ...),
+ * each in its own colour, recorded solid and projected dashed, with reset-jump
+ * annotations, a Now rule, "Empty" markers, optional per-account lines and a
+ * hover crosshair that reads every line at once.
  *
  * Plain SVG in pixel space (width measured with ResizeObserver) so text and
  * strokes never distort.
  */
 
-import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { dayStarts, type PoolView, type SeriesPoint } from '../poolModel';
-import {
-  formatDayTick,
-  formatWeekdayTime,
-  niceCeil,
-  POOL_UNITS,
-  type PoolUnits,
-} from '../poolFormat';
+import { formatDayTick, formatWeekdayTime, POOL_UNITS, type PoolUnits } from '../poolFormat';
 import styles from './PoolChart.module.scss';
 
-export type PoolChartMode = 'remaining' | 'drain';
+export interface PoolChartSeries {
+  key: string;
+  label: string;
+  /** CSS colour for this line (the first series uses the provider colour). */
+  color: string;
+  view: PoolView;
+}
 
 export interface PoolChartProps {
-  view: PoolView;
-  mode: PoolChartMode;
+  series: readonly PoolChartSeries[];
   showAccounts: boolean;
   spanStart: number;
   spanEnd: number;
@@ -79,9 +87,10 @@ function valueAt(points: readonly SeriesPoint[], t: number, interpolate: boolean
   return a.value + ((b.value - a.value) * (t - a.t)) / (b.t - a.t);
 }
 
+const seriesStyle = (color: string) => ({ '--series-color': color }) as CSSProperties;
+
 export function PoolChart({
-  view,
-  mode,
+  series,
   showAccounts,
   spanStart,
   spanEnd,
@@ -105,10 +114,6 @@ export function PoolChart({
     return () => observer.disconnect();
   }, []);
 
-  const drain = mode === 'drain';
-  const recordedSeries = drain ? view.recordedRate : view.recorded;
-  const projectedSeries = drain ? view.projectedRate : view.projected;
-
   const height = width < COMPACT_WIDTH ? COMPACT_HEIGHT : HEIGHT;
   const compact = width < COMPACT_WIDTH;
   const plotLeft = MARGIN.left;
@@ -116,22 +121,17 @@ export function PoolChart({
   const plotTop = MARGIN.top;
   const plotBottom = height - MARGIN.bottom;
   const span = Math.max(1, spanEnd - spanStart);
+  // One line keeps its filled area; several lines would muddy each other.
+  const single = series.length === 1;
 
   const yMax = useMemo(() => {
-    if (!drain) return view.max > 0 ? view.max : 100;
-    const peak = Math.max(
-      0,
-      ...recordedSeries.map((p) => p.value),
-      ...projectedSeries.map((p) => p.value)
-    );
-    return niceCeil(Math.max(1, peak * 1.15));
-  }, [drain, projectedSeries, recordedSeries, view.max]);
+    const max = Math.max(0, ...series.map((line) => line.view.max));
+    return max > 0 ? max : 100;
+  }, [series]);
 
   const x = (time: number) => plotLeft + ((time - spanStart) / span) * (plotRight - plotLeft);
   const y = (value: number) =>
     plotBottom - (Math.min(Math.max(value, 0), yMax) / yMax) * (plotBottom - plotTop);
-
-  const formatValue = (value: number) => (drain ? units.rate(value) : units.value(value));
 
   const days = useMemo(() => dayStarts(spanStart, spanEnd), [spanStart, spanEnd]);
   const dayLabels = useMemo(() => {
@@ -151,13 +151,14 @@ export function PoolChart({
     return labels.filter((_, index) => index % step === 0);
   }, [days, locale, spanEnd, spanStart, width]);
 
-  // Jump annotations, greedily thinned so labels never overlap.
+  // Jump annotations over every line, greedily thinned so labels never overlap.
   const jumpLabels = useMemo(() => {
-    if (drain || compact) return [];
-    const out: { x: number; y: number; label: string; projected: boolean }[] = [];
-    [...view.jumps]
-      .sort((a, b) => a.t - b.t)
-      .forEach((jump) => {
+    if (compact) return [];
+    const out: { x: number; y: number; label: string; color: string }[] = [];
+    series
+      .flatMap((line) => line.view.jumps.map((jump) => ({ jump, color: line.color })))
+      .sort((a, b) => a.jump.t - b.jump.t)
+      .forEach(({ jump, color }) => {
         const jx = plotLeft + ((jump.t - spanStart) / span) * (plotRight - plotLeft);
         const jy =
           plotBottom - (Math.min(Math.max(jump.value, 0), yMax) / yMax) * (plotBottom - plotTop);
@@ -166,46 +167,32 @@ export function PoolChart({
           (other) => Math.abs(other.x - jx) < LABEL_MIN_GAP_X && Math.abs(other.y - labelY) < 14
         );
         if (clash || jx < plotLeft || jx > plotRight) return;
-        out.push({
-          x: jx,
-          y: labelY,
-          label: units.signed(jump.amount),
-          projected: jump.projected,
-        });
+        out.push({ x: jx, y: labelY, label: units.signed(jump.amount), color });
       });
     return out;
-  }, [
-    compact,
-    drain,
-    plotBottom,
-    plotLeft,
-    plotRight,
-    plotTop,
-    span,
-    spanStart,
-    units,
-    view.jumps,
-    yMax,
-  ]);
+  }, [compact, plotBottom, plotLeft, plotRight, plotTop, series, span, spanStart, units, yMax]);
 
   const nowVisible = now >= spanStart && now <= spanEnd;
   const nowX = x(now);
-  const nowValue = drain
-    ? (recordedSeries[recordedSeries.length - 1]?.value ?? view.burnRate)
-    : view.current;
-  const emptyAt = !drain ? view.poolEmptyAt : null;
 
-  // Hover lookup.
+  // "Empty" markers, stacked upward so two lines emptying close together stay legible.
+  const empties = series
+    .map((line) => ({ line, at: line.view.poolEmptyAt }))
+    .filter((item): item is { line: PoolChartSeries; at: number } => item.at !== null);
+
+  // Hover lookup: every line's value at the hovered time.
   const hover = useMemo(() => {
     if (hoverX === null) return null;
     const time = spanStart + ((hoverX - plotLeft) / (plotRight - plotLeft)) * span;
     const projected = time > now;
-    const value = projected
-      ? valueAt(projectedSeries, time, true)
-      : valueAt(recordedSeries, time, false);
-    if (value === null) return { time, value: null, projected };
-    return { time, value, projected };
-  }, [hoverX, now, plotLeft, plotRight, projectedSeries, recordedSeries, span, spanStart]);
+    const values = series.map((line) => ({
+      line,
+      value: projected
+        ? valueAt(line.view.projected, time, true)
+        : valueAt(line.view.recorded, time, false),
+    }));
+    return { time, projected, values };
+  }, [hoverX, now, plotLeft, plotRight, series, span, spanStart]);
 
   const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -214,22 +201,19 @@ export function PoolChart({
   };
 
   const yTicks = [0, yMax / 2, yMax];
-  const recordedLine = linePath(recordedSeries, x, y);
-  const projectedLine = linePath(projectedSeries, x, y);
-  const recordedArea = areaPath(recordedSeries, x, y, plotBottom);
-  const projectedArea = areaPath(projectedSeries, x, y, plotBottom);
 
-  const summary = drain
-    ? t('quota_pool.chart_summary_drain', {
-        defaultValue: 'Drain rate over time; currently {{rate}}.',
-        rate: units.rate(view.burnRate),
+  const summary = series
+    .map((line) =>
+      t('quota_pool.chart_summary_series', {
+        defaultValue: '{{label}}: {{current}} of {{max}} left',
+        label: line.label,
+        current: units.value(line.view.current),
+        max: units.value(line.view.max),
       })
-    : t('quota_pool.chart_summary', {
-        defaultValue: 'Pooled quota over time: {{current}} of {{max}} left.',
-        current: units.value(view.current),
-        max: units.value(view.max),
-      });
+    )
+    .join('; ');
 
+  const hoverValues = hover?.values.filter((item) => item.value !== null) ?? [];
   const tooltipFlip = hoverX !== null && hoverX > width / 2;
 
   return (
@@ -284,7 +268,7 @@ export function PoolChart({
               textAnchor="end"
               dy="0.32em"
             >
-              {formatValue(tick)}
+              {units.value(tick)}
             </text>
           </g>
         ))}
@@ -302,34 +286,53 @@ export function PoolChart({
         ))}
 
         <g clipPath={`url(#${clipId})`}>
-          {projectedArea && <path className={styles.areaProjected} d={projectedArea} />}
-          {recordedArea && <path className={styles.areaRecorded} d={recordedArea} />}
-
-          {showAccounts &&
-            view.accounts.map((account) => {
-              const rec = drain ? account.recordedRate : account.recorded;
-              const proj = drain ? account.projectedRate : account.projected;
+          {single &&
+            series.map((line) => {
+              const projectedArea = areaPath(line.view.projected, x, y, plotBottom);
+              const recordedArea = areaPath(line.view.recorded, x, y, plotBottom);
               return (
-                <g key={account.authIndex}>
-                  <path className={styles.accountLine} d={linePath(rec, x, y)} />
-                  <path
-                    className={`${styles.accountLine} ${styles.dashed}`}
-                    d={linePath(proj, x, y)}
-                  />
+                <g key={line.key} style={seriesStyle(line.color)}>
+                  {projectedArea && <path className={styles.areaProjected} d={projectedArea} />}
+                  {recordedArea && <path className={styles.areaRecorded} d={recordedArea} />}
                 </g>
               );
             })}
 
-          {projectedLine && (
-            <path className={`${styles.line} ${styles.dashed}`} d={projectedLine} />
-          )}
-          {recordedLine && <path className={styles.line} d={recordedLine} />}
+          {showAccounts &&
+            series.map((line) => (
+              <g key={line.key} style={seriesStyle(line.color)}>
+                {line.view.accounts.map((account) => (
+                  <g key={account.authIndex}>
+                    <path className={styles.accountLine} d={linePath(account.recorded, x, y)} />
+                    <path
+                      className={`${styles.accountLine} ${styles.dashed}`}
+                      d={linePath(account.projected, x, y)}
+                    />
+                  </g>
+                ))}
+              </g>
+            ))}
+
+          {/* Later series first so the provider's own line draws on top. */}
+          {[...series].reverse().map((line) => {
+            const projectedLine = linePath(line.view.projected, x, y);
+            const recordedLine = linePath(line.view.recorded, x, y);
+            return (
+              <g key={line.key} style={seriesStyle(line.color)}>
+                {projectedLine && (
+                  <path className={`${styles.line} ${styles.dashed}`} d={projectedLine} />
+                )}
+                {recordedLine && <path className={styles.line} d={recordedLine} />}
+              </g>
+            );
+          })}
         </g>
 
         {jumpLabels.map((label) => (
           <text
             key={`${label.x}-${label.y}`}
-            className={styles.jumpLabel}
+            className={single ? styles.jumpLabel : `${styles.jumpLabel} ${styles.jumpLabelSeries}`}
+            style={single ? undefined : seriesStyle(label.color)}
             x={label.x}
             y={label.y}
             textAnchor="middle"
@@ -344,28 +347,50 @@ export function PoolChart({
             <text className={styles.nowLabel} x={nowX} y={plotTop - 12} textAnchor="middle">
               {t('quota_pool.now', { defaultValue: 'Now' })}
             </text>
-            {recordedSeries.length > 0 && (
-              <circle className={styles.nowDot} cx={nowX} cy={y(nowValue)} r={4} />
-            )}
+            {series
+              .filter((line) => line.view.recorded.length > 0)
+              .map((line) => (
+                <circle
+                  key={line.key}
+                  className={styles.nowDot}
+                  style={seriesStyle(line.color)}
+                  cx={nowX}
+                  cy={y(line.view.current)}
+                  r={4}
+                />
+              ))}
           </g>
         )}
 
-        {emptyAt !== null && (
-          <g>
+        {empties.map(({ line, at }, index) => (
+          <g key={line.key} style={seriesStyle(line.color)}>
             <text
               className={styles.emptyLabel}
-              x={Math.min(Math.max(x(emptyAt), plotLeft + 60), plotRight - 60)}
-              y={plotBottom - 14}
+              x={Math.min(Math.max(x(at), plotLeft + 60), plotRight - 60)}
+              y={plotBottom - 14 - index * 18}
               textAnchor="middle"
             >
-              {t('quota_pool.empty_at', {
-                defaultValue: 'Empty {{time}}',
-                time: formatWeekdayTime(emptyAt, locale),
-              })}
+              {single
+                ? t('quota_pool.empty_at', {
+                    defaultValue: 'Empty {{time}}',
+                    time: formatWeekdayTime(at, locale),
+                  })
+                : t('quota_pool.empty_at_series', {
+                    defaultValue: '{{label}} empty {{time}}',
+                    label: line.label,
+                    time: formatWeekdayTime(at, locale),
+                  })}
             </text>
-            <circle className={styles.emptyRing} cx={x(emptyAt)} cy={plotBottom} r={5.5} />
+            <circle
+              className={
+                single ? styles.emptyRing : `${styles.emptyRing} ${styles.emptyRingSeries}`
+              }
+              cx={x(at)}
+              cy={plotBottom}
+              r={5.5}
+            />
           </g>
-        )}
+        ))}
 
         {hover && hoverX !== null && (
           <g pointerEvents="none">
@@ -376,14 +401,21 @@ export function PoolChart({
               y1={plotTop}
               y2={plotBottom}
             />
-            {hover.value !== null && (
-              <circle className={styles.hoverDot} cx={hoverX} cy={y(hover.value)} r={4} />
-            )}
+            {hoverValues.map(({ line, value }) => (
+              <circle
+                key={line.key}
+                className={styles.hoverDot}
+                style={seriesStyle(line.color)}
+                cx={hoverX}
+                cy={y(value as number)}
+                r={4}
+              />
+            ))}
           </g>
         )}
       </svg>
 
-      {hover && hoverX !== null && hover.value !== null && (
+      {hover && hoverX !== null && hoverValues.length > 0 && (
         <div
           className={styles.tooltip}
           style={
@@ -393,18 +425,34 @@ export function PoolChart({
           }
           role="status"
         >
-          {formatWeekdayTime(hover.time, locale)}
-          {' · '}
-          {drain
-            ? units.rate(hover.value)
-            : t('quota_pool.tooltip_left', {
-                defaultValue: '{{value}} left',
-                value: units.value(hover.value),
-              })}
-          {' · '}
-          {hover.projected
-            ? t('quota_pool.projected_lower', { defaultValue: 'projected' })
-            : t('quota_pool.recorded_lower', { defaultValue: 'recorded' })}
+          <div>
+            {formatWeekdayTime(hover.time, locale)}
+            {' · '}
+            {hover.projected
+              ? t('quota_pool.projected_lower', { defaultValue: 'projected' })
+              : t('quota_pool.recorded_lower', { defaultValue: 'recorded' })}
+          </div>
+          {hoverValues.map(({ line, value }) => (
+            <div key={line.key} className={styles.tooltipRow}>
+              {!single && (
+                <span
+                  className={styles.tooltipSwatch}
+                  style={seriesStyle(line.color)}
+                  aria-hidden="true"
+                />
+              )}
+              {single
+                ? t('quota_pool.tooltip_left', {
+                    defaultValue: '{{value}} left',
+                    value: units.value(value as number),
+                  })
+                : t('quota_pool.tooltip_series_left', {
+                    defaultValue: '{{label}}: {{value}} left',
+                    label: line.label,
+                    value: units.value(value as number),
+                  })}
+            </div>
+          ))}
         </div>
       )}
     </div>
