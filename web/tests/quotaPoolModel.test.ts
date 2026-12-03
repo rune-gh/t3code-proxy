@@ -600,6 +600,37 @@ describe('pools for every provider', () => {
     expect(poolChartWindows('antigravity', h)).toEqual(['seven_day_gemini_pro', 'image_gen']);
   });
 
+  test('Qoder charts its add-on credits next to the monthly plan credits', () => {
+    const h = history(
+      [{ id: 'q', provider: 'qoder', plan: 'Ultra' }],
+      [1, 0].map((hoursAgo) =>
+        sample(NOW - hoursAgo * H, 'q', {
+          monthly: { used: 0, resetsAt: NOW + 29 * 24 * H, period: 744 },
+          add_on: { used: 24 - hoursAgo * 2, period: 0 },
+        })
+      )
+    );
+    expect(poolProvidersFromHistory(h)).toEqual(['qoder']);
+    expect(poolChartWindows('qoder', h)).toEqual(['monthly', 'add_on']);
+    const addOn = buildPoolView(h, {
+      provider: 'qoder',
+      window: 'add_on',
+      now: NOW,
+      spanStart: NOW - 3 * 24 * H,
+      spanEnd: NOW + 11 * 24 * H,
+      burnWindowHours: 3,
+      futureUsage: 'same',
+    });
+    expect(addOn.current).toBeCloseTo(76);
+    expect(addOn.nextReset).toBeNull();
+    // Other providers' one-off balances still stay out.
+    const xai = history(
+      [{ id: 'x', provider: 'xai' }],
+      [sample(NOW, 'x', { monthly: { used: 10, period: 720 }, add_on: { used: 5, period: 0 } })]
+    );
+    expect(poolChartWindows('xai', xai)).toEqual(['monthly']);
+  });
+
   test('a provider that reports only a short window still gets its line', () => {
     const h = history(
       [{ id: 's', provider: 'muse' }],

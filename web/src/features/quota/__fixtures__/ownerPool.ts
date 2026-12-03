@@ -5,7 +5,8 @@
  * Antigravity account with its four group windows, one xAI account with a
  * single unlabelled `weekly` window, and one Mistral EDU API key that exists
  * only in the history (no credential file): two calendar-month windows with a
- * $15 budget each. Deterministic for a given `now`.
+ * $15 budget each, and one Qoder Ultra account with monthly plan credits and
+ * add-on credits that never renew. Deterministic for a given `now`.
  *
  * DEV session: `/?fixture=quota-history&pool=owner#/quota`. Never imported by
  * production code.
@@ -29,6 +30,8 @@ interface WindowSpec {
   /** Spending budget the window allows. */
   budget?: number;
   currency?: string;
+  /** A one-off balance: no period, no reset; used climbs evenly to `usedNow`. */
+  balance?: boolean;
 }
 
 interface AccountSpec {
@@ -154,6 +157,30 @@ export const OWNER_POOL_ACCOUNTS: AccountSpec[] = [
       },
     ],
   },
+  {
+    authIndex: 'o-q1',
+    provider: 'qoder',
+    label: 'qoder@example.com',
+    plan: 'Ultra',
+    windows: [
+      {
+        key: 'monthly',
+        label: 'Plan credits',
+        periodHours: 0,
+        resetInHours: 0,
+        usedNow: 3,
+        monthly: true,
+      },
+      {
+        key: 'add_on',
+        label: 'Add-on credits',
+        periodHours: 0,
+        resetInHours: 0,
+        usedNow: 24,
+        balance: true,
+      },
+    ],
+  },
 ];
 
 /** A monthly spec's period and reset for `now`: the current UTC calendar month. */
@@ -200,6 +227,15 @@ export function buildOwnerPoolHistory(
       const windows: Record<string, unknown> = {};
       account.windows.forEach((spec) => {
         const window = resolveMonthly(spec, now);
+        if (window.balance) {
+          windows[window.key] = {
+            used_percent: round((window.usedNow * (t - start)) / historyMs),
+            resets_at: null,
+            period_hours: 0,
+            ...(window.label ? { label: window.label } : {}),
+          };
+          return;
+        }
         const { used, resetsAt } = usedAt(window, t);
         windows[window.key] = {
           used_percent: round(t === now ? window.usedNow : used),
