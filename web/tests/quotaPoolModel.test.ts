@@ -631,6 +631,49 @@ describe('pools for every provider', () => {
     expect(poolChartWindows('xai', xai)).toEqual(['monthly']);
   });
 
+  test('an Antigravity spike that falls straight back is dropped, a lasting early reset is kept', () => {
+    const reset = NOW + 30 * H;
+    const h = history(
+      [{ id: 'g', provider: 'antigravity' }],
+      [
+        sample(NOW - 5 * H, 'g', { group_x_weekly: { used: 70, resetsAt: reset } }),
+        // Every window reported untouched while the account was failing.
+        sample(NOW - 4 * H, 'g', { group_x_weekly: { used: 0, resetsAt: NOW + 160 * H } }),
+        sample(NOW - 3 * H, 'g', { group_x_weekly: { used: 0, resetsAt: NOW + 161 * H } }),
+        sample(NOW - 2 * H, 'g', { group_x_weekly: { used: 72, resetsAt: reset } }),
+      ]
+    );
+    const [track] = buildAccountTracks(h, 'antigravity', 'group_x_weekly');
+    expect(track.points.map((point) => point.remaining)).toEqual([30, 28]);
+    const early = history(
+      [{ id: 'g', provider: 'antigravity' }],
+      [
+        sample(NOW - 5 * H, 'g', { group_x_weekly: { used: 100, resetsAt: reset } }),
+        sample(NOW - 4 * H, 'g', { group_x_weekly: { used: 0, resetsAt: NOW + 160 * H } }),
+        sample(NOW - 3 * H, 'g', { group_x_weekly: { used: 5, resetsAt: NOW + 160 * H } }),
+      ]
+    );
+    expect(buildAccountTracks(early, 'antigravity', 'group_x_weekly')[0].points).toHaveLength(3);
+  });
+
+  test('an account that stops listing a window leaves that pool', () => {
+    const h = history(
+      [
+        { id: 'a', provider: 'antigravity' },
+        { id: 'b', provider: 'antigravity' },
+      ],
+      [
+        sample(NOW - 20 * H, 'a', { group_x_weekly: { used: 0 }, group_y_weekly: { used: 10 } }),
+        sample(NOW - H, 'a', { group_y_weekly: { used: 20 } }),
+        sample(NOW - H, 'b', { group_x_weekly: { used: 100 }, group_y_weekly: { used: 50 } }),
+      ]
+    );
+    expect(buildAccountTracks(h, 'antigravity', 'group_x_weekly').map((t) => t.authIndex)).toEqual([
+      'b',
+    ]);
+    expect(buildAccountTracks(h, 'antigravity', 'group_y_weekly')).toHaveLength(2);
+  });
+
   test('a provider that reports only a short window still gets its line', () => {
     const h = history(
       [{ id: 's', provider: 'muse' }],

@@ -5,7 +5,8 @@
  * `&providers=two` to record only Claude and Codex (no xAI/Antigravity pools),
  * `&pool=owner` for the owner's hub (Claude Pro + Max 5x, Codex Plus + prolite,
  * one Antigravity account with four group windows, one xAI weekly window),
- * and `&weights=off` to simulate a hub without server-side plan weights
+ * `&pool=live` for a hub's real `quota-history` response saved (untracked) as
+ * `__fixtures__/live.local.json`, and `&weights=off` to simulate a hub without server-side plan weights
  * (`/routing/plan-weights` 404, weights kept in the browser). Loaded through a dynamic import
  * guarded by `import.meta.env.DEV`, so production bundles never contain it.
  *
@@ -49,7 +50,24 @@ export function installQuotaHistoryFixture(): void {
   const params = new URLSearchParams(window.location.search);
   const historyOff = params.get('history') === 'off';
   const weightsOff = params.get('weights') === 'off';
-  if (params.get('pool') === 'owner') {
+  const liveDump = Object.values(
+    import.meta.glob('./live.local.json', { eager: true, import: 'default' })
+  )[0] as { now: number; accounts: never[]; samples: never[] } | undefined;
+  if (params.get('pool') === 'live' && liveDump) {
+    fixture.payload.now = liveDump.now;
+    fixture.payload.accounts = liveDump.accounts;
+    fixture.payload.samples = liveDump.samples;
+    fixture.credentials.files = (liveDump.accounts as Array<Record<string, unknown>>).map(
+      (account) => ({
+        name: `${account.provider}-${account.auth_index}.json`,
+        type: account.provider,
+        provider: account.provider,
+        email: account.label,
+        auth_index: account.auth_index,
+        status: 'active',
+      })
+    ) as never;
+  } else if (params.get('pool') === 'owner') {
     const owner = buildOwnerPoolHistory(fixture.payload.now);
     fixture.payload.accounts = owner.accounts;
     fixture.payload.samples = owner.samples;

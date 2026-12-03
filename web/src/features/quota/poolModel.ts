@@ -506,8 +506,10 @@ export function buildAccountTracks(
     const windowKey = selectWindowKey(samples, choice, provider);
     if (!windowKey) return;
     const points: TrackPoint[] = [];
+    let latestReading = -Infinity;
     samples.forEach((sample) => {
       if (sample.error) return;
+      latestReading = Math.max(latestReading, sample.t);
       const window: QuotaHistoryWindow | undefined = sample.windows[windowKey];
       if (!window || window.usedPercent == null) return;
       points.push({
@@ -517,7 +519,12 @@ export function buildAccountTracks(
         periodHours: window.periodHours,
       });
     });
+    if (provider === 'antigravity') dropTransientRefills(points);
     if (points.length === 0) return;
+    // The account still reports but no longer lists this window (Antigravity
+    // drops a model group an account loses): it has left this pool, and its
+    // last reading must not be carried forward.
+    if (latestReading - points[points.length - 1].t > retireGraceMs(history)) return;
     tracks.push({
       authIndex: account.authIndex,
       label: account.label || account.authIndex,
@@ -533,6 +540,48 @@ export function buildAccountTracks(
     track.share = heaviest > 0 ? track.weight / heaviest : 1;
   });
   return tracks;
+}
+
+/** How long a window may go unreported before it counts as retired. */
+const retireGraceMs = (history: QuotaHistory): number =>
+  Math.max(CURRENT_WINDOW_GRACE_MS, 3 * history.intervalSeconds * 1000);
+
+/** A refill at least this large before the previous reading's reset is suspect. */
+const SUSPECT_REFILL_POINTS = 20;
+/** Readings returning to within this many points of the earlier level undo the refill. */
+const REFILL_UNDONE_POINTS = 10;
+const REFILL_SLACK_MS = 10 * MINUTE_MS;
+
+/**
+ * Antigravity sometimes answers with every window untouched while an account
+ * is failing, then returns to the real figures; those readings would draw a
+ * spike. Remove a run of readings that refills before the previous reading's
+ * reset and is followed by a reading back near the earlier level. A refill
+ * that lasts (Antigravity does reset some windows early) is kept. In place.
+ */
+export function dropTransientRefills(points: TrackPoint[]): void {
+  const kept: TrackPoint[] = [];
+  let i = 0;
+  while (i < points.length) {
+    const previous = kept[kept.length - 1];
+    const suspect = (point: TrackPoint) =>
+      previous !== undefined &&
+      previous.resetsAt !== null &&
+      point.t < previous.resetsAt - REFILL_SLACK_MS &&
+      point.remaining - previous.remaining >= SUSPECT_REFILL_POINTS;
+    if (suspect(points[i])) {
+      let end = i;
+      while (end < points.length && suspect(points[end])) end += 1;
+      const after = points[end];
+      if (after && after.remaining <= previous!.remaining + REFILL_UNDONE_POINTS) {
+        i = end;
+        continue;
+      }
+    }
+    kept.push(points[i]);
+    i += 1;
+  }
+  points.splice(0, points.length, ...kept);
 }
 
 /** Capacity of one account in pool percent: 100 × its share of the heaviest plan. */

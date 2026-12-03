@@ -74,16 +74,27 @@
   stroke-width: 3px;
 }
 
-.nowRule,
 .hoverRule {
   stroke: var(--border-strong);
   stroke-width: 1;
   shape-rendering: crispEdges;
 }
 
+/* Now: a solid full-height rule with a chip on top, the strongest mark on the chart. */
+.nowRule {
+  stroke: var(--foreground);
+  stroke-opacity: 0.75;
+  stroke-width: 1.5;
+}
+
+.nowChip {
+  fill: var(--foreground);
+}
+
 .nowLabel {
-  fill: var(--muted-foreground);
+  fill: var(--card);
   font-size: var(--text-xs);
+  font-weight: 600;
 }
 
 .nowDot,

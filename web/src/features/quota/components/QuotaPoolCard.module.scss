@@ -264,6 +264,13 @@
   color: var(--muted-foreground);
 }
 
+.burnAverage {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+
 .seriesHint {
   display: block;
   color: var(--muted-foreground);

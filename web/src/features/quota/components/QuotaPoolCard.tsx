@@ -41,7 +41,7 @@ import {
   type PoolView,
   type PoolWindowChoice,
 } from '../poolModel';
-import { formatDuration, formatMonthDay, formatWeekdayTime, POOL_UNITS } from '../poolFormat';
+import { formatDuration, formatMonthDay, formatResetInstant, POOL_UNITS } from '../poolFormat';
 import { formatPlanName, formatWeight, planKey } from '../poolPrefs';
 import { windowLabel } from '../poolWindowLabels';
 import type { PlanWeightsMode } from '../hooks/usePlanWeights';
@@ -257,6 +257,21 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
       notBy
     );
 
+  // The projection leans on the 7-day average further out, so show it when it differs.
+  const burnValue = (view: PoolView): ReactNode => {
+    const recent = units.rate(view.burnRate);
+    const sustained = units.rate(view.burnEstimate.sustainedRate);
+    if (sustained === recent) return recent;
+    return (
+      <>
+        {recent}
+        <span className={styles.burnAverage}>
+          {t('quota_pool.burn_week_average', { rate: sustained })}
+        </span>
+      </>
+    );
+  };
+
   // Labels follow the main window; every line uses the same burn window.
   const limited = primary?.view.burnEstimate.confidence === 'limited';
   const statsFor = (view: PoolView): StatItem[] => {
@@ -271,7 +286,9 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
           : collecting
             ? t('quota_pool.collecting_data')
             : view.poolEmptyAt !== null
-              ? formatWeekdayTime(view.poolEmptyAt, locale)
+              ? view.poolEmptyAt <= now
+                ? t('quota_pool.pool_empty_now')
+                : formatResetInstant(view.poolEmptyAt, now, locale)
               : notBy,
       },
       {
@@ -289,7 +306,10 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
         key: 'next-reset',
         label: t('quota_pool.stat_next_reset'),
         value: view.nextReset
-          ? `${units.signed(view.nextReset.amount)}, ${formatWeekdayTime(view.nextReset.at, locale)}`
+          ? // A reset that restores nothing (an untouched window) shows just when it comes.
+            units.signed(view.nextReset.amount) === units.signed(0)
+            ? formatResetInstant(view.nextReset.at, now, locale)
+            : `${units.signed(view.nextReset.amount)}, ${formatResetInstant(view.nextReset.at, now, locale)}`
           : '—',
       },
       {
@@ -300,7 +320,7 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
         value: !hasTracks
           ? '—'
           : view.burnEstimate.ready
-            ? units.rate(view.burnRate)
+            ? burnValue(view)
             : t('quota_pool.collecting_data'),
       },
     ];
