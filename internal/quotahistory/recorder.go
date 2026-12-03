@@ -214,6 +214,9 @@ func (r *Recorder) Apply(s Settings) error {
 			coreauth.ObserveAuthPlan(auth.ID, plan)
 		}
 	}
+	if errRestore := r.restoreRouting(store, s); errRestore != nil {
+		log.WithError(errRestore).Warn("quota-history: restore routing readings")
+	}
 	r.wg.Add(1)
 	go r.run(r.ctx, store, s)
 	log.Infof("quota-history: recording every %s to %s (retention %s)", s.Interval, s.Path, s.Retention)
@@ -419,6 +422,16 @@ func (r *Recorder) sample(ctx context.Context, auth *coreauth.Auth) record {
 	}
 	rec.Windows = windows
 	rec.Plan = plan
+	rec.RoutingVersion = 1
+	rec.RoutingScopes = make(map[string][]string)
+	for key, window := range windows {
+		if len(window.modelScope) > 0 {
+			rec.RoutingScopes[key] = window.modelScope
+		}
+		if window.estimated {
+			rec.EstimatedWindows = append(rec.EstimatedWindows, key)
+		}
+	}
 	if plan != "" {
 		r.setPlan(auth.Index, plan)
 	}
@@ -427,7 +440,17 @@ func (r *Recorder) sample(ctx context.Context, auth *coreauth.Auth) record {
 	if providerOf(auth) == "mistral" {
 		return rec
 	}
-	r.publishRouting(auth, plan, windows, time.UnixMilli(rec.T))
+	r.publishWindows(auth, plan, windows, time.UnixMilli(rec.T))
+	if r.deps.RecoverQuota != nil && showsAllowance(auth, windows) {
+		r.deps.RecoverQuota(ctx, auth, time.UnixMilli(rec.T))
+	}
+	return rec
+}
+
+// publishWindows is shared by live polls and startup restoration. Observation
+// timestamps always identify the original provider sample.
+func (r *Recorder) publishWindows(auth *coreauth.Auth, plan string, windows map[string]Window, observedAt time.Time) {
+	r.publishRouting(auth, plan, windows, observedAt)
 	observations := make([]coreauth.QuotaWindow, 0, len(windows))
 	for key, window := range windows {
 		// A usage figure the parser had to assume is charted but does not steer routing.
@@ -441,14 +464,10 @@ func (r *Recorder) sample(ctx context.Context, auth *coreauth.Auth) record {
 		observations = append(observations, coreauth.QuotaWindow{Key: key, UsedPercent: window.UsedPercent,
 			ResetAt: time.UnixMilli(*window.ResetsAt), Period: time.Duration(window.PeriodHours * float64(time.Hour)), ModelScope: scope})
 	}
-	coreauth.ObserveQuotaWindows(auth.ID, time.UnixMilli(rec.T), observations)
+	coreauth.ObserveQuotaWindows(auth.ID, observedAt, observations)
 	if providerOf(auth) == "claude" {
-		coreauth.ObserveScopedWeeklyWindows(auth.ID, time.UnixMilli(rec.T), scopedWeeklyWindows(windows))
+		coreauth.ObserveScopedWeeklyWindows(auth.ID, observedAt, scopedWeeklyWindows(windows))
 	}
-	if r.deps.RecoverQuota != nil && showsAllowance(auth, windows) {
-		r.deps.RecoverQuota(ctx, auth, time.UnixMilli(rec.T))
-	}
-	return rec
 }
 
 // showsAllowance reports whether a Claude or Codex reading has allowance left
@@ -777,7 +796,9 @@ func (r *Recorder) forgetUntracked(enabled bool) {
 		// The last plugin list keeps plugin-provider accounts tracked across a
 		// settings change; trackable applies the new allowlist to them.
 		for _, auth := range r.trackable(r.pluginProviders(context.Background(), false)) {
-			tracked[auth.ID] = true
+			if !isDisabled(auth) {
+				tracked[auth.ID] = true
+			}
 		}
 	}
 	for _, auth := range r.deps.ListAuths() {

@@ -358,7 +358,7 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 		if errClose := httpResp.Body.Close(); errClose != nil {
 			log.Errorf("response body close error: %v", errClose)
 		}
-		return resp, wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, err)
+		return resp, wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, &helps.AcceptedResponseError{Err: err})
 	}
 	defer func() {
 		if errClose := decodedBody.Close(); errClose != nil {
@@ -369,7 +369,15 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	helps.AppendAPIResponseChunk(ctx, e.cfg, data)
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
-		return resp, wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, err)
+		var responseErr error = &helps.AcceptedResponseError{Err: err}
+		if upstreamStream {
+			// A complete vendor error event remains authoritative even if the
+			// decoder subsequently fails while reading the response trailer.
+			if vendorErr, ok := validateClaudeStreamingResponse(data).(statusErr); ok && !vendorErr.streamTruncated {
+				responseErr = vendorErr
+			}
+		}
+		return resp, wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, responseErr)
 	}
 	var streamUsage helps.StreamUsageBuffer
 	threadMessageID := ""

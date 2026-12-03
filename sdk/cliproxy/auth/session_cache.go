@@ -17,12 +17,15 @@ type sessionBinding struct {
 	sessionID string
 	provider  string
 	sequence  uint64
+	scope     string
+	model     string
 }
 
 // sessionEntry stores an auth binding, its identifier aliases, and expiration.
 type sessionEntry struct {
 	authID    string
 	expiresAt time.Time
+	touchedAt time.Time
 	aliases   []string
 	binding   sessionBinding
 }
@@ -40,6 +43,14 @@ type SessionCache struct {
 	stopOnce         sync.Once
 	sessionGroups    map[string]map[string]struct{}
 	bindingSequence  uint64
+	nowFunc          func() time.Time
+}
+
+func (c *SessionCache) now() time.Time {
+	if c.nowFunc != nil {
+		return c.nowFunc()
+	}
+	return time.Now()
 }
 
 // NewSessionCache creates a cache with the specified TTL.
@@ -94,7 +105,7 @@ func (c *SessionCache) Get(sessionID string) (string, bool) {
 		return "", false
 	}
 	c.mu.RLock()
-	now := time.Now()
+	now := c.now()
 	entry, ok := c.entries[sessionID]
 	if ok && now.Before(entry.expiresAt) {
 		c.mu.RUnlock()
@@ -112,7 +123,7 @@ func (c *SessionCache) Get(sessionID string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if time.Now().Before(entry.expiresAt) {
+	if c.now().Before(entry.expiresAt) {
 		return entry.authID, true
 	}
 	c.removeAliasGroupLocked(entry)
@@ -132,7 +143,7 @@ func (c *SessionCache) GetAndRefresh(sessionID string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	now := time.Now()
+	now := c.now()
 	if !now.Before(entry.expiresAt) {
 		c.removeAliasGroupLocked(entry)
 		return "", false
@@ -170,7 +181,7 @@ func (c *SessionCache) setAliases(authID string, binding sessionBinding, session
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ensureInitializedLocked()
-	now := time.Now()
+	now := c.now()
 
 	aliases := mergeSessionAliases(nil, sessionIDs...)
 	previousGroups := make([]sessionEntry, 0, len(sessionIDs))
@@ -214,13 +225,13 @@ func (c *SessionCache) replaceAliasGroupsLocked(authID string, expiresAt time.Ti
 	if existing, ok := c.groups[primaryKey]; ok {
 		c.removeAliasGroupLocked(existing)
 	}
-	entry := sessionEntry{authID: authID, expiresAt: expiresAt, aliases: append([]string(nil), aliases...), binding: binding}
+	entry := sessionEntry{authID: authID, expiresAt: expiresAt, touchedAt: expiresAt.Add(-c.ttl), aliases: append([]string(nil), aliases...), binding: binding}
 	c.groups[primaryKey] = entry
-	if binding.sequence != 0 {
-		if c.sessionGroups[binding.sessionID] == nil {
-			c.sessionGroups[binding.sessionID] = make(map[string]struct{})
+	for _, sessionID := range indexedSessionIDs(entry) {
+		if c.sessionGroups[sessionID] == nil {
+			c.sessionGroups[sessionID] = make(map[string]struct{})
 		}
-		c.sessionGroups[binding.sessionID][primaryKey] = struct{}{}
+		c.sessionGroups[sessionID][primaryKey] = struct{}{}
 	}
 	for _, alias := range aliases {
 		c.entries[alias] = entry
@@ -255,10 +266,12 @@ func (c *SessionCache) removeAliasGroupLocked(entry sessionEntry) {
 	primaryKey := entry.aliases[0]
 	if currentGroup, ok := c.groups[primaryKey]; ok && sameSessionEntryGroup(currentGroup, entry) {
 		delete(c.groups, primaryKey)
-		if groups := c.sessionGroups[entry.binding.sessionID]; groups != nil {
-			delete(groups, primaryKey)
-			if len(groups) == 0 {
-				delete(c.sessionGroups, entry.binding.sessionID)
+		for _, sessionID := range indexedSessionIDs(entry) {
+			if groups := c.sessionGroups[sessionID]; groups != nil {
+				delete(groups, primaryKey)
+				if len(groups) == 0 {
+					delete(c.sessionGroups, sessionID)
+				}
 			}
 		}
 		if elem, ok := c.evictionElements[primaryKey]; ok {
@@ -356,16 +369,19 @@ func mergeSessionAliases(existing []string, candidates ...string) []string {
 
 // latestSessionAuth observes the newest live selection on the requested real providers.
 // It does not refresh TTL or eviction order and visits only this session's groups.
-func (c *SessionCache) latestSessionAuth(sessionID string, providers map[string]struct{}) string {
+func (c *SessionCache) latestSessionAuth(sessionID string, providers map[string]struct{}, scopes ...string) string {
 	if c == nil || sessionID == "" || len(providers) == 0 {
 		return ""
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	now := time.Now()
+	now := c.now()
 	var latest sessionEntry
 	for key := range c.sessionGroups[sessionID] {
 		entry := c.groups[key]
+		if len(scopes) > 0 && entry.binding.scope != scopes[0] {
+			continue
+		}
 		if _, ok := providers[entry.binding.provider]; !ok || !now.Before(entry.expiresAt) {
 			continue
 		}
@@ -384,7 +400,7 @@ func (c *SessionCache) Touch(sessionID, expectedAuthID string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ensureInitializedLocked()
-	now := time.Now()
+	now := c.now()
 	entry, ok := c.entries[sessionID]
 	if !ok || entry.authID != expectedAuthID || !now.Before(entry.expiresAt) {
 		return false
@@ -502,7 +518,7 @@ func (c *SessionCache) Len() int {
 }
 
 func (c *SessionCache) cleanup() {
-	now := time.Now()
+	now := c.now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ensureInitializedLocked()
@@ -511,4 +527,45 @@ func (c *SessionCache) cleanup() {
 			c.removeAliasGroupLocked(group)
 		}
 	}
+}
+
+// indexedSessionIDs indexes explicit aliases for read-only lookup without
+// putting raw identifiers into the separate persistent cache.
+func indexedSessionIDs(entry sessionEntry) []string {
+	ids := []string{entry.binding.sessionID}
+	for _, alias := range entry.aliases {
+		_, rest, ok := strings.Cut(alias, "::")
+		if !ok {
+			continue
+		}
+		if entry.binding.sequence != 0 {
+			if id, okSuffix := strings.CutSuffix(rest, "::"+entry.binding.model); okSuffix {
+				ids = append(ids, id)
+			}
+		} else if last := strings.LastIndex(rest, "::"); last >= 0 {
+			ids = append(ids, rest[:last])
+		}
+	}
+	return mergeSessionAliases(nil, ids...)
+}
+
+func (c *SessionCache) lookupScopedSessionAuths(provider, model, sessionID string) []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	var authIDs []string
+	suffix := "::" + sessionID + "::" + model
+	for key := range c.sessionGroups[sessionID] {
+		entry := c.groups[key]
+		if !c.now().Before(entry.expiresAt) {
+			continue
+		}
+		for _, alias := range entry.aliases {
+			namespace, _, _ := strings.Cut(alias, "::")
+			if strings.HasPrefix(namespace, provider+"/request/") && strings.HasSuffix(alias, suffix) {
+				authIDs = append(authIDs, entry.authID)
+				break
+			}
+		}
+	}
+	return authIDs
 }

@@ -1621,3 +1621,40 @@ func TestRequestLoggingMiddlewareIsolatesDeferredResponseAcrossStreamCancelAndGi
 		}
 	})
 }
+
+type blockedCaptureBody struct {
+	started chan struct{}
+	closed  chan struct{}
+}
+
+func (b *blockedCaptureBody) Read(p []byte) (int, error) {
+	close(b.started)
+	<-b.closed
+	return copy(p, "late bytes"), io.EOF
+}
+
+func (b *blockedCaptureBody) Close() error {
+	close(b.closed)
+	return nil
+}
+
+func TestDeferredRequestBodyCaptureCloseDuringBlockedRead(t *testing.T) {
+	body := &blockedCaptureBody{started: make(chan struct{}), closed: make(chan struct{})}
+	capture := &deferredRequestBodyCapture{body: body, contentLength: -1}
+	done := make(chan string, 1)
+	go func() {
+		payload := make([]byte, 32)
+		n, _ := capture.Read(payload)
+		done <- string(payload[:n])
+	}()
+	<-body.started
+	if errClose := capture.Close(); errClose != nil {
+		t.Fatal(errClose)
+	}
+	if got := <-done; got != "late bytes" {
+		t.Fatalf("reader got %q", got)
+	}
+	if payload, _, errRead := capture.Bytes(); errRead != nil || len(payload) != 0 || capture.hasRead() || capture.isComplete() {
+		t.Fatalf("late read changed the finalized capture: %q, %v", payload, errRead)
+	}
+}

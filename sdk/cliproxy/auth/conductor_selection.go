@@ -748,6 +748,14 @@ func (m *Manager) SetSelector(selector Selector) {
 		m.mu.Unlock()
 		return
 	}
+	if affinity, ok := selector.(*SessionAffinitySelector); ok {
+		if m.affinityPersistence == nil {
+			m.affinityPersistence = affinity.persistence
+		}
+		affinity.persistence = m.affinityPersistence
+		affinity.persistenceManaged = true
+		affinity.authCandidates = m.List
+	}
 	m.selector = selector
 	m.mu.Unlock()
 

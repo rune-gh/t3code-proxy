@@ -1244,3 +1244,36 @@ func TestFileSynthesizerRecordsIncompleteFiles(t *testing.T) {
 		}
 	})
 }
+
+func TestFileSynthesizer_Synthesize_ProxyConnectionPool(t *testing.T) {
+	tempDir := t.TempDir()
+	authData := map[string]any{
+		"type":                  "xai",
+		"email":                 "test@example.com",
+		"proxy_url":             "socks5://user:pass@127.0.0.1:1080",
+		"proxy_connection_pool": true,
+	}
+	data, _ := json.Marshal(authData)
+	if err := os.WriteFile(filepath.Join(tempDir, "xai-auth.json"), data, 0o600); err != nil {
+		t.Fatalf("failed to write auth file: %v", err)
+	}
+
+	synth := NewFileSynthesizer()
+	ctx := &SynthesisContext{
+		Config:      &config.Config{},
+		AuthDir:     tempDir,
+		Now:         time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+		IDGenerator: NewStableIDGenerator(),
+	}
+	auths, err := synth.Synthesize(ctx)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(auths) != 1 {
+		t.Fatalf("expected 1 auth, got %d", len(auths))
+	}
+	pool := auths[0].ProxyConnectionPool
+	if pool == nil || pool.Enabled == nil || !*pool.Enabled {
+		t.Fatalf("ProxyConnectionPool = %+v, want enabled", pool)
+	}
+}

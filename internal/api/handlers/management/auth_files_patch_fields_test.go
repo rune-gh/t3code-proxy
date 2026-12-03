@@ -1512,3 +1512,52 @@ func mustGetAuthByID(t *testing.T, manager *coreauth.Manager, id string) *coreau
 	}
 	return got
 }
+
+func TestPatchAuthFileFields_ProxyConnectionPool(t *testing.T) {
+	t.Setenv("MANAGEMENT_PASSWORD", "")
+
+	store := &memoryAuthStore{}
+	manager := coreauth.NewManager(store, nil, nil)
+	record := &coreauth.Auth{
+		ID:         "xai.json",
+		FileName:   "xai.json",
+		Provider:   "xai",
+		Attributes: map[string]string{"path": "/tmp/xai.json"},
+		Metadata:   map[string]any{"type": "xai"},
+	}
+	if _, errRegister := manager.Register(context.Background(), record); errRegister != nil {
+		t.Fatalf("failed to register auth record: %v", errRegister)
+	}
+	h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: t.TempDir()}, manager)
+
+	patch := func(body string) *coreauth.Auth {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		req := httptest.NewRequest(http.MethodPatch, "/v0/management/auth-files/fields", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		ctx.Request = req
+		h.PatchAuthFileFields(ctx)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected status %d, got %d with body %s", http.StatusOK, rec.Code, rec.Body.String())
+		}
+		updated, ok := manager.GetByID("xai.json")
+		if !ok || updated == nil {
+			t.Fatal("expected auth record to exist after patch")
+		}
+		return updated
+	}
+
+	updated := patch(`{"name":"xai.json","proxy_url":"socks5://user:pass@127.0.0.1:1080","proxy_connection_pool":{"max-idle-conns-per-host":4}}`)
+	if updated.ProxyConnectionPool == nil || updated.ProxyConnectionPool.MaxIdleConnsPerHost == nil || *updated.ProxyConnectionPool.MaxIdleConnsPerHost != 4 {
+		t.Fatalf("ProxyConnectionPool = %+v, want max-idle-conns-per-host 4", updated.ProxyConnectionPool)
+	}
+
+	updated = patch(`{"name":"xai.json","proxy_connection_pool":null}`)
+	if updated.ProxyConnectionPool != nil {
+		t.Fatalf("ProxyConnectionPool = %+v, want nil after removing the field", updated.ProxyConnectionPool)
+	}
+	if updated.ProxyURL != "socks5://user:pass@127.0.0.1:1080" {
+		t.Fatalf("ProxyURL = %q, want it untouched", updated.ProxyURL)
+	}
+}

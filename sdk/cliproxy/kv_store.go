@@ -16,17 +16,25 @@ func (s *Service) applyKVStoreConfig(cfg *config.Config) {
 	}
 	s.kvStoreManaged.Store(true)
 	if cfg == nil || cfg.Home.Enabled || home.Current() != nil || cfg.KVStore.Disabled {
+		if s.coreManager != nil {
+			s.coreManager.SetSessionAffinityPersistenceEnabled(false)
+		}
 		if errShutdown := kvstore.ShutdownLocal(); errShutdown != nil {
 			log.Errorf("failed to shutdown local kv store: %v", errShutdown)
 		}
 		return
 	}
-	_ = kvstore.ConfigureLocal(true, cfg.EffectiveKVStorePath())
+	if errConfigure := kvstore.ConfigureLocal(true, cfg.EffectiveKVStorePath()); errConfigure == nil && s.coreManager != nil {
+		s.coreManager.SetSessionAffinityPersistenceEnabled(true)
+	}
 }
 
 func (s *Service) shutdownKVStore() error {
 	if s == nil {
 		return nil
+	}
+	if s.coreManager != nil {
+		s.coreManager.CloseSessionAffinityPersistence()
 	}
 	s.kvStoreManaged.Store(false)
 	return kvstore.ShutdownLocal()

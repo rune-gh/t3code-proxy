@@ -16,6 +16,14 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+// AcceptedResponseError marks a read or decoding failure after upstream acceptance.
+// The generation may have run, so it must not be replayed or cool the credential.
+type AcceptedResponseError struct{ Err error }
+
+func (e *AcceptedResponseError) Error() string           { return e.Err.Error() }
+func (e *AcceptedResponseError) Unwrap() error           { return e.Err }
+func (e *AcceptedResponseError) IsStreamTruncated() bool { return true }
+
 type compositeReadCloser struct {
 	io.Reader
 	closers []func() error

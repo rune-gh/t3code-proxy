@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -80,7 +81,7 @@ func RequestLoggingMiddleware(logger logging.RequestLogger) gin.HandlerFunc {
 		deferredCapture := attachDeferredRequestBodyCapture(c.Request, logger, requestInfo, false, false)
 		if captureBody {
 			c.Set(authenticatedRequestBodyCapturerContextKey, func() {
-				if deferredCapture != nil && deferredCapture.bytesRead == 0 {
+				if deferredCapture != nil && !deferredCapture.hasRead() {
 					c.Request.Body = deferredCapture.body
 					requestInfo.deferredBodyCapture = nil
 					deferredCapture.Cleanup()
@@ -151,6 +152,7 @@ func CaptureAuthenticatedRequestBody(c *gin.Context) {
 }
 
 type deferredRequestBodyCapture struct {
+	mu            sync.Mutex
 	body          io.ReadCloser
 	factory       fileBodySourceFactory
 	memBuf        bytes.Buffer
@@ -188,7 +190,13 @@ func (c *deferredRequestBodyCapture) Read(payload []byte) (int, error) {
 	if c == nil || c.body == nil {
 		return 0, io.EOF
 	}
+	// Close must be able to unblock the underlying read.
 	n, errRead := c.body.Read(payload)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.finished {
+		return n, errRead
+	}
 	if errRead == io.EOF {
 		c.sawEOF = true
 	}
@@ -196,7 +204,7 @@ func (c *deferredRequestBodyCapture) Read(payload []byte) (int, error) {
 		return n, errRead
 	}
 	c.bytesRead += int64(n)
-	if c.skipCapture || c.captureErr != nil || c.finished {
+	if c.skipCapture || c.captureErr != nil {
 		return n, errRead
 	}
 
@@ -273,17 +281,16 @@ func (c *deferredRequestBodyCapture) Close() error {
 	if c == nil {
 		return nil
 	}
-	_ = c.Finish()
+	c.mu.Lock()
+	_ = c.finishLocked()
+	c.mu.Unlock()
 	if c.body == nil {
 		return nil
 	}
 	return c.body.Close()
 }
 
-func (c *deferredRequestBodyCapture) Finish() error {
-	if c == nil {
-		return nil
-	}
+func (c *deferredRequestBodyCapture) finishLocked() error {
 	if c.finished {
 		return c.captureErr
 	}
@@ -301,7 +308,9 @@ func (c *deferredRequestBodyCapture) Bytes() ([]byte, string, error) {
 	if c == nil || c.skipCapture {
 		return nil, "", nil
 	}
-	if errFinish := c.Finish(); errFinish != nil {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if errFinish := c.finishLocked(); errFinish != nil {
 		return nil, "", errFinish
 	}
 	if c.source != nil {
@@ -309,31 +318,37 @@ func (c *deferredRequestBodyCapture) Bytes() ([]byte, string, error) {
 		if errBytes != nil {
 			return nil, "", errBytes
 		}
-		return body, c.statusMarker(), nil
+		return body, c.statusMarkerLocked(), nil
 	}
 	var body []byte
 	if c.memBuf.Len() > 0 {
 		body = bytes.Clone(c.memBuf.Bytes())
 	}
-	return body, c.statusMarker(), nil
+	return body, c.statusMarkerLocked(), nil
 }
 
 func (c *deferredRequestBodyCapture) isComplete() bool {
-	if c == nil {
-		return true
-	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.isCompleteLocked()
+}
+
+func (c *deferredRequestBodyCapture) hasRead() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.bytesRead > 0
+}
+
+func (c *deferredRequestBodyCapture) isCompleteLocked() bool {
 	return c.sawEOF || (c.contentLength >= 0 && c.bytesRead >= c.contentLength)
 }
 
-func (c *deferredRequestBodyCapture) statusMarker() string {
-	if c == nil {
-		return ""
-	}
+func (c *deferredRequestBodyCapture) statusMarkerLocked() string {
 	var markers []string
 	if c.truncated {
 		markers = append(markers, fmt.Sprintf("[REQUEST BODY TRUNCATED: captured first %d bytes]", c.bytesCaptured))
 	}
-	if !c.isComplete() {
+	if !c.isCompleteLocked() {
 		if c.contentLength >= 0 {
 			markers = append(markers, fmt.Sprintf("[REQUEST BODY CAPTURE INCOMPLETE: consumed %d of %d bytes]", c.bytesRead, c.contentLength))
 		} else {
@@ -347,7 +362,9 @@ func (c *deferredRequestBodyCapture) Cleanup() {
 	if c == nil {
 		return
 	}
-	if errFinish := c.Finish(); errFinish != nil {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if errFinish := c.finishLocked(); errFinish != nil {
 		log.WithError(errFinish).Warn("failed to finish deferred request body capture")
 	}
 	c.memBuf.Reset()

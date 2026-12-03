@@ -661,10 +661,19 @@ func (m *Manager) updateInternalLocked(ctx context.Context, base, auth *Auth, mo
 		executorKeyFromAuth(existingBeforeSave) != executorKeyFromAuth(authClone)
 	forgetEpoch := authClone.RegistrationEpoch
 	forgetGen := authClone.Generation
+	if shouldForgetWeighted && m.affinityPersistence != nil {
+		m.affinityPersistence.retireAuth(authClone.ID, forgetEpoch, forgetGen)
+	}
 	m.mu.Unlock()
 	_ = schedulerSnapshot
 	if shouldForgetWeighted {
 		m.forgetWeightedAuthUpTo(authClone.ID, forgetEpoch, forgetGen)
+		// Keep the live binding observable for the supported disabled/never
+		// contract, while removing it from durable restart state.
+		m.mu.RLock()
+		persistence := m.affinityPersistence
+		m.mu.RUnlock()
+		persistence.flush()
 	}
 	return auth.Clone(), true, cooldownStateChanged, nil
 }
@@ -717,6 +726,9 @@ func (m *Manager) RemoveIf(ctx context.Context, id string, predicate func(*Auth)
 		return false
 	}
 	provider := strings.TrimSpace(existing.Provider)
+	if m.affinityPersistence != nil {
+		m.affinityPersistence.retireAuth(id, existing.RegistrationEpoch, ^uint64(0))
+	}
 	delete(m.auths, id)
 	m.notifyAuthChangeLocked(id)
 	if m.modelPoolOffsets != nil {
@@ -741,6 +753,11 @@ func (m *Manager) RemoveIf(ctx context.Context, id string, predicate func(*Auth)
 	tombstoneEpoch := m.authEpochs[id]
 	m.mu.Unlock()
 	m.forgetWeightedAuthUpTo(id, tombstoneEpoch, ^uint64(0))
+	m.invalidateSessionAffinity(id)
+	ForgetQuotaWindows(id)
+	ForgetScopedWeeklyWindows(id)
+	ForgetShortWindowUsage(id)
+	ObserveAuthPlan(id, "")
 	releaseMutation()
 
 	if !shouldDeferAPIKeyModelAliasRebuild(ctx) {
@@ -751,7 +768,6 @@ func (m *Manager) RemoveIf(ctx context.Context, id string, predicate func(*Auth)
 	}
 	m.structuralEpoch.Add(1)
 	m.queueRefreshUnschedule(id)
-	m.invalidateSessionAffinity(id)
 
 	if provider != "" {
 		if exec, ok := m.Executor(provider); ok && exec != nil {
@@ -770,6 +786,10 @@ func (m *Manager) invalidateSessionAffinity(authID string) {
 	if m == nil || authID == "" {
 		return
 	}
+	m.mu.RLock()
+	persistence := m.affinityPersistence
+	m.mu.RUnlock()
+	persistence.invalidateAuth(authID)
 	sel := m.Selector()
 	if invalidator, ok := sel.(interface{ InvalidateAuth(string) }); ok && invalidator != nil {
 		invalidator.InvalidateAuth(authID)

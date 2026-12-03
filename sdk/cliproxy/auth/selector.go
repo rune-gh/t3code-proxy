@@ -1411,12 +1411,15 @@ func availabilityBlock(unavailable, quotaExceeded bool, nextRetryAfter, nextReco
 // It extracts session ID from multiple sources and maintains session-to-auth
 // mappings with automatic failover when the bound auth becomes unavailable.
 type SessionAffinitySelector struct {
-	fallback          Selector
-	cache             *SessionCache
-	matcher           *cliproxysession.MerklePrefixMatcher
-	subagentAffinity  bool
-	rebindOnQuotaOnly bool
-	rebindOnNever     bool
+	fallback           Selector
+	cache              *SessionCache
+	persistence        *sessionAffinityPersistence
+	persistenceManaged bool
+	authCandidates     func() []*Auth
+	matcher            *cliproxysession.MerklePrefixMatcher
+	subagentAffinity   bool
+	rebindOnQuotaOnly  bool
+	rebindOnNever      bool
 }
 
 const (
@@ -1608,6 +1611,7 @@ func NewSessionAffinitySelectorWithConfig(cfg SessionAffinityConfig) *SessionAff
 	return &SessionAffinitySelector{
 		fallback:          cfg.Fallback,
 		cache:             NewSessionCache(cfg.TTL),
+		persistence:       newSessionAffinityPersistence(),
 		matcher:           cliproxysession.NewMerklePrefixMatcher(cfg.TTL),
 		subagentAffinity:  subagentAffinity,
 		rebindOnQuotaOnly: rebindMode == SessionAffinityRebindOnQuota,
@@ -1713,7 +1717,7 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 	fallbackAuths := highestPriorityAuths(available)
 
 	modelKey := canonicalModelKey(model)
-	cacheKey := providerAffinityNamespace(provider, opts.Metadata) + "::" + primaryID + "::" + modelKey
+	cacheKey := affinityRequestNamespace(provider, opts.Metadata) + "::" + primaryID + "::" + modelKey
 	isFork := false
 	if opts.Metadata != nil {
 		if forkFlag, ok := opts.Metadata[cliproxyexecutor.IsForkMetadataKey].(bool); ok && forkFlag {
@@ -1723,29 +1727,57 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 	isSubagent := !isFork && isSubagentSession(primaryID, fallbackID)
 	fallbackKey := ""
 	if fallbackID != "" && fallbackID != primaryID {
-		fallbackKey = providerAffinityNamespace(provider, opts.Metadata) + "::" + fallbackID + "::" + modelKey
+		fallbackKey = affinityRequestNamespace(provider, opts.Metadata) + "::" + fallbackID + "::" + modelKey
+	}
+	// Capture incarnations before reading any binding. A later preservation must
+	// not adopt a replacement registration that appeared while fallback waited.
+	preservedCandidates := auths
+	if explicitID != "" && s.authCandidates != nil {
+		preservedCandidates = s.authCandidates()
 	}
 	bind := func(authID string, recordSelection bool) {
 		keys := []string{cacheKey}
 		if fallbackKey != "" && !isSubagent && !isFork {
 			keys = append(keys, fallbackKey)
 		}
-		if !recordSelection {
-			s.cache.SetAliases(authID, keys...)
+		publish := func() {
+			if !recordSelection {
+				s.cache.SetAliases(authID, keys...)
+				return
+			}
+			bindingProvider := canonicalSchedulingProvider(provider)
+			for _, candidate := range auths {
+				if candidate != nil && candidate.ID == authID {
+					if candidateProvider := canonicalSchedulingProvider(executorKeyFromAuth(candidate)); candidateProvider != "" {
+						bindingProvider = candidateProvider
+					}
+					break
+				}
+			}
+			s.cache.setAliases(authID, sessionBinding{provider: bindingProvider, sessionID: primaryID, scope: affinityRequestScope(opts.Metadata), model: modelKey}, keys...)
+		}
+		if explicitID == "" {
+			publish()
 			return
 		}
-		bindingProvider := canonicalSchedulingProvider(provider)
-		for _, candidate := range auths {
+		bindingCandidates := auths
+		if !recordSelection {
+			bindingCandidates = preservedCandidates
+		}
+		for _, candidate := range bindingCandidates {
 			if candidate != nil && candidate.ID == authID {
-				if candidateProvider := canonicalSchedulingProvider(executorKeyFromAuth(candidate)); candidateProvider != "" {
-					bindingProvider = candidateProvider
-				}
-				break
+				s.persistence.bind(candidate, s.cache.ttl, publish, keys...)
+				return
 			}
 		}
-		s.cache.setSessionAliases(authID, bindingProvider, primaryID, keys...)
 	}
 
+	if explicitID != "" {
+		s.restoreExplicitBinding(cacheKey, auths)
+		if fallbackKey != "" {
+			s.restoreExplicitBinding(fallbackKey, auths)
+		}
+	}
 	if cachedAuthID, ok := s.cache.GetAndRefresh(cacheKey); ok {
 		for _, auth := range available {
 			if auth.ID == cachedAuthID {
@@ -1793,7 +1825,7 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 				providers[candidateProvider] = struct{}{}
 			}
 		}
-		if parentAuthID := s.cache.latestSessionAuth(fallbackID, providers); parentAuthID != "" {
+		if parentAuthID := s.cache.latestSessionAuth(fallbackID, providers, affinityRequestScope(opts.Metadata)); parentAuthID != "" {
 			for _, auth := range available {
 				if auth.ID == parentAuthID {
 					bind(auth.ID, true)
@@ -2138,6 +2170,11 @@ func (s *SessionAffinitySelector) Stop() {
 	if s == nil {
 		return
 	}
+	if s.persistenceManaged {
+		s.persistence.flush()
+	} else {
+		s.persistence.close()
+	}
 	if s.cache != nil {
 		s.cache.Stop()
 	}
@@ -2152,6 +2189,7 @@ func (s *SessionAffinitySelector) InvalidateAuth(authID string) {
 	if s == nil {
 		return
 	}
+	s.persistence.invalidateAuth(authID)
 	if s.cache != nil {
 		s.cache.InvalidateAuth(authID)
 	}
@@ -2243,6 +2281,11 @@ func (s *SessionAffinitySelector) LookupAffinity(provider, model, sessionID stri
 					continue
 				}
 				foundAuths[authID] = struct{}{}
+			}
+			for _, authID := range s.cache.lookupScopedSessionAuths(candProvider, modelKey, bounded) {
+				if authFilter == nil || authFilter(authID) {
+					foundAuths[authID] = struct{}{}
+				}
 			}
 		}
 	}
@@ -2374,19 +2417,28 @@ func (s *SessionAffinitySelector) OnResult(res Result) {
 		fallbackID = cliproxysession.BoundSessionIdentity(fallbackID)
 	}
 
-	cacheKey := providerAffinityNamespace(ns, res.Options.Metadata) + "::" + primaryID + "::" + nsModel
+	cacheKey := affinityRequestNamespace(ns, res.Options.Metadata) + "::" + primaryID + "::" + nsModel
 	var fallbackKey string
 	if fallbackID != "" && fallbackID != primaryID && !isSubagentSession(primaryID, fallbackID) {
-		fallbackKey = providerAffinityNamespace(ns, res.Options.Metadata) + "::" + fallbackID + "::" + nsModel
+		fallbackKey = affinityRequestNamespace(ns, res.Options.Metadata) + "::" + fallbackID + "::" + nsModel
 	}
 	if res.Success {
-		s.cache.Touch(cacheKey, res.AuthID)
+		if s.cache.Touch(cacheKey, res.AuthID) && explicitID != "" {
+			s.persistence.touch(res.AuthID, s.cache.ttl, cacheKey)
+		}
 		if fallbackKey != "" {
-			s.cache.Touch(fallbackKey, res.AuthID)
+			if s.cache.Touch(fallbackKey, res.AuthID) && explicitID != "" {
+				s.persistence.touch(res.AuthID, s.cache.ttl, fallbackKey)
+			}
 		}
 		return
 	}
-
+	if explicitID != "" {
+		s.persistence.remove(res.AuthID, cacheKey)
+		if fallbackKey != "" {
+			s.persistence.remove(res.AuthID, fallbackKey)
+		}
+	}
 	s.cache.CompareAndDelete(cacheKey, res.AuthID)
 	if fallbackKey != "" {
 		s.cache.CompareAndDelete(fallbackKey, res.AuthID)
@@ -2447,14 +2499,14 @@ func (s *SessionAffinitySelector) boundAuthForRequest(providers []string, model 
 
 	if primaryID != "" {
 		for _, candProvider := range candidateProviders {
-			if authID, ok := s.cache.Get(providerAffinityNamespace(candProvider, opts.Metadata) + "::" + primaryID + "::" + modelKey); ok && authID != "" {
+			if authID, ok := s.cache.Get(affinityRequestNamespace(candProvider, opts.Metadata) + "::" + primaryID + "::" + modelKey); ok && authID != "" {
 				return authID, true
 			}
 		}
 	}
 	if fallbackID != "" && fallbackID != primaryID && !isSubagent && !isFork {
 		for _, candProvider := range candidateProviders {
-			if authID, ok := s.cache.Get(providerAffinityNamespace(candProvider, opts.Metadata) + "::" + fallbackID + "::" + modelKey); ok && authID != "" {
+			if authID, ok := s.cache.Get(affinityRequestNamespace(candProvider, opts.Metadata) + "::" + fallbackID + "::" + modelKey); ok && authID != "" {
 				return authID, true
 			}
 		}

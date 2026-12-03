@@ -311,6 +311,7 @@ func (s *FileTokenStore) readAuthFiles(path, baseDir string) ([]*cliproxyauth.Au
 					}
 				}
 				cliproxyauth.ApplyCustomHeadersFromMetadata(auth)
+				cliproxyauth.ApplyProxyConnectionPoolMetadata(auth, metadata)
 			}
 			return auths, nil
 		}
@@ -364,6 +365,7 @@ func (s *FileTokenStore) readAuthFiles(path, baseDir string) ([]*cliproxyauth.Au
 		auth.Attributes["email"] = email
 	}
 	cliproxyauth.ApplyCustomHeadersFromMetadata(auth)
+	cliproxyauth.ApplyProxyConnectionPoolMetadata(auth, metadata)
 	return []*cliproxyauth.Auth{auth}, nil
 }
 

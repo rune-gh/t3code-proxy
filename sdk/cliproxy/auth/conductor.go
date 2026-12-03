@@ -182,6 +182,7 @@ type Manager struct {
 	pendingCooldownStateStore CooldownStateStore
 	executors                 map[string]ProviderExecutor
 	selector                  Selector
+	affinityPersistence       *sessionAffinityPersistence
 	hook                      Hook
 	resultPolicy              atomic.Pointer[resultPolicyHolder]
 	mu                        sync.RWMutex
@@ -276,6 +277,11 @@ func NewManager(store Store, selector Selector, hook Hook) *Manager {
 		homeSessionSelections: make(map[string]map[homeSessionSelectionKey]*HomeDispatchSelection),
 		providerOffsets:       make(map[string]int),
 		modelPoolOffsets:      make(map[string]int),
+	}
+	if affinity, ok := selector.(*SessionAffinitySelector); ok {
+		manager.affinityPersistence = affinity.persistence
+		affinity.persistenceManaged = true
+		affinity.authCandidates = manager.List
 	}
 	// atomic.Value requires non-nil initial value.
 	manager.runtimeConfig.Store(&internalconfig.Config{})

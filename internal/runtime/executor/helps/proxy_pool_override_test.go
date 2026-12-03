@@ -143,3 +143,31 @@ func TestProxyPoolCredentialOptInWithoutProxyURL(t *testing.T) {
 		}
 	}
 }
+
+// TestProxyPoolFileCredentialMetadataOptIn pins the auth-file opt-in: an OAuth
+// credential whose file carries proxy_connection_pool reuses one SOCKS5 transport
+// instead of dialing the proxy again for every request.
+func TestProxyPoolFileCredentialMetadataOptIn(t *testing.T) {
+	ResetProxyTransports()
+	t.Cleanup(ResetProxyTransports)
+
+	const proxyURL = "socks5://user:pass@127.0.0.1:1080"
+	metadata := map[string]any{"proxy_url": proxyURL, cliproxyauth.ProxyConnectionPoolMetadataKey: true}
+	auth := &cliproxyauth.Auth{ID: "xai.json", Provider: "xai", ProxyURL: proxyURL, Metadata: metadata}
+	cliproxyauth.ApplyProxyConnectionPoolMetadata(auth, metadata)
+
+	first := NewProxyAwareHTTPClient(context.Background(), testConfig(), auth, 0)
+	second := NewProxyAwareHTTPClient(context.Background(), testConfig(), auth, 0)
+	firstTransport, ok := first.Transport.(*http.Transport)
+	if !ok || firstTransport == nil {
+		t.Fatalf("first transport = %T, want *http.Transport", first.Transport)
+	}
+	if second.Transport != first.Transport {
+		t.Fatal("opted-in file credential did not reuse its proxied transport")
+	}
+
+	plain := &cliproxyauth.Auth{ID: "xai-plain.json", Provider: "xai", ProxyURL: proxyURL}
+	if NewProxyAwareHTTPClient(context.Background(), testConfig(), plain, 0).Transport == NewProxyAwareHTTPClient(context.Background(), testConfig(), plain, 0).Transport {
+		t.Fatal("file credential without the field must keep a per-request transport")
+	}
+}

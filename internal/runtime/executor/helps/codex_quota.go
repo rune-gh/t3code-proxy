@@ -1,12 +1,20 @@
 package helps
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/rune-oai/t3code-proxy/internal/logging"
 	"github.com/rune-oai/t3code-proxy/internal/util"
 )
+
+// ObserveCodexQuotaEvent records quota data before transport-specific event
+// filtering, independently of request logging and downstream header passthrough.
+func ObserveCodexQuotaEvent(ctx context.Context, payload []byte) {
+	logging.MergeResponseHeaders(ctx, ParseCodexQuotaEventHeaders(payload))
+}
 
 const (
 	codexRateLimitsEventType      = "codex.rate_limits"
