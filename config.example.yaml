@@ -259,7 +259,8 @@ routing:
   # Plan capacity weights relative to each provider's base paid plan (1.0), used by
   # soonest-reset-first. Built-in: claude pro/team 1, max 5, max_5x 5, max_20x 20 (any max_<N>x
   # tier weighs N); codex plus/team/business/enterprise/edu 1, prolite 5, pro 20, promax 50;
-  # xai supergrok 1, supergrok_heavy 10. The Codex ratios are approximate and change over time.
+  # xai supergrok 1, supergrok_heavy 10; qoder pro 1, pro+ 3, ultra 10. The Codex ratios are
+  # approximate and change over time.
   # Entries here replace the built-in value for that plan; names are case-insensitive and
   # "Max 20x" equals "max_20x".
   # Each weight must be > 0 and <= 1000.
@@ -1390,7 +1391,9 @@ observability:
 quota-history:
   enabled: false
   # Provider IDs to poll. Empty enables all supported providers and quota plugins.
-  # Built-in IDs: claude, codex, xai, antigravity, kimi, kimi-ai, meta, devin, mistral.
+  # Built-in IDs: claude, codex, xai, antigravity, kimi, kimi-ai, meta, devin, mistral, qoder.
+  # A Qoder account is an auth file holding a personal access token:
+  #   {"type": "qoder", "personal_access_token": "<token>", "email": "<label>"}
   providers: []
   # Poll interval per account (Go duration or "<n>d"). Default 10m, minimum 5m.
   interval: 10m

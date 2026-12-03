@@ -225,6 +225,21 @@ const isRenewing = (window: QuotaHistoryWindow | undefined): boolean =>
   );
 
 /**
+ * One-off balances that are still worth a line of their own: Qoder's add-on
+ * credits never renew, but they are spent before the plan's monthly credits,
+ * so leaving them out would show an untouched pool while credits drain.
+ */
+const CHARTED_BALANCES: Record<string, readonly string[]> = { qoder: ['add_on'] };
+
+const isCharted = (
+  provider: PoolProvider,
+  key: string,
+  window: QuotaHistoryWindow | undefined
+): boolean =>
+  isRenewing(window) ||
+  Boolean(window && window.usedPercent != null && CHARTED_BALANCES[provider]?.includes(key));
+
+/**
  * How long before an account's latest successful reading a window must still
  * have been reported to stay current: long enough that partial reads, failed
  * polls and downsampled history do not drop a column.
@@ -232,7 +247,7 @@ const isRenewing = (window: QuotaHistoryWindow | undefined): boolean =>
 const CURRENT_WINDOW_GRACE_MS = 6 * HOUR_MS;
 
 /**
- * Renewing window keys any enabled account of a provider reports, longest
+ * Charted window keys any enabled account of a provider reports, longest
  * first; windows of the same length keep the order the provider reports them
  * in, so the default is the weekly window of its first group. A window no
  * account has reported for a while is retired upstream (like Antigravity's
@@ -260,7 +275,7 @@ export function providerWindows(history: QuotaHistory, provider: PoolProvider): 
     if (sample.error || !accounts.has(sample.authIndex)) return;
     const recent = sample.t >= (latestReading.get(sample.authIndex) ?? Infinity) - grace;
     Object.entries(sample.windows).forEach(([key, window]) => {
-      if (!isRenewing(window)) return;
+      if (!isCharted(provider, key, window)) return;
       if (recent) current.add(key);
       if (window.label && sample.t >= (labels.get(key)?.t ?? -Infinity)) {
         labels.set(key, { t: sample.t, label: window.label });
@@ -304,7 +319,8 @@ export function poolProvidersFromHistory(history: QuotaHistory): PoolProvider[] 
   history.samples.forEach((sample) => {
     const provider = providerOf.get(sample.authIndex);
     if (!provider || found.includes(provider) || sample.error) return;
-    if (Object.values(sample.windows).some(isRenewing)) found.push(provider);
+    if (Object.entries(sample.windows).some(([key, window]) => isCharted(provider, key, window)))
+      found.push(provider);
   });
   const lead = LIVE_POOL_PROVIDERS.filter((provider) => found.includes(provider));
   return [...lead, ...found.filter((provider) => !isLivePoolProvider(provider))];

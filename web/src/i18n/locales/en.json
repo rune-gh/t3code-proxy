@@ -278,6 +278,7 @@
     "filter_antigravity": "Antigravity",
     "filter_xai": "xAI",
     "filter_mistral": "Mistral",
+    "filter_qoder": "Qoder",
     "filter_iflow": "iFlow",
     "filter_vertex": "Vertex",
     "filter_empty": "Empty",

@@ -94,6 +94,11 @@ describe('overview view preferences', () => {
     });
   });
 
+  test('keeps the Qoder tab, recorded from history only', () => {
+    writeQuotaUiState({ tab: 'qoder' });
+    expect(readQuotaUiState()?.tab).toBe('qoder');
+  });
+
   test('drops an unknown view', () => {
     storage.setItem(KEY, JSON.stringify({ view: 'cards' }));
     expect(readQuotaUiState()?.view).toBeUndefined();

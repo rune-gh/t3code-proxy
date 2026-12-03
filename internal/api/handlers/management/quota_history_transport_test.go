@@ -56,9 +56,14 @@ func TestQuotaHistoryPostTransport(t *testing.T) {
 	for _, tc := range []struct{ provider, token, authorization, body string }{
 		{"devin", "fixture-\"-\\-token", "", `{"metadata":{"apiKey":"$TOKEN$"}}`},
 		{"meta", "", "Bearer dca:fixture", `{}`},
+		{"qoder", "fixture-\"-\\-pat", "", `{"personal_token":"$TOKEN$"}`},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			auth := &coreauth.Auth{ID: tc.provider, Provider: tc.provider, Metadata: map[string]any{"session_token": tc.token}}
+			if tc.provider == "qoder" {
+				// The personal access token wins over any other token field.
+				auth.Metadata = map[string]any{"personal_access_token": tc.token, "access_token": "fixture-other"}
+			}
 			headers := map[string]string{"Content-Type": "application/json"}
 			if tc.authorization != "" {
 				headers["Authorization"] = tc.authorization
@@ -75,6 +80,9 @@ func TestQuotaHistoryPostTransport(t *testing.T) {
 				t.Fatalf("authorization = %q", got.authorization)
 			}
 			if tc.provider == "devin" && ojson.Get(got.body, "metadata.apiKey").String() != tc.token {
+				t.Fatalf("invalid JSON token substitution %q", got.body)
+			}
+			if tc.provider == "qoder" && ojson.Get(got.body, "personal_token").String() != tc.token {
 				t.Fatalf("invalid JSON token substitution %q", got.body)
 			}
 			if strings.Contains(got.body, "$TOKEN$") {

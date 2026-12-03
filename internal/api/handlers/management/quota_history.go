@@ -149,6 +149,11 @@ func (h *Handler) quotaHistoryRequest(ctx context.Context, auth *coreauth.Auth, 
 				return 0, nil, errors.New("failed to build request")
 			}
 		}
+		if strings.EqualFold(auth.Provider, "qoder") && doc.Get("personal_token").String() == "$TOKEN$" {
+			if errSet := doc.Set("personal_token", token); errSet != nil {
+				return 0, nil, errors.New("failed to build request")
+			}
+		}
 		data = doc.Bytes()
 	}
 	req, errReq := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(data))

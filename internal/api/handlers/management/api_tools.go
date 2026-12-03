@@ -290,6 +290,14 @@ func (h *Handler) resolveTokenForAuth(ctx context.Context, auth *coreauth.Auth, 
 		return token, errToken
 	}
 
+	if strings.EqualFold(strings.TrimSpace(auth.Provider), "qoder") {
+		// A Qoder credential holds the personal access token Qoder CLI reads
+		// from QODER_PERSONAL_ACCESS_TOKEN.
+		if v, ok := auth.Metadata["personal_access_token"].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v), nil
+		}
+	}
+
 	return tokenValueForAuth(auth), nil
 }
 

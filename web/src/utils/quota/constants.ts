@@ -42,6 +42,10 @@ export const TYPE_COLORS: Record<string, TypeColorSet> = {
     light: { bg: '#fff1e5', text: '#c2410c' },
     dark: { bg: '#5c260a', text: '#ff9a52' },
   },
+  qoder: {
+    light: { bg: '#e3f9ea', text: '#137a3a' },
+    dark: { bg: '#0f4d27', text: '#7ee2a2' },
+  },
   antigravity: {
     light: { bg: '#e0f7fa', text: '#006064' },
     dark: { bg: '#004d40', text: '#80deea' },

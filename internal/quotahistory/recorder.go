@@ -142,6 +142,8 @@ type Recorder struct {
 	// customers maps a Mistral key's auth index to its customer fingerprint.
 	customers        map[string]string
 	customerAttempts map[string]time.Time
+	// qoderSessions caches the session token of a Qoder account, by auth ID.
+	qoderSessions map[string]qoderSession
 }
 
 // NewRecorder creates a stopped recorder. Call Apply to start it.
@@ -157,6 +159,7 @@ func NewRecorder(deps Deps) *Recorder {
 		profileAttempts:  make(map[string]time.Time),
 		customers:        make(map[string]string),
 		customerAttempts: make(map[string]time.Time),
+		qoderSessions:    make(map[string]qoderSession),
 	}
 }
 
@@ -210,7 +213,7 @@ func (r *Recorder) Apply(s Settings) error {
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	// Routing learns stored plans now instead of after the first poll.
 	for _, auth := range r.trackable(nil) {
-		if plan := r.plan(auth.Index); plan != "" && providerOf(auth) != "mistral" {
+		if plan := r.plan(auth.Index); plan != "" && routed(auth) {
 			coreauth.ObserveAuthPlan(auth.ID, plan)
 		}
 	}
@@ -435,9 +438,7 @@ func (r *Recorder) sample(ctx context.Context, auth *coreauth.Auth) record {
 	if plan != "" {
 		r.setPlan(auth.Index, plan)
 	}
-	// Mistral's API and Vibe budgets fund separate request types. History keeps
-	// both allowances, while account-wide routing cannot identify which applies.
-	if providerOf(auth) == "mistral" {
+	if !routed(auth) {
 		return rec
 	}
 	r.publishWindows(auth, plan, windows, time.UnixMilli(rec.T))
@@ -898,6 +899,15 @@ func providerOf(auth *coreauth.Auth) string {
 		return ""
 	}
 	return provider
+}
+
+// routed reports whether an account's readings steer routing. Mistral's API
+// and Vibe budgets fund separate request types, and account-wide routing cannot
+// identify which applies. Qoder is not routed through the hub at all. History
+// keeps their readings either way.
+func routed(auth *coreauth.Auth) bool {
+	provider := providerOf(auth)
+	return provider != "mistral" && provider != "qoder"
 }
 
 func isDisabled(auth *coreauth.Auth) bool {
