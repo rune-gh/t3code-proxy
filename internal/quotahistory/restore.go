@@ -28,7 +28,7 @@ func (r *Recorder) restoreRouting(store *Store, settings Settings) error {
 	}
 	for _, auth := range tracked {
 		rec, found := latest[auth.Index]
-		if !found || isDisabled(auth) || providerOf(auth) == "mistral" {
+		if !found || isDisabled(auth) || !routed(auth) {
 			continue
 		}
 		// Re-read after the history scan. A removed or replaced credential

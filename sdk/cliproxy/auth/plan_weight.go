@@ -35,6 +35,9 @@ import (
 //
 // xAI: SuperGrok is the base plan. SuperGrok Heavy carries ten times the
 // monthly credit of SuperGrok.
+//
+// Qoder: Pro is the base plan (2,000 credits a month); Pro+ carries 6,000 and
+// Ultra 20,000.
 var defaultPlanWeights = map[string]map[string]float64{
 	"claude": {
 		"pro":     1,
@@ -56,6 +59,12 @@ var defaultPlanWeights = map[string]map[string]float64{
 	"xai": {
 		"supergrok":       1,
 		"supergrok_heavy": 10,
+	},
+	"qoder": {
+		"pro":      1,
+		"pro+":     3,
+		"pro_plus": 3,
+		"ultra":    10,
 	},
 }
 

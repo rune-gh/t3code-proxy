@@ -13,10 +13,11 @@ export const QUOTA_TAB_ORDER: readonly QuotaProviderType[] = [
 ];
 
 /**
- * Providers the hub records quota for without a credential file (API-key
- * upstreams): they get a pool and calendar lanes from the history alone.
+ * Providers the panel has no live quota read for (Mistral API keys, Qoder
+ * personal access tokens): they get a pool and calendar lanes from the hub's
+ * recorded history alone.
  */
-export const HISTORY_ONLY_PROVIDERS = ['mistral'] as const;
+export const HISTORY_ONLY_PROVIDERS = ['mistral', 'qoder'] as const;
 export type HistoryOnlyProvider = (typeof HISTORY_ONLY_PROVIDERS)[number];
 
 export type QuotaTabId = 'all' | QuotaProviderType | HistoryOnlyProvider;
