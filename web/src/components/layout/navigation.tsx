@@ -62,11 +62,35 @@ export const isNavLinkActive = (item: NavLinkItem, pathname: string) => {
   return paths.some((path) => trimmed === path || (path !== '/' && trimmed.startsWith(`${path}/`)));
 };
 
+const PLUGIN_RESOURCES_CACHE_KEY = 't3code-proxy.nav-plugin-pages';
+
+// The last plugin pages seen for a hub, so the sidebar opens at its final
+// height instead of growing when the plugin list arrives.
+const readCachedPluginResources = (apiBase: string): PluginResourceEntry[] => {
+  try {
+    const cached = JSON.parse(localStorage.getItem(PLUGIN_RESOURCES_CACHE_KEY) ?? 'null');
+    return cached?.apiBase === apiBase && Array.isArray(cached.resources) ? cached.resources : [];
+  } catch {
+    return [];
+  }
+};
+
+const writeCachedPluginResources = (apiBase: string, resources: PluginResourceEntry[]) => {
+  try {
+    localStorage.setItem(PLUGIN_RESOURCES_CACHE_KEY, JSON.stringify({ apiBase, resources }));
+  } catch {
+    // Storage is a convenience; the list still loads from the hub.
+  }
+};
+
 /** Plugin-contributed pages, reloaded on connection and on the refresh event. */
 function usePluginResources() {
   const connectionStatus = useAuthStore((state) => state.connectionStatus);
   const supportsPlugin = useAuthStore((state) => state.supportsPlugin);
-  const [resources, setResources] = useState<PluginResourceEntry[]>([]);
+  const apiBase = useAuthStore((state) => state.apiBase);
+  const [resources, setResources] = useState<PluginResourceEntry[]>(() =>
+    readCachedPluginResources(apiBase)
+  );
 
   const load = useCallback(async () => {
     if (connectionStatus !== 'connected' || !supportsPlugin) {
@@ -75,11 +99,13 @@ function usePluginResources() {
     }
     try {
       const plugins = await pluginsApi.list();
-      setResources(collectPluginResourceEntries(plugins.plugins));
+      const next = collectPluginResourceEntries(plugins.plugins);
+      setResources(next);
+      writeCachedPluginResources(apiBase, next);
     } catch {
       setResources([]);
     }
-  }, [connectionStatus, supportsPlugin]);
+  }, [apiBase, connectionStatus, supportsPlugin]);
 
   return { resources, load };
 }

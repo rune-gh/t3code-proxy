@@ -6,8 +6,8 @@ export interface TabItem<T extends string = string> {
   label: ReactNode;
   /** 16px icon shown before the label. */
   icon?: ReactNode;
-  /** Optional count shown after the label. */
-  count?: number;
+  /** Optional count shown after the label; `null` holds its space while it loads. */
+  count?: number | null;
   disabled?: boolean;
 }
 
@@ -99,6 +99,10 @@ export function Tabs<T extends string>({
             <span>{item.label}</span>
             {typeof item.count === 'number' ? (
               <span className={styles.count}>{item.count}</span>
+            ) : item.count === null ? (
+              <span className={styles.count} aria-hidden="true">
+                {'\u00a0'}
+              </span>
             ) : null}
           </button>
         );

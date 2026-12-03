@@ -54,12 +54,19 @@
   max-width: 100%;
 }
 
+// Sized by the row, not by the key text: revealing or hiding the key never moves
+// Copy, and the row wraps the same way in both states.
+.keyValue,
+.keyValueSkeleton {
+  flex: 1 1 12rem;
+  max-width: 24rem;
+}
+
 .keyValue {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
-  max-width: 100%;
   height: var(--control-h);
   padding: 0 2px 0 10px;
   border: 1px solid var(--input);
@@ -68,6 +75,7 @@
 }
 
 .keyText {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--foreground);

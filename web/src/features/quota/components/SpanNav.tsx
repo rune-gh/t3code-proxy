@@ -40,11 +40,19 @@ export function SpanNav({ spanStart, spanEnd, isToday, onShift, onToday, locale 
         icon={<IconChevronLeft size={16} className={styles.flip} />}
         onClick={() => onShift(1)}
       />
-      {!isToday && (
-        <Button variant="ghost" size="sm" onClick={onToday}>
-          {t('quota_pool.today')}
-        </Button>
-      )}
+      {/* Always laid out (hidden on today's span), so stepping away from today never
+          widens the toolbar and wraps the controls beside it. */}
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={onToday}
+        className={isToday ? styles.todayIdle : undefined}
+        aria-hidden={isToday || undefined}
+        tabIndex={isToday ? -1 : undefined}
+        disabled={isToday}
+      >
+        {t('quota_pool.today')}
+      </Button>
     </div>
   );
 }

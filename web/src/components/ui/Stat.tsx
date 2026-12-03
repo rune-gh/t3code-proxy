@@ -8,6 +8,8 @@ interface StatProps {
   unit?: ReactNode;
   /** Muted line under the value. */
   hint?: ReactNode;
+  /** Keep the hint line's height even without a hint, so tiles never grow when one arrives. */
+  reserveHint?: boolean;
   /** Change indicator; tone colours it. */
   delta?: { value: ReactNode; tone?: 'positive' | 'negative' | 'neutral' };
   /** `lg` (32px) is reserved for a page's one headline metric. */
@@ -16,7 +18,16 @@ interface StatProps {
 }
 
 /** Label over a tabular-number value. Use in a row; never nest inside a card in a card. */
-export function Stat({ label, value, unit, hint, delta, size = 'md', className }: StatProps) {
+export function Stat({
+  label,
+  value,
+  unit,
+  hint,
+  reserveHint = false,
+  delta,
+  size = 'md',
+  className,
+}: StatProps) {
   return (
     <div
       className={[styles.stat, size === 'lg' ? styles.statLg : '', className]
@@ -35,7 +46,11 @@ export function Stat({ label, value, unit, hint, delta, size = 'md', className }
           </span>
         ) : null}
       </div>
-      {hint ? <div className={styles.statHint}>{hint}</div> : null}
+      {hint || reserveHint ? (
+        <div className={styles.statHint} aria-hidden={hint ? undefined : true}>
+          {hint || '\u00a0'}
+        </div>
+      ) : null}
     </div>
   );
 }

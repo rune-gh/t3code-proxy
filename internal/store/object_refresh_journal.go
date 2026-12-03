@@ -33,6 +33,9 @@ func (s *ObjectTokenStore) RefreshClaim(ctx context.Context, key string) (bool, 
 }
 
 func (s *ObjectTokenStore) RefreshRead(ctx context.Context, key string) ([]byte, error) {
+	if s == nil || s.client == nil {
+		return nil, fmt.Errorf("object refresh journal is unavailable")
+	}
 	object, errGet := s.client.GetObject(ctx, s.cfg.Bucket, s.refreshObjectKey(key, "receipt"), minio.GetObjectOptions{})
 	if errGet != nil {
 		return nil, errGet
@@ -57,6 +60,9 @@ func (s *ObjectTokenStore) RefreshRead(ctx context.Context, key string) ([]byte,
 }
 
 func (s *ObjectTokenStore) RefreshComplete(ctx context.Context, key string, receipt []byte) error {
+	if s == nil || s.client == nil {
+		return fmt.Errorf("object refresh journal is unavailable")
+	}
 	s.refreshClaims.Delete(key)
 	created, errCreate := s.createRefreshObject(ctx, s.refreshObjectKey(key, "receipt"), receipt)
 	if errCreate != nil {
@@ -211,15 +217,17 @@ func (s *ObjectTokenStore) probeRefreshConditionalCreate(ctx context.Context) er
 	if errFirst != nil || !first {
 		return fmt.Errorf("refresh journal conditional-create probe failed: %v", errFirst)
 	}
+	defer func() {
+		if errRemove := s.client.RemoveObject(ctx, s.cfg.Bucket, key, minio.RemoveObjectOptions{}); errRemove != nil {
+			log.Warnf("remove refresh journal capability probe: %v", errRemove)
+		}
+	}()
 	second, errSecond := s.createRefreshObject(ctx, key, []byte("probe"))
 	if errSecond != nil {
 		return errSecond
 	}
 	if second {
 		return fmt.Errorf("object backend does not enforce conditional creation; refresh refused")
-	}
-	if errRemove := s.client.RemoveObject(ctx, s.cfg.Bucket, key, minio.RemoveObjectOptions{}); errRemove != nil {
-		log.Warnf("remove refresh journal capability probe: %v", errRemove)
 	}
 	return nil
 }

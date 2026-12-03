@@ -191,9 +191,11 @@ func frameCodexWebsocketRequestBody(body []byte) []byte {
 	if len(body) == 0 {
 		return nil
 	}
-	wsReqBody, errSet := ojson.SetBytes(body, "type", "response.create")
-	if errSet == nil && len(wsReqBody) > 0 {
-		return wsReqBody
+	doc := ojson.NewDoc(body)
+	if errSet := doc.Set("type", "response.create"); errSet == nil {
+		if wsReqBody := doc.Bytes(); len(wsReqBody) > 0 {
+			return wsReqBody
+		}
 	}
 	return body
 }
@@ -302,7 +304,10 @@ func newProxyAwareWebsocketDialer(ctx context.Context, cfg *config.Config, auth 
 			return dialer
 		}
 		dialer.Proxy = nil
-		dialer.NetDialContext = func(_ context.Context, network, addr string) (net.Conn, error) {
+		dialer.NetDialContext = func(dialCtx context.Context, network, addr string) (net.Conn, error) {
+			if ctxDialer, ok := socksDialer.(proxy.ContextDialer); ok {
+				return ctxDialer.DialContext(dialCtx, network, addr)
+			}
 			return socksDialer.Dial(network, addr)
 		}
 	case "http", "https":

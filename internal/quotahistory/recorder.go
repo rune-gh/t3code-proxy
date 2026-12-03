@@ -175,11 +175,20 @@ func (r *Recorder) Apply(s Settings) error {
 	if s == r.settings && running == s.Enabled {
 		return nil
 	}
+	prevPath := r.settings.Path
 	r.stopLocked()
 	r.settings = s
 	r.providers.Store(s.Providers)
 	r.forgetUntracked(s.Enabled)
 	r.pluginIDs.Store(nil)
+	if !s.Enabled || s.Path != prevPath {
+		r.plansMu.Lock()
+		clear(r.plans)
+		clear(r.profileAttempts)
+		clear(r.customers)
+		clear(r.customerAttempts)
+		r.plansMu.Unlock()
+	}
 	if !s.Enabled {
 		return nil
 	}
@@ -265,8 +274,11 @@ func (r *Recorder) run(ctx context.Context, store *Store, s Settings) {
 
 	delay := r.startupDelay
 	if last := store.lastTime(); last > 0 {
-		if remaining := s.Interval - r.now().Sub(time.UnixMilli(last)); remaining > delay {
-			delay = remaining
+		elapsed := r.now().Sub(time.UnixMilli(last))
+		if elapsed >= 0 {
+			if remaining := s.Interval - elapsed; remaining > delay {
+				delay = remaining
+			}
 		}
 	}
 	timer := time.NewTimer(delay)
@@ -644,11 +656,15 @@ func (r *Recorder) History(since, until int64) (History, error) {
 	}
 	r.mu.Lock()
 	store, s := r.store, r.settings
+	if store != nil {
+		r.wg.Add(1)
+	}
 	r.mu.Unlock()
 	out.IntervalSeconds = int64(s.Interval / time.Second)
 	if store == nil {
 		return out, nil
 	}
+	defer r.wg.Done()
 	out.Enabled = true
 	if until <= 0 {
 		until = out.Now

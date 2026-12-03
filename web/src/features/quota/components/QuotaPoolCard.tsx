@@ -28,6 +28,7 @@ import { IconSlidersHorizontal } from '@/components/ui/icons';
 import { Section } from '@/components/ui/Section';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Stat } from '@/components/ui/Stat';
+import { layoutBreakpoint, useRememberedSize } from '@/hooks/useRememberedSize';
 import type { QuotaHistory } from '@/services/api';
 import type { ResolvedTheme } from '@/types';
 import { getAuthFileIcon, getTypeColor, getTypeLabel } from '@/features/authFiles/constants';
@@ -243,6 +244,12 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
   const notBy = t('quota_pool.not_by', { date: formatMonthDay(spanEnd, locale) });
 
   const hasData = series.some((line) => line.view.tracks.length > 0);
+  // While loading, the panel takes the height it had last visit, so the chart,
+  // legend and the table below stay put when the history arrives.
+  const [panelRef, rememberedPanelHeight] = useRememberedSize<HTMLDivElement>(
+    `quota-pool.${provider}.${layoutBreakpoint()}`,
+    !loading && hasData
+  );
   const firstEmptyValue = (view: PoolView): ReactNode =>
     view.firstEmpty ? (
       <>
@@ -341,14 +348,20 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
   const description = (
     <span className={styles.meta}>
       <span>{t('quota_pool.accounts_count', { count: accountCount })}</span>
-      {lastReadAt !== null && (
-        <span>{t('quota_pool.last_reading', { time: formatClock(lastReadAt, locale) })}</span>
-      )}
-      {stale && lastReadAt !== null && (
-        <Badge tone="warning" title={t('quota_pool.stale_hint')}>
+      {/* One line: a stale badge stands in for the reading time (kept in its tooltip),
+          so the header never wraps when the history arrives. */}
+      {lastReadAt !== null && stale ? (
+        <Badge
+          tone="warning"
+          title={`${t('quota_pool.last_reading', { time: formatClock(lastReadAt, locale) })}. ${t('quota_pool.stale_hint')}`}
+        >
           {t('quota_pool.stale', { duration: formatDuration(now - lastReadAt) })}
         </Badge>
-      )}
+      ) : lastReadAt !== null ? (
+        <span className={styles.metaText}>
+          {t('quota_pool.last_reading', { time: formatClock(lastReadAt, locale) })}
+        </span>
+      ) : null}
     </span>
   );
 
@@ -572,9 +585,14 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
       }
     >
       <div
+        ref={panelRef}
         className={styles.panel}
         data-provider={provider}
-        style={poolStyle}
+        style={
+          loading && rememberedPanelHeight
+            ? { ...poolStyle, height: rememberedPanelHeight }
+            : poolStyle
+        }
         role="group"
         aria-label={t('quota_pool.card_label', { provider: providerLabel })}
       >
@@ -582,7 +600,11 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
         {summary}
 
         {loading ? (
-          <Skeleton height={280} rounded={6} />
+          <Skeleton
+            className={rememberedPanelHeight ? styles.fillSkeleton : undefined}
+            height={rememberedPanelHeight ? undefined : 280}
+            rounded={6}
+          />
         ) : !hasData ? (
           <div className={styles.noData}>
             <span>{onReadNow ? t('quota_pool.no_reading') : t('quota_pool.no_samples')}</span>

@@ -1,11 +1,15 @@
-import { useCallback, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconAlertTriangle, IconChevronDown, IconLoader2 } from '@/components/ui/icons';
+import { Skeleton } from '@/components/ui/Skeleton';
+import { layoutBreakpoint } from '@/hooks/useRememberedSize';
+import { recallLayoutNumber, rememberLayout } from '@/utils/lastLayout';
 import { ExcludedModelChipRow, ExcludedModelRuleChip } from './ExcludedModelRuleChip';
 import { ExcludedModelsPanel, type ExcludedModelCandidate } from './ExcludedModelsPanel';
 import {
   formatExcludedRulesText,
   getModelExclusionState,
+  isWildcardRule,
   matchedModelsByRule,
   normalizeExcludedRules,
   replaceCustomExcludedRules,
@@ -42,6 +46,11 @@ export interface ExcludedModelsPickerProps {
   showRuleEditor?: boolean;
 
   labelledBy?: string;
+  /**
+   * Names this rule set (e.g. the provider) so the chip row can hold its last
+   * height while the catalog loads; wildcard matches only appear once it has.
+   */
+  layoutKey?: string;
   className?: string;
 }
 
@@ -56,6 +65,7 @@ export function ExcludedModelsPicker({
   reservedRuleMessage,
   showRuleEditor = true,
   labelledBy,
+  layoutKey,
   className,
 }: ExcludedModelsPickerProps) {
   const { t } = useTranslation();
@@ -97,6 +107,26 @@ export function ExcludedModelsPicker({
   );
 
   const hasCatalog = catalogState === 'ready' && candidates.length > 0;
+
+  const chipLayoutName = layoutKey ? `excluded-chips.${layoutKey}.${layoutBreakpoint()}` : null;
+  const chipRowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = chipRowRef.current;
+    if (!chipLayoutName || !hasCatalog || typeof ResizeObserver === 'undefined') return;
+    if (!element) {
+      rememberLayout(chipLayoutName, 0);
+      return;
+    }
+    const observer = new ResizeObserver(() =>
+      rememberLayout(chipLayoutName, Math.round(element.getBoundingClientRect().height))
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [chipLayoutName, hasCatalog]);
+  const heldChipHeight =
+    chipLayoutName && catalogState === 'loading'
+      ? recallLayoutNumber(chipLayoutName, 0) || undefined
+      : undefined;
 
   /** 通配符派生出的模型（排除掉已显式勾选的，那些走实线 chip）。 */
   const derivedModels = useMemo(() => {
@@ -232,44 +262,49 @@ export function ExcludedModelsPicker({
         </div>
       </div>
 
-      {exactRules.length > 0 || derivedModels.length > 0 || unknownRules.length > 0 ? (
-        <ExcludedModelChipRow>
-          {exactRules.map((rule) => (
-            <ExcludedModelRuleChip
-              key={`exact-${rule.toLowerCase()}`}
-              label={rule}
-              variant="exact"
-              onRemove={() => commit(toggleExcludedRule(rules, rule, false))}
-              removeAriaLabel={t('excluded_models.chip_remove', { rule })}
-              disabled={disabled}
-            />
-          ))}
-          {derivedModels.slice(0, DERIVED_CHIP_LIMIT).map((item) => (
-            <ExcludedModelRuleChip
-              key={`derived-${item.id.toLowerCase()}`}
-              label={item.id}
-              variant="wildcard"
-              detail={item.rule}
-              title={t('excluded_models.wildcard_reason', { rule: item.rule })}
-            />
-          ))}
-          {derivedModels.length > DERIVED_CHIP_LIMIT ? (
-            <span className={styles.chipsMore}>
-              {t('excluded_models.chips_more', { n: derivedModels.length - DERIVED_CHIP_LIMIT })}
-            </span>
-          ) : null}
-          {unknownRules.map((rule) => (
-            <ExcludedModelRuleChip
-              key={`unknown-${rule.toLowerCase()}`}
-              label={rule}
-              variant="unknown"
-              detail={t('excluded_models.badge_unknown')}
-              onRemove={() => commit(toggleExcludedRule(rules, rule, false))}
-              removeAriaLabel={t('excluded_models.chip_remove', { rule })}
-              disabled={disabled}
-            />
-          ))}
-        </ExcludedModelChipRow>
+      {exactRules.length > 0 ||
+      derivedModels.length > 0 ||
+      unknownRules.length > 0 ||
+      heldChipHeight ? (
+        <div ref={chipRowRef} style={heldChipHeight ? { minHeight: heldChipHeight } : undefined}>
+          <ExcludedModelChipRow>
+            {exactRules.map((rule) => (
+              <ExcludedModelRuleChip
+                key={`exact-${rule.toLowerCase()}`}
+                label={rule}
+                variant="exact"
+                onRemove={() => commit(toggleExcludedRule(rules, rule, false))}
+                removeAriaLabel={t('excluded_models.chip_remove', { rule })}
+                disabled={disabled}
+              />
+            ))}
+            {derivedModels.slice(0, DERIVED_CHIP_LIMIT).map((item) => (
+              <ExcludedModelRuleChip
+                key={`derived-${item.id.toLowerCase()}`}
+                label={item.id}
+                variant="wildcard"
+                detail={item.rule}
+                title={t('excluded_models.wildcard_reason', { rule: item.rule })}
+              />
+            ))}
+            {derivedModels.length > DERIVED_CHIP_LIMIT ? (
+              <span className={styles.chipsMore}>
+                {t('excluded_models.chips_more', { n: derivedModels.length - DERIVED_CHIP_LIMIT })}
+              </span>
+            ) : null}
+            {unknownRules.map((rule) => (
+              <ExcludedModelRuleChip
+                key={`unknown-${rule.toLowerCase()}`}
+                label={rule}
+                variant="unknown"
+                detail={t('excluded_models.badge_unknown')}
+                onRemove={() => commit(toggleExcludedRule(rules, rule, false))}
+                removeAriaLabel={t('excluded_models.chip_remove', { rule })}
+                disabled={disabled}
+              />
+            ))}
+          </ExcludedModelChipRow>
+        </div>
       ) : null}
 
       {showRuleEditor ? (
@@ -306,6 +341,17 @@ export function ExcludedModelsPicker({
                   {summary.matchCount === 0
                     ? t('excluded_models.rules_match_none')
                     : t('excluded_models.rules_match_count', { n: summary.matchCount })}
+                </li>
+              ))}
+            </ul>
+          ) : catalogState === 'loading' && customRules.some(isWildcardRule) ? (
+            // The same lines while the catalog loads, so the counts arrive in place.
+            // Only wildcards: an exact model ID may turn into a chip once the catalog is known.
+            <ul className={styles.ruleMatches} aria-hidden="true">
+              {customRules.filter(isWildcardRule).map((rule) => (
+                <li key={rule.toLowerCase()}>
+                  <code>{rule}</code>
+                  <Skeleton width={72} height={10} inline />
                 </li>
               ))}
             </ul>

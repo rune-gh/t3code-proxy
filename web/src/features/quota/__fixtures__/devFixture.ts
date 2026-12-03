@@ -6,7 +6,7 @@
  * `&pool=owner` for the owner's hub (Claude Pro + Max 5x, Codex Plus + prolite,
  * one Antigravity account with four group windows, one xAI weekly window),
  * `&pool=live` for a hub's real `quota-history` response saved (untracked) as
- * `__fixtures__/live.local.json`, and `&weights=off` to simulate a hub without server-side plan weights
+ * `__fixtures__/live.local.json`, and `&weights=off` to simulate a hub without server-side plan weights, `&latency=<ms>` to delay answers
  * (`/routing/plan-weights` 404, weights kept in the browser). Loaded through a dynamic import
  * guarded by `import.meta.env.DEV`, so production bundles never contain it.
  *
@@ -50,6 +50,10 @@ export function installQuotaHistoryFixture(): void {
   const params = new URLSearchParams(window.location.search);
   const historyOff = params.get('history') === 'off';
   const weightsOff = params.get('weights') === 'off';
+  // `&latency=<ms>` slows every answer (staggered per call) to surface layout
+  // shifts that only appear when data arrives late and out of order.
+  const latency = Math.max(120, Number(params.get('latency')) || 0);
+  let calls = 0;
   const liveDump = Object.values(
     import.meta.glob('./live.local.json', { eager: true, import: 'default' })
   )[0] as { now: number; accounts: never[]; samples: never[] } | undefined;
@@ -119,7 +123,9 @@ export function installQuotaHistoryFixture(): void {
       config,
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    calls += 1;
+    const delay = latency <= 120 ? latency : latency * (0.5 + ((calls * 37) % 10) / 10);
+    await new Promise((resolve) => setTimeout(resolve, delay));
 
     if (!historyOff && method === 'get' && /\/quota-history$/.test(path)) {
       const since = Number(config.params?.since ?? 0);

@@ -107,8 +107,8 @@ func (s *Store) put(rec record) error {
 func (s *Store) scan(since, until int64, fn func(record)) error {
 	return s.db.View(func(tx *bbolt.Tx) error {
 		c := tx.Bucket(samplesBucket).Cursor()
-		limit := timeKey(until + 1)
-		for k, v := c.Seek(timeKey(since)); k != nil && bytes.Compare(k[:min(8, len(k))], limit) < 0; k, v = c.Next() {
+		untilKey := timeKey(until)
+		for k, v := c.Seek(timeKey(since)); k != nil && bytes.Compare(k[:min(8, len(k))], untilKey) <= 0; k, v = c.Next() {
 			var rec record
 			if errUnmarshal := json.Unmarshal(v, &rec); errUnmarshal != nil {
 				continue

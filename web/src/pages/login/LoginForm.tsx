@@ -2,6 +2,7 @@ import { useId, useRef, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SelectionCheckbox } from '@/components/ui/SelectionCheckbox';
 import { IconAlertTriangle, IconCheck, IconEye, IconEyeOff } from '@/components/ui/icons';
+import { StableLabel } from '@/components/ui/StableLabel';
 import styles from './LoginForm.module.scss';
 
 export interface LoginFormProps {
@@ -73,7 +74,10 @@ export function LoginForm({
               if (!next) keyInputRef.current?.focus();
             }}
           >
-            {editingBase ? t('login.connection_done') : t('login.connection_edit')}
+            <StableLabel
+              labels={[t('login.connection_done'), t('login.connection_edit')]}
+              active={editingBase ? t('login.connection_done') : t('login.connection_edit')}
+            />
           </button>
         </div>
         {editingBase ? (

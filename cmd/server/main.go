@@ -488,6 +488,11 @@ func run() (exitStatus int) {
 			log.Errorf("failed to initialize postgres token store: %v", err)
 			return 1
 		}
+		defer func() {
+			if errClose := pgStoreInst.Close(); errClose != nil {
+				log.Warnf("failed to close postgres token store: %v", errClose)
+			}
+		}()
 		examplePath := filepath.Join(wd, "config.example.yaml")
 		ctx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
 		if errBootstrap := pgStoreInst.Bootstrap(ctx, examplePath); errBootstrap != nil {

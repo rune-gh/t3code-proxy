@@ -32,8 +32,11 @@
   min-width: 0;
 }
 
+// A zero basis keeps the tabs beside the view switch however many providers
+// load (they scroll sideways); phones always give them their own row. Either
+// way the row never re-wraps when the provider list arrives.
 .providerTabs {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
 }
 
@@ -48,10 +51,11 @@
   object-fit: contain;
 }
 
+// Spaced like the page itself: toolbar row, then pool sections.
 .skeletons {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-6);
 }
 
 .historyHint {
@@ -163,6 +167,10 @@
 @include mobile {
   .search {
     flex: 1 1 200px;
+  }
+
+  .providerTabs {
+    flex-basis: 100%;
   }
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
 import { IconCheck, IconCopy } from '@/components/ui/icons';
+import { StableLabel } from '@/components/ui/StableLabel';
 import { useNotificationStore } from '@/stores';
 import { copyToClipboard } from '@/utils/clipboard';
 import styles from './CodeBlock.module.scss';
@@ -53,7 +54,10 @@ export function CodeBlock({ code, copyText, label, path = false, copyLabel }: Co
         <Button variant="ghost" size="sm" onClick={() => void copy()} aria-label={copyLabel}>
           <span className={styles.copyContent}>
             {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
-            {copied ? t('connect.copied') : t('common.copy')}
+            <StableLabel
+              labels={[t('common.copy'), t('connect.copied')]}
+              active={copied ? t('connect.copied') : t('common.copy')}
+            />
           </span>
         </Button>
       </div>

@@ -47,6 +47,7 @@ import {
   filterLogEntries,
 } from '@/features/logs/model/logSelectors';
 import { Select } from '@/components/ui/Select';
+import { StableLabel } from '@/components/ui/StableLabel';
 import { formatUnixTimestamp } from '@/utils/format';
 import { MANAGEMENT_API_PREFIX } from '@/utils/constants';
 import { HTTP_METHODS, STATUS_GROUPS, type LogState } from './model/logTypes';
@@ -154,7 +155,6 @@ export function LogsPage() {
       if (requests.errors.isCurrent(request)) setLoadingErrors(false);
     }
   };
-
 
   const downloadErrorLog = async (name: string) => {
     const session = requests.session.capture();
@@ -496,7 +496,10 @@ export function LogsPage() {
                   onClick={() => setAutoRefresh(!autoRefresh)}
                   disabled={autoRefreshDisabled}
                 >
-                  {autoRefresh ? t('logs.pause') : t('logs.resume')}
+                  <StableLabel
+                    labels={[t('logs.pause'), t('logs.resume')]}
+                    active={autoRefresh ? t('logs.pause') : t('logs.resume')}
+                  />
                 </Button>
                 <IconButton
                   variant="ghost"

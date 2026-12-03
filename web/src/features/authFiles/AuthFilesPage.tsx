@@ -23,6 +23,9 @@ import {
 } from '@/components/ui/icons';
 import { copyToClipboard } from '@/utils/clipboard';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
+import { recallLayoutFlag, recallLayoutNumber, rememberLayout } from '@/utils/lastLayout';
+import { layoutBreakpoint, useRememberedSize } from '@/hooks/useRememberedSize';
+import { Skeleton } from '@/components/ui/Skeleton';
 import {
   getTypeLabel,
   isProblemAuthFile,
@@ -31,7 +34,10 @@ import {
   type ResolvedTheme,
 } from '@/features/authFiles/constants';
 import { AccountRow } from '@/features/authFiles/components/AccountRow';
-import { AccountsTable, AccountsTableSkeleton } from '@/features/authFiles/components/AccountsTable';
+import {
+  AccountsTable,
+  AccountsTableSkeleton,
+} from '@/features/authFiles/components/AccountsTable';
 import { AuthFileDetailsSheet } from '@/features/authFiles/components/AuthFileDetailsSheet';
 import { AuthFileModelsModal } from '@/features/authFiles/components/AuthFileModelsModal';
 import { AuthFileRefreshResults } from '@/features/authFiles/components/AuthFileRefreshResults';
@@ -331,7 +337,10 @@ export function AuthFilesPage() {
     (file) => selectedFiles.has(file.name) && statusUpdating[getAuthFileRefreshKey(file)] === true
   );
   const batchStatusDisabled =
-    disableControls || selectedNames.length === 0 || batchStatusUpdating || selectedHasStatusUpdating;
+    disableControls ||
+    selectedNames.length === 0 ||
+    batchStatusUpdating ||
+    selectedHasStatusUpdating;
 
   const activeCount = files.filter((file) => file.disabled !== true).length;
   const problemCount = files.filter(isProblemAuthFile).length;
@@ -400,6 +409,31 @@ export function AuthFilesPage() {
   const isFirstRunEmpty = !loading && files.length === 0 && !error;
   const isNoResults = !loading && files.length > 0 && pageItems.length === 0;
   const showTabs = providerTabs.length > 2;
+
+  // The first-load skeleton takes the shape the list had last time: the same
+  // row count, provider tabs and pagination, so nothing moves when it arrives.
+  const [lastLayout] = useState(() => ({
+    rows: Math.max(
+      1,
+      Math.min(PAGE_SIZES[PAGE_SIZES.length - 1], recallLayoutNumber('auth-files.rows', 6))
+    ),
+    tabs: recallLayoutFlag('auth-files.tabs', true),
+    pagination: recallLayoutFlag('auth-files.pagination', false),
+  }));
+  const firstLoad = loading && files.length === 0;
+  const hasPagination = sorted.length > PAGE_SIZES[0];
+  // Rows can be taller than the skeleton's (a second status line), so the
+  // skeleton also starts at the table's last height.
+  const [tableRef, rememberedTableHeight] = useRememberedSize<HTMLDivElement>(
+    `auth-files.table.${layoutBreakpoint()}`,
+    !loading && !error && pageItems.length > 0 && expanded.size === 0
+  );
+  useEffect(() => {
+    if (loading || error) return;
+    rememberLayout('auth-files.rows', pageItems.length);
+    rememberLayout('auth-files.tabs', showTabs);
+    rememberLayout('auth-files.pagination', hasPagination);
+  }, [error, hasPagination, loading, pageItems.length, showTabs]);
 
   const description = loading
     ? t('auth_files.description')
@@ -477,10 +511,14 @@ export function AuthFilesPage() {
           </>
         }
         tabs={
-          showTabs ? (
+          showTabs || (firstLoad && lastLayout.tabs) ? (
             <Tabs
               ariaLabel={t('auth_files.provider_tabs_label')}
-              items={providerTabs}
+              items={
+                showTabs
+                  ? providerTabs
+                  : [{ value: 'all', label: t('auth_files.filter_all'), count: null }]
+              }
               value={activeFilter}
               onChange={(value) => {
                 setFilter(value);
@@ -567,7 +605,9 @@ export function AuthFilesPage() {
           )}
 
           {loading ? (
-            <AccountsTableSkeleton />
+            <div style={firstLoad ? { minHeight: rememberedTableHeight } : undefined}>
+              <AccountsTableSkeleton rows={firstLoad ? lastLayout.rows : pageItems.length || 6} />
+            </div>
           ) : isNoResults ? (
             <EmptyState
               title={t('auth_files.search_empty_title')}
@@ -579,44 +619,53 @@ export function AuthFilesPage() {
               }
             />
           ) : pageItems.length > 0 ? (
-            <AccountsTable
-              pageSelection={pageSelection}
-              selectableCount={selectablePageItems.length}
-              onTogglePageSelection={togglePageSelection}
-            >
-              {pageItems.map((file) => {
-                const key = getQuotaCacheKey(file);
-                return (
-                  <AccountRow
-                    key={key}
-                    rowKey={key}
-                    file={file}
-                    expanded={expanded.has(key)}
-                    selected={selectedFiles.has(file.name)}
-                    resolvedTheme={resolvedTheme}
-                    disableControls={disableControls}
-                    deleting={deleting}
-                    statusUpdating={statusUpdating}
-                    manualRefreshing={manualRefreshing}
-                    cooldownResetting={cooldownResetting}
-                    quotaType={resolveAuthFileQuotaType(file, 'all')}
-                    modelsAvailable={modelsSupported}
-                    onToggleExpanded={toggleExpanded}
-                    onShowModels={showModels}
-                    onDownload={handleDownload}
-                    onManualRefresh={handleManualRefresh}
-                    onCooldownReset={handleCooldownReset}
-                    onOpenPrefixProxyEditor={openPrefixProxyEditor}
-                    onDelete={handleDelete}
-                    onToggleStatus={handleStatusToggle}
-                    onToggleSelect={toggleSelect}
-                  />
-                );
-              })}
-            </AccountsTable>
+            <div ref={tableRef}>
+              <AccountsTable
+                pageSelection={pageSelection}
+                selectableCount={selectablePageItems.length}
+                onTogglePageSelection={togglePageSelection}
+              >
+                {pageItems.map((file) => {
+                  const key = getQuotaCacheKey(file);
+                  return (
+                    <AccountRow
+                      key={key}
+                      rowKey={key}
+                      file={file}
+                      expanded={expanded.has(key)}
+                      selected={selectedFiles.has(file.name)}
+                      resolvedTheme={resolvedTheme}
+                      disableControls={disableControls}
+                      deleting={deleting}
+                      statusUpdating={statusUpdating}
+                      manualRefreshing={manualRefreshing}
+                      cooldownResetting={cooldownResetting}
+                      quotaType={resolveAuthFileQuotaType(file, 'all')}
+                      modelsAvailable={modelsSupported}
+                      onToggleExpanded={toggleExpanded}
+                      onShowModels={showModels}
+                      onDownload={handleDownload}
+                      onManualRefresh={handleManualRefresh}
+                      onCooldownReset={handleCooldownReset}
+                      onOpenPrefixProxyEditor={openPrefixProxyEditor}
+                      onDelete={handleDelete}
+                      onToggleStatus={handleStatusToggle}
+                      onToggleSelect={toggleSelect}
+                    />
+                  );
+                })}
+              </AccountsTable>
+            </div>
           ) : null}
 
-          {!loading && sorted.length > PAGE_SIZES[0] && (
+          {firstLoad && lastLayout.pagination && (
+            <div className={styles.pagination} aria-hidden="true">
+              <span className={styles.pageInfo}>{'\u00a0'}</span>
+              <Skeleton width={220} height={28} />
+            </div>
+          )}
+
+          {!loading && hasPagination && (
             <div className={styles.pagination}>
               <span className={styles.pageInfo}>
                 {t('auth_files.pagination_info', {

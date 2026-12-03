@@ -4,6 +4,8 @@ import { Badge } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/Input';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Tabs } from '@/components/ui/Tabs';
+import { Skeleton } from '@/components/ui/Skeleton';
+import { useRememberedSize } from '@/hooks/useRememberedSize';
 import { Toolbar } from '@/components/ui/Toolbar';
 import { IconAlertTriangle, IconSearch } from '@/components/ui/icons';
 import { useAuthStore } from '@/stores';
@@ -75,7 +77,6 @@ export function PluginsPage() {
   const loadAll = useCallback(async () => {
     await Promise.all([loadInstalled(), loadStore()]);
   }, [loadInstalled, loadStore]);
-
 
   useEffect(() => {
     void loadAll();
@@ -190,15 +191,22 @@ export function PluginsPage() {
               ) : null}
             </>
           ),
-          count: data ? data.plugins.length : undefined,
+          count: data ? data.plugins.length : null,
         },
         {
           value: 'store',
           label: t('plugin_management.view_store'),
-          count: store.data ? store.data.plugins.length : undefined,
+          count: store.data ? store.data.plugins.length : null,
         },
       ]}
     />
+  );
+
+  // The summary's placeholder starts at the width the text had last visit.
+  const [summaryRef, rememberedSummaryWidth] = useRememberedSize<HTMLSpanElement>(
+    'plugins.summary-width',
+    Boolean(data) && view !== 'store',
+    { dimension: 'width' }
   );
 
   return (
@@ -243,7 +251,7 @@ export function PluginsPage() {
               className={styles.layoutSwitch}
             />
           ) : data ? (
-            <span className={styles.summary}>
+            <span ref={summaryRef} className={styles.summary}>
               {t('plugin_management.summary_effective', {
                 effective: effectiveCount,
                 total: data.plugins.length,
@@ -251,7 +259,12 @@ export function PluginsPage() {
               <span aria-hidden="true"> · </span>
               <span className="mono">{pluginsDir}</span>
             </span>
-          ) : null
+          ) : (
+            // Same line while the list loads, so the toolbar never wraps late.
+            <span className={styles.summary} aria-hidden="true">
+              <Skeleton width={rememberedSummaryWidth ?? 180} height={12} inline />
+            </span>
+          )
         }
       >
         <Input

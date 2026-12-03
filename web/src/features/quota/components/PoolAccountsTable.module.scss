@@ -2,12 +2,45 @@
 
 /* Accounts table under a pool. Meters are neutral; status shows as text too. */
 
+// Fixed layout: column widths come from the header, never from cell text, so a
+// live countdown or a credit count arriving cannot re-balance the columns.
 .table {
   min-width: 720px;
+  table-layout: fixed;
 
   td {
     white-space: nowrap;
   }
+
+  // Data cells clip at their column; the expanded detail row spans the table.
+  tr:not(.detailRow) > td {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+.colAccount {
+  width: 220px;
+}
+
+.colPlan {
+  width: 96px;
+}
+
+.colWeight {
+  width: 84px;
+}
+
+.colWindow {
+  width: 132px;
+}
+
+.colReset {
+  width: 168px;
+}
+
+.colCredits {
+  width: 176px;
 }
 
 .accountCell {

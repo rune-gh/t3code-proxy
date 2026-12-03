@@ -1,7 +1,21 @@
-.bar {
+// Zero-height, so it never moves the page; sticks to the bottom of the scroll view.
+.dock {
   position: sticky;
-  top: 8px;
+  bottom: 16px;
   z-index: 5;
+  flex: none;
+  height: 0;
+  margin: 0 auto;
+  width: 100%;
+  max-width: calc(var(--content-max-width) + 2 * var(--page-padding-x));
+  padding: 0 var(--page-padding-x);
+}
+
+.bar {
+  position: absolute;
+  right: var(--page-padding-x);
+  bottom: 0;
+  left: var(--page-padding-x);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -11,7 +25,8 @@
   padding: 6px 8px 6px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: var(--card);
+  background: var(--popover);
+  box-shadow: var(--shadow-popover);
 }
 
 .start,

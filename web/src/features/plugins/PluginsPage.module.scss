@@ -15,14 +15,15 @@
   }
 }
 
+// Pinned to the tab's corner, so the tab keeps its width when updates are found.
 .updateDot {
-  display: inline-block;
+  position: absolute;
+  top: 8px;
+  right: -7px;
   width: 6px;
   height: 6px;
-  margin-left: 6px;
   border-radius: 50%;
   background: var(--warning);
-  vertical-align: middle;
 }
 
 .notice {

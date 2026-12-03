@@ -216,14 +216,18 @@ export function PoolAccountsTable({
     >
       <TableHeader>
         <TableRow>
-          <TableHead>{t('quota_accounts.col_account')}</TableHead>
-          <TableHead>{t('quota_accounts.col_plan')}</TableHead>
-          <TableHead alignRight title={t('quota_accounts.col_weight_hint')}>
+          <TableHead className={styles.colAccount}>{t('quota_accounts.col_account')}</TableHead>
+          <TableHead className={styles.colPlan}>{t('quota_accounts.col_plan')}</TableHead>
+          <TableHead
+            alignRight
+            className={styles.colWeight}
+            title={t('quota_accounts.col_weight_hint')}
+          >
             {t('quota_accounts.col_weight')}
           </TableHead>
           {generic ? (
             windowColumns.map((column) => (
-              <TableHead key={column.key} title={column.label}>
+              <TableHead key={column.key} className={styles.colWindow} title={column.label}>
                 {column.group && column.period ? (
                   <span className={styles.groupHead}>
                     <span className={styles.groupName}>{column.group}</span>
@@ -236,13 +240,17 @@ export function PoolAccountsTable({
             ))
           ) : (
             <>
-              <TableHead>{labels.fiveHour}</TableHead>
-              <TableHead>{labels.weekly}</TableHead>
+              <TableHead className={styles.colWindow}>{labels.fiveHour}</TableHead>
+              <TableHead className={styles.colWindow}>{labels.weekly}</TableHead>
             </>
           )}
-          {!generic && showScoped && <TableHead>{labels.scoped}</TableHead>}
-          <TableHead>{resetLabel}</TableHead>
-          {showCredits && <TableHead>{t('quota_accounts.col_banked')}</TableHead>}
+          {!generic && showScoped && (
+            <TableHead className={styles.colWindow}>{labels.scoped}</TableHead>
+          )}
+          <TableHead className={styles.colReset}>{resetLabel}</TableHead>
+          {showCredits && (
+            <TableHead className={styles.colCredits}>{t('quota_accounts.col_banked')}</TableHead>
+          )}
         </TableRow>
       </TableHeader>
       <TableBody>

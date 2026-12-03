@@ -205,7 +205,7 @@ export function ModelRulesWorkspace({
           meta={
             meta.length > 0 ? <span className={styles.meta}>{meta.join(' · ')}</span> : undefined
           }
-          actions={status === 'ready' ? headerExtra : undefined}
+          actions={status === 'ready' || status === 'loading' ? headerExtra : undefined}
           tabs={
             <Tabs<ModelRulesKind>
               ariaLabel={t('model_rules.section_label')}
@@ -220,10 +220,16 @@ export function ModelRulesWorkspace({
       </div>
 
       {status === 'loading' ? (
-        <div className={styles.workspace} aria-busy="true" aria-label={t('common.loading')}>
-          <div className={styles.railSkeleton} aria-hidden="true">
-            <Skeleton height={220} rounded={8} />
-          </div>
+        <div
+          className={`${styles.workspace} ${rail ? '' : styles.workspaceWide}`}
+          aria-busy="true"
+          aria-label={t('common.loading')}
+        >
+          {rail && (
+            <div className={styles.railSkeleton} aria-hidden="true">
+              <Skeleton className={styles.railSkeletonBlock} rounded={8} />
+            </div>
+          )}
           <div className={styles.stage} aria-hidden="true">
             <Skeleton height={120} rounded={8} />
             <Skeleton height={120} rounded={8} />

@@ -27,7 +27,6 @@ export function DashboardPage() {
   const { connected, loading, error, counts, traffic, providers, credentials, refresh } =
     useDashboardOverview();
 
-
   const windowLabel = (() => {
     if (traffic.windowMinutes <= 0) return '';
     const { hours, minutes } = splitWindowMinutes(traffic.windowMinutes);
@@ -43,10 +42,12 @@ export function DashboardPage() {
   const header = (
     <PageHeader
       title={t('dashboard.title')}
-      description={
-        windowLabel
-          ? t('dashboard.description_window', { window: windowLabel })
-          : t('dashboard.description')
+      description={t('dashboard.description')}
+      meta={
+        // The window arrives with the data; as a pill beside the title it never re-wraps the header.
+        windowLabel ? (
+          <span className="pill">{t('dashboard.window_badge', { window: windowLabel })}</span>
+        ) : undefined
       }
     />
   );
@@ -72,11 +73,14 @@ export function DashboardPage() {
       <>
         {header}
         <div className={styles.stats} aria-busy="true">
+          {/* The real Stat with placeholder content, so the skeleton has the tiles' exact size. */}
           {Array.from({ length: 4 }, (_, index) => (
-            <div key={index} className={styles.statSkeleton}>
-              <Skeleton height={12} width={96} />
-              <Skeleton height={22} width={64} />
-            </div>
+            <Stat
+              key={index}
+              label={<Skeleton width={96} height={10} inline />}
+              value={<Skeleton width={64} height={16} inline />}
+              reserveHint
+            />
           ))}
         </div>
         <Skeleton height={262} />
@@ -91,6 +95,7 @@ export function DashboardPage() {
 
       <div className={styles.stats}>
         <Stat
+          reserveHint
           label={t('dashboard.stat_requests')}
           value={traffic.total.toLocaleString()}
           hint={
@@ -100,10 +105,12 @@ export function DashboardPage() {
           }
         />
         <Stat
+          reserveHint
           label={t('dashboard.success_rate')}
           value={traffic.successRate === null ? DASH : formatPercent(traffic.successRate)}
         />
         <Stat
+          reserveHint
           label={t('dashboard.stat_accounts')}
           value={credentials ? credentials.active.toLocaleString() : DASH}
           unit={credentials ? t('dashboard.of_total', { total: credentials.total }) : undefined}
@@ -117,6 +124,7 @@ export function DashboardPage() {
           }
         />
         <Stat
+          reserveHint
           label={t('dashboard.stat_models')}
           value={counts.models === null ? DASH : counts.models.toLocaleString()}
         />

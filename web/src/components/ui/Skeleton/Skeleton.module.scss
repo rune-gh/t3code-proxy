@@ -5,6 +5,11 @@
   animation: skeleton-pulse 1.4s ease-in-out infinite;
 }
 
+.inline {
+  display: inline-block;
+  vertical-align: middle;
+}
+
 @keyframes skeleton-pulse {
   50% {
     opacity: 0.55;

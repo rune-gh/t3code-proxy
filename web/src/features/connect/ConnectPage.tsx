@@ -14,6 +14,7 @@ import { useAuthStore, useConfigStore, useNotificationStore } from '@/stores';
 import { copyToClipboard } from '@/utils/clipboard';
 import { detectApiBaseFromLocation } from '@/utils/connection';
 import { getErrorMessage } from '@/utils/helpers';
+import { recallLayoutFlag, rememberLayout } from '@/utils/lastLayout';
 import { CodeBlock } from './components/CodeBlock';
 import {
   buildClaudeSettings,
@@ -126,6 +127,12 @@ export function ConnectPage() {
   };
 
   const keysLoading = !config && !configError;
+  // The skeleton copies the key row (selector only when there were several keys
+  // last visit), so it wraps on phones exactly like the loaded row.
+  const [lastHadKeySelect] = useState(() => recallLayoutFlag('connect.key-select', false));
+  useEffect(() => {
+    if (config) rememberLayout('connect.key-select', keys.length > 1);
+  }, [config, keys.length]);
 
   return (
     <>
@@ -167,7 +174,11 @@ export function ConnectPage() {
             </Button>
           </div>
         ) : keysLoading ? (
-          <Skeleton height={32} width="min(100%, 420px)" />
+          <div className={styles.keyRow} aria-hidden="true">
+            {lastHadKeySelect ? <Skeleton width={165} height={32} /> : null}
+            <Skeleton className={styles.keyValueSkeleton} height={32} />
+            <Skeleton width={93} height={28} />
+          </div>
         ) : keys.length === 0 ? (
           <p className={styles.prose}>
             {t('connect.no_keys')}{' '}
@@ -214,8 +225,11 @@ export function ConnectPage() {
             </Button>
           </div>
         )}
-        {keys.length > 0 && !revealed ? (
-          <p className={styles.hint}>{t('connect.key_placeholder_hint')}</p>
+        {/* Shown while keys load and in both reveal states, so the snippets below never move. */}
+        {keysLoading || keys.length > 0 ? (
+          <p className={styles.hint}>
+            {revealed ? t('connect.key_revealed_hint') : t('connect.key_placeholder_hint')}
+          </p>
         ) : null}
       </Section>
 

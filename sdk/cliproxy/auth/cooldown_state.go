@@ -237,6 +237,11 @@ func writeCooldownStateGroup(ctx context.Context, path string, records []Cooldow
 		return fmt.Errorf("create cooldown state temp file: %w", errCreate)
 	}
 	tmp := tmpFile.Name()
+	if errChmod := tmpFile.Chmod(0o600); errChmod != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmp)
+		return fmt.Errorf("chmod cooldown state temp file: %w", errChmod)
+	}
 	if _, errWrite := tmpFile.Write(data); errWrite != nil {
 		if errClose := tmpFile.Close(); errClose != nil {
 			_ = os.Remove(tmp)
@@ -244,6 +249,11 @@ func writeCooldownStateGroup(ctx context.Context, path string, records []Cooldow
 		}
 		_ = os.Remove(tmp)
 		return fmt.Errorf("write cooldown state temp file: %w", errWrite)
+	}
+	if errSync := tmpFile.Sync(); errSync != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmp)
+		return fmt.Errorf("sync cooldown state temp file: %w", errSync)
 	}
 	if errClose := tmpFile.Close(); errClose != nil {
 		_ = os.Remove(tmp)

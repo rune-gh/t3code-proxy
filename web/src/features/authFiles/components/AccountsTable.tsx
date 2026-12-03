@@ -53,6 +53,8 @@ function AccountsTableHeader({
   );
 }
 
+const noop = () => undefined;
+
 /** Accounts list: a table on desktop, stacked rows under 768px (CSS only). */
 export function AccountsTable({ children, ...header }: AccountsTableProps) {
   return (
@@ -63,10 +65,11 @@ export function AccountsTable({ children, ...header }: AccountsTableProps) {
   );
 }
 
-/** Row-shaped placeholders for the first load. */
+/** Row-shaped placeholders for the first load, under the real header. */
 export function AccountsTableSkeleton({ rows = 6 }: { rows?: number }) {
   return (
     <Table className={styles.table} aria-hidden="true">
+      <AccountsTableHeader pageSelection="none" selectableCount={0} onTogglePageSelection={noop} />
       <TableBody>
         {Array.from({ length: rows }, (_, index) => (
           <TableRow key={index} className={styles.row}>

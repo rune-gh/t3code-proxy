@@ -5,6 +5,12 @@ interface PageHeaderProps {
   title: ReactNode;
   /** One plain sentence about what the page is for. Optional. */
   description?: ReactNode;
+  /**
+   * Keep the description on one line (ellipsis, full text as a tooltip). Use it
+   * for live summaries whose length changes as data arrives, so the header
+   * never changes height.
+   */
+  singleLineDescription?: boolean;
   /** Inline context after the title, e.g. a count Badge. */
   meta?: ReactNode;
   /** Right-aligned actions; at most one `variant="primary"` button. */
@@ -18,6 +24,7 @@ interface PageHeaderProps {
 export function PageHeader({
   title,
   description,
+  singleLineDescription = false,
   meta,
   actions,
   tabs,
@@ -31,7 +38,18 @@ export function PageHeader({
             <h1 className={styles.title}>{title}</h1>
             {meta ? <div className={styles.meta}>{meta}</div> : null}
           </div>
-          {description ? <p className={styles.description}>{description}</p> : null}
+          {description ? (
+            <p
+              className={[styles.description, singleLineDescription && styles.descriptionSingleLine]
+                .filter(Boolean)
+                .join(' ')}
+              title={
+                singleLineDescription && typeof description === 'string' ? description : undefined
+              }
+            >
+              {description}
+            </p>
+          ) : null}
         </div>
         {actions ? <div className={styles.actions}>{actions}</div> : null}
       </div>

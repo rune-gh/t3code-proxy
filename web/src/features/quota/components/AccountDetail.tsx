@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
 import { IconRefreshCw } from '@/components/ui/icons';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { StableLabel } from '@/components/ui/StableLabel';
 import type { ClaudeQuotaState, CodexQuotaState } from '@/types';
 import { resolveQuotaErrorMessage } from '@/utils/quota';
 import { getQuotaDisplayName } from '@/utils/quota/identity';
@@ -193,8 +194,13 @@ export function AccountDetail(props: AccountDetailProps) {
           title={t('auth_files.quota_refresh_hint')}
         >
           <span className={detailStyles.buttonInner}>
-            {!loading && <IconRefreshCw size={14} aria-hidden="true" />}
-            {status === 'idle' ? t('quota_pool.read_now') : t('auth_files.quota_refresh_single')}
+            <IconRefreshCw size={14} aria-hidden="true" />
+            <StableLabel
+              labels={[t('quota_pool.read_now'), t('auth_files.quota_refresh_single')]}
+              active={
+                status === 'idle' ? t('quota_pool.read_now') : t('auth_files.quota_refresh_single')
+              }
+            />
           </span>
         </Button>
       </div>

@@ -135,7 +135,8 @@
     }
 
     dd {
-      min-height: 0;
+      // One text line plus padding, so a loading skeleton row is as tall as its value.
+      min-height: calc(1lh + 8px);
       padding-top: 2px;
     }
 

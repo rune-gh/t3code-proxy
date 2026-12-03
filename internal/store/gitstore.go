@@ -707,14 +707,24 @@ func (s *GitTokenStore) guardWatcherAuthRemovalLocked(message string, relPaths [
 }
 
 func (s *GitTokenStore) resolveDeletePath(id string) (string, error) {
-	if strings.ContainsRune(id, os.PathSeparator) || filepath.IsAbs(id) {
-		return id, nil
-	}
 	dir := s.baseDirSnapshot()
+	if filepath.IsAbs(id) {
+		clean := filepath.Clean(id)
+		if dir != "" {
+			if rel, errRel := filepath.Rel(dir, clean); errRel != nil || isOutsideManagedDir(rel) {
+				return "", fmt.Errorf("git token store: path %s outside managed auth directory", id)
+			}
+		}
+		return clean, nil
+	}
 	if dir == "" {
 		return "", fmt.Errorf("auth filestore: directory not configured")
 	}
-	return filepath.Join(dir, id), nil
+	clean := filepath.Clean(filepath.FromSlash(id))
+	if isOutsideManagedDir(clean) {
+		return "", fmt.Errorf("git token store: invalid auth identifier %s", id)
+	}
+	return filepath.Join(dir, clean), nil
 }
 
 func (s *GitTokenStore) readAuthFile(path, baseDir string) (*cliproxyauth.Auth, error) {
