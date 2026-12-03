@@ -65,6 +65,18 @@
     height: 14px;
     border-width: 2px;
   }
+
+  &.btn-loading {
+    > .loading-spinner {
+      position: absolute;
+      inset: 0;
+      margin: auto;
+    }
+
+    > .btn-label {
+      visibility: hidden;
+    }
+  }
 }
 
 .btn-primary {

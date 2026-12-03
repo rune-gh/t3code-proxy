@@ -193,7 +193,7 @@ export function AccountDetail(props: AccountDetailProps) {
           title={t('auth_files.quota_refresh_hint')}
         >
           <span className={detailStyles.buttonInner}>
-            {!loading && <IconRefreshCw size={14} aria-hidden="true" />}
+            <IconRefreshCw size={14} aria-hidden="true" />
             {status === 'idle' ? t('quota_pool.read_now') : t('auth_files.quota_refresh_single')}
           </span>
         </Button>

@@ -339,6 +339,23 @@
   gap: 6px;
 }
 
+// Wide enough for the largest count ("10000 of 10000 cached lines"), so the
+// right-aligned readout keeps its box as the numbers grow. On phones the two
+// readouts always take a line each, so "Updated …" arriving never re-wraps them.
+.bufferStatus {
+  min-width: 27ch;
+  text-align: end;
+}
+
+@include mobile {
+  .readStatus,
+  .bufferStatus {
+    flex-basis: 100%;
+    min-width: 0;
+    text-align: start;
+  }
+}
+
 .statusDot {
   width: 6px;
   height: 6px;

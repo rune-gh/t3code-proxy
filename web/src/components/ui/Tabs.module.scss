@@ -51,6 +51,8 @@
 }
 
 .count {
+  // Room for two digits, so a tab keeps its width while a count loads or changes.
+  min-width: 2ch;
   color: var(--muted-foreground);
   font-size: var(--text-sm);
   font-weight: 400;

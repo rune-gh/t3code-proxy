@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/Input';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Section } from '@/components/ui/Section';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { useRememberedSize } from '@/hooks/useRememberedSize';
 import {
   Table,
   TableBody,
@@ -259,6 +260,13 @@ export function SystemPage() {
     },
   ];
 
+  // The model count's placeholder starts at the width the count had last visit.
+  const [countRef, rememberedCountWidth] = useRememberedSize<HTMLSpanElement>(
+    'system.models-count-width',
+    models.length > 0,
+    { dimension: 'width' }
+  );
+
   return (
     <>
       <PageHeader title={t('system_info.title')} description={t('system_info.description')} />
@@ -335,8 +343,13 @@ export function SystemPage() {
           ariaLabel={t('system_info.models_search')}
           end={
             models.length > 0 ? (
-              <span className={styles.count}>
+              <span ref={countRef} className={styles.count}>
                 {t('system_info.models_count', { count: rows.length })}
+              </span>
+            ) : modelsLoading ? (
+              // Holds the count's line while the list loads, so the toolbar never wraps late.
+              <span className={styles.count} aria-hidden="true">
+                <Skeleton width={rememberedCountWidth ?? 60} height={12} inline />
               </span>
             ) : null
           }

@@ -103,6 +103,10 @@
   min-width: 0;
 }
 
+.railSkeletonBlock {
+  height: 220px;
+}
+
 .rail {
   display: flex;
   flex-direction: column;
@@ -555,8 +559,9 @@
     position: static;
   }
 
-  .railSkeleton {
-    display: none;
+  // The rail becomes one row of provider chips; its skeleton takes the same height.
+  .railSkeletonBlock {
+    height: 32px;
   }
 
   .rail {

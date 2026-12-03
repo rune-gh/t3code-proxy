@@ -11,6 +11,9 @@
 body {
   background-color: var(--background);
   color: var(--foreground);
+  // Counts, countdowns and percentages update live all over the panel; equal-width
+  // digits keep a number from changing width (and nudging its neighbours) as it ticks.
+  font-variant-numeric: tabular-nums;
 }
 
 ::selection {

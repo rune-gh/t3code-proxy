@@ -62,8 +62,9 @@ code; replace them when you touch a file. Sass `$spacing-*`, `$radius-*`, `$font
 | Page title | 18px / 600 (`--text-xl`), via `PageHeader` |
 | Headline metric | 32px max (`--text-display`), one per page, via `Stat size="lg"` |
 
-Nothing in the chrome is larger than 20px. Numbers use `font-variant-numeric:
-tabular-nums` (`.tabular`, built into `Stat`, `Badge`, `Table`). Mono (`.mono`,
+Nothing in the chrome is larger than 20px. Digits are tabular everywhere
+(`font-variant-numeric: tabular-nums` on `body`), so live numbers never change width
+as they tick; `.tabular` remains for markup that resets it. Mono (`.mono`,
 `--font-mono`) is only for code, keys, IDs, paths, addresses and log lines. No uppercase,
 no letter-spaced labels, no gradient text.
 
@@ -145,6 +146,16 @@ are stacked with a 24px gap by the shell.
 
 - **Loading**: `Skeleton` blocks shaped like the content, or an inline `Spinner` with
   a label. Never a full-page splash.
+- **Layout stability**: nothing moves when data arrives or after a click.
+  - Skeletons take the loaded content's exact size. Build them from the real component
+    (`Stat` with `Skeleton inline` values, `reserveHint`) or size them from the last
+    visit with `useRememberedSize` / `utils/lastLayout` (row counts, optional rows).
+  - Rows and controls that depend on data (tab rows, toolbar summaries, hints) render
+    a placeholder of the same size while loading. A pending tab count is `count: null`.
+  - Live text that changes length gets one line (`PageHeader singleLineDescription`)
+    or a fixed box; right-aligned readouts get a min-width.
+  - `Button loading` keeps its label laid out under the spinner; never swap the icon.
+  - Bulk-action bars float (sticky dock); they never enter the page flow.
 - **Empty**: one `EmptyState` with a plain title, one sentence and at most one action.
 - **Error**: `.error-box` (or a `destructive` `Badge` for a row) saying what failed and
   what to do next; keep the rest of the page usable. Toasts confirm actions; they do

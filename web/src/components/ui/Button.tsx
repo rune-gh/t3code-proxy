@@ -40,7 +40,14 @@ export function Button({
   ...rest
 }: PropsWithChildren<ButtonProps>) {
   const hasChildren = children !== null && children !== undefined && children !== false;
-  const classes = buttonClassName(variant, size, [fullWidth && 'btn-full', className]);
+  // A labelled button keeps its label laid out (hidden) while loading and
+  // centres the spinner over it, so the button never changes width.
+  const overlay = loading && hasChildren;
+  const classes = buttonClassName(variant, size, [
+    fullWidth && 'btn-full',
+    overlay && 'btn-loading',
+    className,
+  ]);
 
   return (
     <button
@@ -50,7 +57,7 @@ export function Button({
       {...rest}
     >
       {loading && <span className="loading-spinner" aria-hidden="true" />}
-      {hasChildren && <span>{children}</span>}
+      {hasChildren && <span className="btn-label">{children}</span>}
     </button>
   );
 }

@@ -25,6 +25,8 @@ import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { IconEye, IconEyeOff, IconRefreshCw, IconSearch, IconX } from '@/components/ui/icons';
 import { PageHeader } from '@/components/ui/PageHeader';
+import { layoutBreakpoint, useRememberedSize } from '@/hooks/useRememberedSize';
+import { recallLayoutFlag, rememberLayout } from '@/utils/lastLayout';
 import { Section } from '@/components/ui/Section';
 import { SegmentedControl, Tabs } from '@/components/ui/Tabs';
 import { Toolbar } from '@/components/ui/Toolbar';
@@ -361,6 +363,9 @@ export function QuotaPage() {
   // Accounts not read yet count as poolable, so a card waits for its first read.
   const pooledProviders = useMemo<PoolProvider[]>(() => {
     const canPool = (entry: QuotaFileEntry) => {
+      // Until the recorder answers, a provider may still have recorded windows:
+      // keep its card instead of dropping it and adding it back.
+      if (quotaHistory.status === 'loading') return true;
       const status = settledQuota[entry.type][getQuotaCacheKey(entry.file)]?.status;
       if (status !== 'success' && status !== 'error') return true;
       return Boolean(liveReads.get(historyAuthIndex(entry.file))?.windows.length);
@@ -372,7 +377,7 @@ export function QuotaPage() {
       if (!providers.has(entry.type) && canPool(entry)) providers.add(entry.type);
     });
     return [...providers].sort((a, b) => poolOrder(a) - poolOrder(b));
-  }, [activeTab, liveReads, recordedProviders, settledQuota, tabEntries]);
+  }, [activeTab, liveReads, quotaHistory.status, recordedProviders, settledQuota, tabEntries]);
   const pooledEntries = useMemo(
     () => tabEntries.filter((entry) => (pooledProviders as string[]).includes(entry.type)),
     [pooledProviders, tabEntries]
@@ -722,10 +727,12 @@ export function QuotaPage() {
         ? t('quota_overview.summary_loading')
         : t('quota_overview.summary_none')
       : [
-          t('quota_overview.summary', { count: accountTotal, providers: providerSummary }),
+          // Attention leads: on narrow screens the one-line summary truncates the provider list,
+          // which the tabs below repeat.
           attentionCount > 0
             ? t('quota_overview.summary_attention', { count: attentionCount })
             : '',
+          t('quota_overview.summary', { count: accountTotal, providers: providerSummary }),
         ]
           .filter(Boolean)
           .join(' · ');
@@ -744,6 +751,18 @@ export function QuotaPage() {
   ];
 
   const firstLoad = loading && entries.length === 0;
+  const poolLoading = quotaHistory.status === 'loading' && !historyReady;
+  // The first-load placeholder takes the shape the page had last visit: tab row,
+  // view switch and the first pool's height, so nothing moves when data arrives.
+  const [lastLayout] = useState(() => ({
+    tabs: recallLayoutFlag('quota.tabs', true),
+    views: recallLayoutFlag('quota.views', true),
+  }));
+  const [pageRef, rememberedFirstPool] = useRememberedSize<HTMLDivElement>(
+    `quota.first-pool.${layoutBreakpoint()}`,
+    !firstLoad && !poolLoading && view === 'pools',
+    { selector: ':scope > section' }
+  );
   const noAccounts = !loading && !error && accountTotal === 0;
   const isSearchEmpty = !loading && stockTabEntries.length > 0 && filteredEntries.length === 0;
   const showViews = pooledProviders.length > 0;
@@ -761,11 +780,16 @@ export function QuotaPage() {
   );
   // Search and sort only earn their space once there are several accounts to sift.
   const showStockToolbar = stockTabEntries.length > STOCK_TOOLBAR_MIN || search !== '';
-  const poolLoading = quotaHistory.status === 'loading' && !historyReady;
   const historyIntervalSeconds = poolHistory.intervalSeconds;
 
   const shiftSpan = (direction: -1 | 1) => setPinnedSpan(shiftPoolSpan(span, direction));
-  const viewSwitch = showViews ? (
+  useEffect(() => {
+    if (firstLoad || error) return;
+    rememberLayout('quota.tabs', filterTypes.length > 1);
+    rememberLayout('quota.views', showViews);
+  }, [error, filterTypes.length, firstLoad, showViews]);
+
+  const viewSwitch = showViews || (firstLoad && lastLayout.views) ? (
     <SegmentedControl
       ariaLabel={t('quota_overview.view_label')}
       size="sm"
@@ -778,10 +802,10 @@ export function QuotaPage() {
     />
   ) : null;
   const providerTabs =
-    filterTypes.length > 1 ? (
+    filterTypes.length > 1 || (firstLoad && lastLayout.tabs) ? (
       <Tabs
         ariaLabel={t('quota_overview.filter_label')}
-        items={filterItems}
+        items={firstLoad ? [{ ...filterItems[0], count: null }] : filterItems}
         value={activeTab}
         onChange={handleTabChange}
       />
@@ -808,10 +832,14 @@ export function QuotaPage() {
   };
 
   return (
-    <div className={`${styles.page} ${showEmails ? '' : styles.hideEmails}`}>
+    <div
+      ref={pageRef}
+      className={`${styles.page} ${showEmails ? '' : styles.hideEmails}`}
+    >
       <PageHeader
         title={t('quota_overview.title')}
         description={description}
+        singleLineDescription
         actions={
           <>
             <Button variant="ghost" size="sm" aria-pressed={!showEmails} onClick={toggleShowEmails}>
@@ -832,7 +860,7 @@ export function QuotaPage() {
               loading={loading || batchLoading}
             >
               <span className={styles.buttonInner}>
-                {!(loading || batchLoading) && <IconRefreshCw size={16} aria-hidden="true" />}
+                <IconRefreshCw size={16} aria-hidden="true" />
                 {t('quota_overview.refresh')}
               </span>
             </Button>
@@ -857,8 +885,8 @@ export function QuotaPage() {
       {firstLoad && (
         <div className={styles.skeletons} aria-busy="true">
           <span className="sr-only">{t('quota_overview.loading')}</span>
-          <Skeleton height={32} width={320} rounded={6} />
-          <Skeleton height={360} rounded={8} />
+          {lastLayout.views && <Skeleton height={28} width={320} rounded={6} />}
+          <Skeleton height={rememberedFirstPool ?? 576} rounded={8} />
           <Skeleton height={180} rounded={8} />
         </div>
       )}

@@ -312,11 +312,15 @@ export function RoutingPage() {
         className={styles.modelField}
         id="routing-model-preview"
       />
-      {modelProgress ? (
-        <span className={styles.modelProgress} role="status">
-          {t('routing.models_loading', { done: modelProgress.done, total: modelProgress.total })}
-        </span>
-      ) : null}
+      {/* Always one line: progress while sources load, then the model count, so the
+          tiers below never move when loading ends. */}
+      <span className={styles.modelProgress} role="status">
+        {modelProgress
+          ? t('routing.models_loading', { done: modelProgress.done, total: modelProgress.total })
+          : modelOptions.length > 0
+            ? t('routing.models_count', { count: modelOptions.length })
+            : '\u00a0'}
+      </span>
     </div>
   );
 

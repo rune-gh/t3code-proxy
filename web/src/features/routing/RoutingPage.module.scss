@@ -378,6 +378,10 @@ $label-x: $tier-pad + 1px + $index-size + 8px; // where tier names begin
 }
 
 .modelProgress {
+  // Full width, text from the start: neither the box nor the text's start moves
+  // as progress turns into the model count.
+  align-self: stretch;
+  text-align: start;
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);

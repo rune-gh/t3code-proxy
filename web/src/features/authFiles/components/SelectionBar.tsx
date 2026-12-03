@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
 import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/DropdownMenu';
@@ -21,8 +22,10 @@ export type SelectionBarProps = {
 };
 
 /**
- * Bulk actions for the selected accounts. Rendered in the page flow above the list
- * only while something is selected; delete asks for confirmation naming the count.
+ * Bulk actions for the selected accounts, shown only while something is selected;
+ * delete asks for confirmation naming the count. It floats at the bottom of the
+ * main column instead of sitting in the page flow, so ticking the first checkbox
+ * never pushes the rows down under the pointer.
  */
 export function SelectionBar(props: SelectionBarProps) {
   const {
@@ -44,7 +47,7 @@ export function SelectionBar(props: SelectionBarProps) {
 
   if (selectionCount === 0) return null;
 
-  return (
+  const bar = (
     <div className={styles.bar} role="toolbar" aria-label={t('auth_files.batch_toolbar_label')}>
       <div className={styles.start}>
         <span className={styles.count} aria-live="polite">
@@ -91,4 +94,10 @@ export function SelectionBar(props: SelectionBarProps) {
       </div>
     </div>
   );
+
+  // The scrolling main column (#main-content's parent) hosts a zero-height sticky dock.
+  const host =
+    typeof document === 'undefined' ? null : document.getElementById('main-content')?.parentElement;
+  const dock = <div className={styles.dock}>{bar}</div>;
+  return host ? createPortal(dock, host) : dock;
 }

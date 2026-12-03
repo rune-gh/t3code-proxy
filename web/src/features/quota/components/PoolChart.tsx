@@ -9,8 +9,8 @@
  */
 
 import {
-  useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -106,7 +106,9 @@ export function PoolChart({
   const [hoverX, setHoverX] = useState<number | null>(null);
   const clipId = `${useId().replace(/:/g, '')}-clip`;
 
-  useEffect(() => {
+  // Before paint: the height follows the width (compact under COMPACT_WIDTH), so a
+  // first frame at the default width would paint 80px too tall on phones and jump.
+  useLayoutEffect(() => {
     const node = wrapRef.current;
     if (!node) return;
     const measure = () => setWidth(Math.max(280, Math.round(node.clientWidth)));

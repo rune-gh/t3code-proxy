@@ -55,6 +55,12 @@
   font-size: var(--text-base);
 }
 
+.descriptionSingleLine {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .actions {
   display: flex;
   align-items: center;
@@ -166,8 +172,11 @@
   flex-wrap: wrap;
 }
 
+// A fixed basis (like the page header's) makes the actions wrap only for their
+// own width, never because a live description grew.
 .sectionText {
   display: flex;
+  flex: 1 1 16rem;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
