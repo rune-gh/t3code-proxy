@@ -118,6 +118,58 @@ describe('accounts table rows', () => {
     expect(markup).not.toContain('>detail<');
   });
 
+  test('grouped windows get a reset column per group', () => {
+    const geminiReset = NOW + 3 * 86_400_000;
+    const claudeReset = NOW + 17 * 60_000;
+    const history = normalizeQuotaHistory({
+      accounts: [{ auth_index: 'a1', provider: 'antigravity', label: 'ag', plan: 'pro' }],
+      samples: [
+        {
+          t: NOW - 60_000,
+          auth_index: 'a1',
+          windows: {
+            group_claude_and_gpt_models_3p_weekly: {
+              used_percent: 100,
+              resets_at: claudeReset,
+              period_hours: 168,
+            },
+            group_gemini_models_gemini_weekly: {
+              used_percent: 62,
+              resets_at: geminiReset,
+              period_hours: 168,
+            },
+          },
+        },
+      ],
+    });
+    const keys = ['group_claude_and_gpt_models_3p_weekly', 'group_gemini_models_gemini_weekly'];
+    const agRows = buildPoolAccountRows(
+      history,
+      'antigravity',
+      [{ authIndex: 'a1', label: 'ag', plan: 'pro', disabled: false }],
+      NOW,
+      { windowKeys: keys, primary: keys[0] }
+    );
+    const markup = renderToStaticMarkup(
+      createElement(PoolAccountsTable, {
+        provider: 'antigravity',
+        providerLabel: 'Antigravity',
+        rows: agRows,
+        windowColumns: keys.map((key) => ({ key, label: key })),
+        resetColumns: [
+          { key: keys[0], label: 'Claude and GPT models weekly' },
+          { key: keys[1], label: 'Gemini Models weekly' },
+        ],
+        now: NOW,
+        locale: 'en',
+      })
+    );
+    expect(markup).toContain('Claude and GPT models weekly reset');
+    expect(markup).toContain('Gemini Models weekly reset');
+    expect(markup).toContain('in 17m');
+    expect(markup).toContain('in 3d');
+  });
+
   test('a history-only account lists its recorded windows', () => {
     const markup = renderToStaticMarkup(
       createElement(HistoryAccountDetail, {

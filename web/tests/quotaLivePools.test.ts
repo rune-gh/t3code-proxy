@@ -13,8 +13,13 @@ import {
   providerWindowLabels,
   providerWindows,
 } from '../src/features/quota/poolModel';
-import { groupWindowChoices, windowColumns } from '../src/features/quota/poolWindowLabels';
+import {
+  groupWindowChoices,
+  resetColumns,
+  windowColumns,
+} from '../src/features/quota/poolWindowLabels';
 import { POOL_UNITS } from '../src/features/quota/poolFormat';
+import { formatPlanName } from '../src/features/quota/poolPrefs';
 
 const NOW = Date.UTC(2026, 10, 15, 12, 0, 0);
 const H = 3_600_000;
@@ -127,6 +132,17 @@ describe('live reads as history windows', () => {
       ['group_claude_and_gpt_models_3p_5h', 'Claude and GPT models 5h'],
     ]);
     expect(read?.windows[1].usedPercent).toBeCloseTo(27);
+  });
+
+  test('an Antigravity trial reads as its own plan, matching the recorder', () => {
+    const read = liveReadFor('antigravity', {
+      status: 'success',
+      subscription: { plan: 'pro', tierName: 'Google AI Pro · Trial', tierId: 'g1-pro-tier' },
+      groups: [],
+    });
+    expect(read?.plan).toBe('pro_trial');
+    expect(formatPlanName(read?.plan ?? null)).toBe('Pro Trial');
+    expect(formatPlanName('pro-trial')).toBe('Pro Trial');
   });
 
   test('xAI weekly credit usage maps to `weekly`; a monthly limit adds `monthly`', () => {
@@ -295,6 +311,21 @@ describe('owner pool fixture', () => {
       ['Claude and GPT models', '5-hour'],
       ['Claude and GPT models', 'Weekly'],
     ]);
+    // Each group resets on its own clock, so each gets a reset column.
+    expect(resetColumns(t, providerWindows(history, 'antigravity'), labels)).toEqual([
+      { key: 'group_gemini_models_gemini_weekly', label: 'Gemini Models weekly' },
+      { key: 'group_claude_and_gpt_models_3p_weekly', label: 'Claude and GPT models weekly' },
+    ]);
+  });
+
+  test('ungrouped windows keep one reset column on the primary window', () => {
+    expect(
+      resetColumns(t, [
+        { key: 'monthly', periodHours: 720 },
+        { key: 'five_hour', periodHours: 5 },
+      ])
+    ).toEqual([{ key: 'monthly', label: 'Monthly' }]);
+    expect(resetColumns(t, [])).toEqual([]);
   });
 
   test('xAI with one unlabelled weekly window offers no switcher', () => {
