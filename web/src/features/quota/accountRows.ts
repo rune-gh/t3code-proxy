@@ -8,6 +8,7 @@
 import type { QuotaBudget, QuotaHistory, QuotaHistorySample } from '@/services/api';
 import { claudePlanIncludesFable } from '@/utils/quota/claudePlans';
 import {
+  HOUR_MS,
   MINUTE_MS,
   isLivePoolProvider,
   nextResetAfter,
@@ -80,17 +81,26 @@ export const ROW_WINDOW_KEYS = {
 
 const EPSILON = 1e-6;
 
-/** Latest successful reading of one window key at or before `now`. */
+/** Readings that keep arriving without a window this long mean the account lost it. */
+const RETIRED_WINDOW_MS = 6 * HOUR_MS;
+
+/**
+ * Latest successful reading of one window key at or before `now`; null when
+ * the account's later readings stopped listing the window (it was retired).
+ */
 export function readWindow(
   samples: readonly QuotaHistorySample[],
   key: string,
   now: number
 ): WindowReading | null {
+  let latestReading = -Infinity;
   for (let i = samples.length - 1; i >= 0; i -= 1) {
     const sample = samples[i];
     if (sample.t > now || sample.error) continue;
+    latestReading = Math.max(latestReading, sample.t);
     const window = sample.windows[key];
     if (!window || window.usedPercent == null) continue;
+    if (latestReading - sample.t > RETIRED_WINDOW_MS) return null;
     const passed = window.resetsAt !== null && window.resetsAt <= now;
     return {
       remaining: passed ? 100 : Math.min(100, Math.max(0, 100 - window.usedPercent)),

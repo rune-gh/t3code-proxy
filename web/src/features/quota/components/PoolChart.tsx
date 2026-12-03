@@ -44,9 +44,11 @@ export interface PoolChartProps {
 const HEIGHT = 300;
 const COMPACT_HEIGHT = 220;
 const COMPACT_WIDTH = 560;
-const MARGIN = { top: 28, right: 12, bottom: 26, left: 44 };
+const MARGIN = { top: 34, right: 12, bottom: 26, left: 44 };
 const DEFAULT_WIDTH = 960;
 const LABEL_MIN_GAP_X = 40;
+/** The Now chip sits this far above the plot. */
+const NOW_CHIP_OFFSET = 18;
 
 const linePath = (
   points: readonly SeriesPoint[],
@@ -151,10 +153,15 @@ export function PoolChart({
     return labels.filter((_, index) => index % step === 0);
   }, [days, locale, spanEnd, spanStart, width]);
 
-  // Jump annotations over every line, greedily thinned so labels never overlap.
+  const nowVisible = now >= spanStart && now <= spanEnd;
+  const nowX = plotLeft + ((now - spanStart) / span) * (plotRight - plotLeft);
+
+  // Jump annotations over every line, greedily thinned so labels never overlap
+  // each other or the Now chip.
   const jumpLabels = useMemo(() => {
     if (compact) return [];
     const out: { x: number; y: number; label: string; color: string }[] = [];
+    const nowChip = nowVisible ? { x: nowX, y: plotTop - NOW_CHIP_OFFSET } : null;
     series
       .flatMap((line) => line.view.jumps.map((jump) => ({ jump, color: line.color })))
       .sort((a, b) => a.jump.t - b.jump.t)
@@ -163,19 +170,29 @@ export function PoolChart({
         const jy =
           plotBottom - (Math.min(Math.max(jump.value, 0), yMax) / yMax) * (plotBottom - plotTop);
         const labelY = Math.max(plotTop - 6, jy - 9);
-        const clash = out.some(
-          (other) => Math.abs(other.x - jx) < LABEL_MIN_GAP_X && Math.abs(other.y - labelY) < 14
+        const clash = [...out, ...(nowChip ? [nowChip] : [])].some(
+          (other) => Math.abs(other.x - jx) < LABEL_MIN_GAP_X && Math.abs(other.y - labelY) < 16
         );
         if (clash || jx < plotLeft || jx > plotRight) return;
         out.push({ x: jx, y: labelY, label: units.signed(jump.amount), color });
       });
     return out;
-  }, [compact, plotBottom, plotLeft, plotRight, plotTop, series, span, spanStart, units, yMax]);
+  }, [
+    compact,
+    nowVisible,
+    nowX,
+    plotBottom,
+    plotLeft,
+    plotRight,
+    plotTop,
+    series,
+    span,
+    spanStart,
+    units,
+    yMax,
+  ]);
 
-  const nowVisible = now >= spanStart && now <= spanEnd;
-  const nowX = x(now);
-
-  // "Empty" markers, stacked upward so two lines emptying close together stay legible.
+  // "Empty" markers: a ring per line where its pool runs dry.
   const empties = series
     .map((line) => ({ line, at: line.view.poolEmptyAt }))
     .filter((item): item is { line: PoolChartSeries; at: number } => item.at !== null);
@@ -343,8 +360,28 @@ export function PoolChart({
 
         {nowVisible && (
           <g>
-            <line className={styles.nowRule} x1={nowX} x2={nowX} y1={plotTop - 6} y2={plotBottom} />
-            <text className={styles.nowLabel} x={nowX} y={plotTop - 12} textAnchor="middle">
+            <line
+              className={styles.nowRule}
+              x1={nowX}
+              x2={nowX}
+              y1={plotTop - NOW_CHIP_OFFSET + 8}
+              y2={plotBottom}
+            />
+            <rect
+              className={styles.nowChip}
+              x={nowX - 18}
+              y={plotTop - NOW_CHIP_OFFSET - 9}
+              width={36}
+              height={17}
+              rx={8.5}
+            />
+            <text
+              className={styles.nowLabel}
+              x={nowX}
+              y={plotTop - NOW_CHIP_OFFSET}
+              textAnchor="middle"
+              dy="0.35em"
+            >
               {t('quota_pool.now', { defaultValue: 'Now' })}
             </text>
             {series
@@ -362,25 +399,22 @@ export function PoolChart({
           </g>
         )}
 
-        {empties.map(({ line, at }, index) => (
+        {empties.map(({ line, at }) => (
           <g key={line.key} style={seriesStyle(line.color)}>
-            <text
-              className={styles.emptyLabel}
-              x={Math.min(Math.max(x(at), plotLeft + 60), plotRight - 60)}
-              y={plotBottom - 14 - index * 18}
-              textAnchor="middle"
-            >
-              {single
-                ? t('quota_pool.empty_at', {
-                    defaultValue: 'Empty {{time}}',
-                    time: formatWeekdayTime(at, locale),
-                  })
-                : t('quota_pool.empty_at_series', {
-                    defaultValue: '{{label}} empty {{time}}',
-                    label: line.label,
-                    time: formatWeekdayTime(at, locale),
-                  })}
-            </text>
+            {/* Several lines: the table above names each empty time; captions would cover the lines. */}
+            {single && (
+              <text
+                className={styles.emptyLabel}
+                x={Math.min(Math.max(x(at), plotLeft + 60), plotRight - 60)}
+                y={plotBottom - 14}
+                textAnchor="middle"
+              >
+                {t('quota_pool.empty_at', {
+                  defaultValue: 'Empty {{time}}',
+                  time: formatWeekdayTime(at, locale),
+                })}
+              </text>
+            )}
             <circle
               className={
                 single ? styles.emptyRing : `${styles.emptyRing} ${styles.emptyRingSeries}`

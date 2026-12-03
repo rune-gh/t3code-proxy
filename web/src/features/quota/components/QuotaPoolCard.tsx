@@ -271,7 +271,9 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
           : collecting
             ? t('quota_pool.collecting_data')
             : view.poolEmptyAt !== null
-              ? formatResetInstant(view.poolEmptyAt, now, locale)
+              ? view.poolEmptyAt <= now
+                ? t('quota_pool.pool_empty_now')
+                : formatResetInstant(view.poolEmptyAt, now, locale)
               : notBy,
       },
       {
