@@ -35,14 +35,13 @@ func TestParseQoderUsage(t *testing.T) {
 	if err != nil || windows["monthly"].UsedPercent != 0 || windows["monthly"].ResetsAt == nil || *windows["monthly"].ResetsAt != reset || windows["add_on"].UsedPercent != 24 {
 		t.Fatalf("quota = %+v, %v", windows, err)
 	}
-	for name, body := range map[string]string{
-		"remaining only": `{"userQuota":{"total":2000,"remaining":500}}`,
-		"snake case":     `{"user_quota":{"total":"2000","used":"1500"},"expires_at":1798819200}`,
-	} {
-		windows, _, err = parseQoderUsage([]byte(body))
-		if err != nil || windows["monthly"].UsedPercent != 75 {
-			t.Errorf("%s: %+v, %v", name, windows, err)
-		}
+	windows, _, err = parseQoderUsage([]byte(`{"userQuota":{"total":2000,"remaining":500}}`))
+	if err != nil || windows["monthly"].UsedPercent != 75 {
+		t.Errorf("remaining only: %+v, %v", windows, err)
+	}
+	windows, _, err = parseQoderUsage([]byte(`{"user_quota":{"total":"2000","used":"1500"},"expires_at":1798819200}`))
+	if err != nil || windows["monthly"].UsedPercent != 75 {
+		t.Errorf("snake case: %+v, %v", windows, err)
 	}
 	if windows["monthly"].ResetsAt == nil || *windows["monthly"].ResetsAt != reset {
 		t.Errorf("second timestamps must be read as such: %+v", windows["monthly"])
