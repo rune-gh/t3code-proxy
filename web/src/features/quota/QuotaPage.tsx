@@ -56,6 +56,7 @@ import {
   historyFromLiveSnapshots,
   isLivePoolProvider,
   mergeLiveHistory,
+  orderingWindowKey,
   poolChartWindows,
   poolProvidersFromHistory,
   providerWindowLabels,
@@ -615,7 +616,7 @@ export function QuotaPage() {
       out[provider] = buildPoolAccountRows(poolHistory, provider, inputs, now, {
         // Columns read shortest first, like 5-hour before weekly.
         windowKeys: [...windows].reverse().map((window) => window.key),
-        primary: windows[0]?.key ?? null,
+        primary: orderingWindowKey(poolHistory, provider, windows),
         weights: effectiveWeightsFor(provider),
       });
     });
@@ -1001,6 +1002,7 @@ export function QuotaPage() {
             const windows = isLivePoolProvider(provider)
               ? []
               : providerWindows(poolHistory, provider);
+            const orderingKey = orderingWindowKey(poolHistory, provider, windows);
             const providerLabel = getTypeLabel(t, provider);
             const windowLabels = providerWindowLabels(windows);
             const columns = isLivePoolProvider(provider)
@@ -1057,7 +1059,7 @@ export function QuotaPage() {
                       rows={rows}
                       windowColumns={columns}
                       primaryLabel={
-                        windows[0] ? windowLabel(t, windows[0].key, windowLabels) : undefined
+                        orderingKey ? windowLabel(t, orderingKey, windowLabels) : undefined
                       }
                       now={now}
                       locale={locale}
