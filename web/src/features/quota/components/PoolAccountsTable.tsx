@@ -53,8 +53,11 @@ export interface PoolAccountsTableProps {
   rows: readonly PoolAccountRow[];
   /** Window columns for providers other than Claude and Codex, shortest first. */
   windowColumns?: readonly PoolWindowColumn[];
-  /** Label of the window the reset column follows (other providers). */
-  primaryLabel?: string;
+  /**
+   * Windows that get a reset column (other providers): the primary window, or
+   * each group's longest window when the windows split into groups.
+   */
+  resetColumns?: readonly { key: string; label: string }[];
   now: number;
   locale: string;
   /** Codex only: banked reset credits per auth index. */
@@ -133,7 +136,7 @@ export function PoolAccountsTable({
   providerLabel,
   rows,
   windowColumns,
-  primaryLabel,
+  resetColumns,
   now,
   locale,
   credits,
@@ -162,16 +165,27 @@ export function PoolAccountsTable({
   const capacityOf = (row: PoolAccountRow) => (heaviest > 0 ? (100 * row.weight) / heaviest : 100);
   // "Next" only means something when there is another account to pick instead.
   const showNext = rows.filter((row) => !row.disabled).length > 1;
-  const resetLabel =
-    generic && primaryLabel
-      ? t('quota_accounts.col_window_reset', { window: primaryLabel })
-      : t('quota_accounts.col_next_reset');
+  // Claude and Codex (and a provider with no reset windows): one "Next reset" column on `weekly`.
+  const resets =
+    generic && resetColumns?.length
+      ? resetColumns.map((column) => ({
+          key: column.key,
+          label: t('quota_accounts.col_window_reset', { window: column.label }),
+          of: (row: PoolAccountRow) => row.windows[column.key]?.resetsAt ?? null,
+        }))
+      : [
+          {
+            key: 'next',
+            label: t('quota_accounts.col_next_reset'),
+            of: (row: PoolAccountRow) => row.weekly?.resetsAt ?? null,
+          },
+        ];
 
   const columnCount =
     3 +
     (generic ? windowColumns.length : 2) +
     (!generic && showScoped ? 1 : 0) +
-    1 +
+    resets.length +
     (showCredits ? 1 : 0);
 
   const renderCredits = (row: PoolAccountRow) => {
@@ -250,7 +264,11 @@ export function PoolAccountsTable({
           {!generic && showScoped && (
             <TableHead className={styles.colWindow}>{labels.scoped}</TableHead>
           )}
-          <TableHead className={styles.colReset}>{resetLabel}</TableHead>
+          {resets.map((column) => (
+            <TableHead key={column.key} className={styles.colReset}>
+              {column.label}
+            </TableHead>
+          ))}
           {showCredits && (
             <TableHead className={styles.colCredits}>{t('quota_accounts.col_banked')}</TableHead>
           )}
@@ -258,7 +276,6 @@ export function PoolAccountsTable({
       </TableHeader>
       <TableBody>
         {rows.map((row) => {
-          const reset = row.weekly?.resetsAt ?? null;
           const expanded = open.has(row.authIndex);
           const detailId = `pool-account-${provider}-${row.authIndex}`;
           return (
@@ -352,18 +369,27 @@ export function PoolAccountsTable({
                     <Meter reading={row.scopedWeekly} label={labels.scoped} locale={locale} />
                   </TableCell>
                 )}
-                <TableCell className={styles.reset}>
-                  {reset === null ? (
-                    <span className={styles.muted}>—</span>
-                  ) : (
-                    <>
-                      <span>
-                        {t('quota_pool.in_duration', { duration: formatDuration(reset - now) })}
-                      </span>
-                      <span className={styles.muted}>{formatResetInstant(reset, now, locale)}</span>
-                    </>
-                  )}
-                </TableCell>
+                {resets.map((column) => {
+                  const reset = column.of(row);
+                  return (
+                    <TableCell key={column.key} className={styles.reset}>
+                      {reset === null ? (
+                        <span className={styles.muted}>—</span>
+                      ) : (
+                        <>
+                          <span>
+                            {t('quota_pool.in_duration', {
+                              duration: formatDuration(reset - now),
+                            })}
+                          </span>
+                          <span className={styles.muted}>
+                            {formatResetInstant(reset, now, locale)}
+                          </span>
+                        </>
+                      )}
+                    </TableCell>
+                  );
+                })}
                 {showCredits && <TableCell>{renderCredits(row)}</TableCell>}
               </TableRow>
               {expanded && renderDetail && (

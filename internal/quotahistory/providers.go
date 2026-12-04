@@ -213,7 +213,9 @@ var antigravityTierPlans = map[string]string{
 }
 
 // antigravityPlan names the Google subscription tier. The paid tier wins over
-// the current tier, as in the panel's account view.
+// the current tier, as in the panel's account view. A trial ("Google AI Pro ·
+// Trial") gets a "-trial" suffix: Google gives it fewer models than the paid
+// plan (no Claude or GPT), so its account shows no Claude and GPT windows.
 func (r *Recorder) antigravityPlan(ctx context.Context, auth *coreauth.Auth) string {
 	headers := bearerHeaders()
 	headers["User-Agent"] = misc.AntigravityUserAgent()
@@ -235,6 +237,9 @@ func parseAntigravityPlan(body []byte) string {
 			continue
 		}
 		if plan := antigravityTierPlans[id]; plan != "" {
+			if strings.Contains(strings.ToLower(firstString(tier.Get("name"))), "trial") {
+				return plan + "-trial"
+			}
 			return plan
 		}
 		if name := firstString(tier.Get("name")); name != "" {

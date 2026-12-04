@@ -265,11 +265,12 @@ func TestRecorderRetriesAnUnknownPlanOnTheNextPoll(t *testing.T) {
 
 func TestParseAntigravityPlan(t *testing.T) {
 	for body, want := range map[string]string{
-		`{"currentTier":{"id":"free-tier"}}`:                                     "free",
-		`{"paid_tier":{"id":"g1-ultra-tier"},"current_tier":{"id":"free-tier"}}`: "ultra",
-		`{"currentTier":{"id":"new-tier","name":"Google AI Next"}}`:              "Google AI Next",
-		`{"currentTier":{"id":"new-tier"}}`:                                      "new-tier",
-		`{}`:                                                                     "",
+		`{"currentTier":{"id":"free-tier"}}`:                                                                    "free",
+		`{"paid_tier":{"id":"g1-ultra-tier"},"current_tier":{"id":"free-tier"}}`:                                "ultra",
+		`{"currentTier":{"id":"new-tier","name":"Google AI Next"}}`:                                             "Google AI Next",
+		`{"currentTier":{"id":"new-tier"}}`:                                                                     "new-tier",
+		`{"paidTier":{"id":"g1-pro-tier","name":"Google AI Pro · Trial"},"currentTier":{"id":"standard-tier"}}`: "pro-trial",
+		`{}`: "",
 	} {
 		if got := parseAntigravityPlan([]byte(body)); got != want {
 			t.Fatalf("parseAntigravityPlan(%s) = %q, want %q", body, got, want)

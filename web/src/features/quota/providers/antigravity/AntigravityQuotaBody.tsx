@@ -81,6 +81,8 @@ const getAntigravityPlanLabel = (
   t: TFunction
 ): string | null => {
   if (!subscription) return null;
+  // "Google AI Pro · Trial": the trial has fewer models than the paid plan, so keep Google's name.
+  if (subscription.tierName && /trial/i.test(subscription.tierName)) return subscription.tierName;
   if (subscription.plan === 'free') return t('antigravity_subscription.plan_free');
   if (subscription.plan === 'pro') return t('antigravity_subscription.plan_pro');
   if (subscription.plan === 'ultra') return t('antigravity_subscription.plan_ultra');
