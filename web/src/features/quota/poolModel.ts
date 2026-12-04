@@ -305,6 +305,35 @@ export function providerWindows(history: QuotaHistory, provider: PoolProvider): 
 }
 
 /**
+ * The window accounts are ordered by and whose reset the table shows: the
+ * longest window, preferring one that has reported a reset. A window that has
+ * not been used yet (Antigravity's "Claude and GPT models" before the first
+ * request) reports no reset, so ordering by it would leave every reset blank.
+ */
+export function orderingWindowKey(
+  history: QuotaHistory,
+  provider: PoolProvider,
+  windows: readonly ProviderWindow[]
+): string | null {
+  const longest = windows[0]?.periodHours ?? null;
+  const candidates = windows.filter((window) => window.periodHours === longest);
+  const accounts = new Set(
+    history.accounts
+      .filter((account) => account.provider === provider && !account.disabled)
+      .map((account) => account.authIndex)
+  );
+  const withReset = candidates.find((window) =>
+    history.samples.some(
+      (sample) =>
+        !sample.error &&
+        accounts.has(sample.authIndex) &&
+        sample.windows[window.key]?.resetsAt != null
+    )
+  );
+  return (withReset ?? windows[0])?.key ?? null;
+}
+
+/**
  * Providers that get a pool card from recorded history: any with an enabled
  * account reporting a renewing window. Claude and Codex lead, the rest follow
  * in first-seen order.

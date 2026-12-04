@@ -167,18 +167,21 @@ export function windowColumns(
 
 /**
  * Reset columns for a provider's windows (given longest first): the primary
- * window alone, or, when the windows split into groups, each group's longest
- * window ("Claude and GPT models weekly", "Gemini Models weekly"), since each
- * group resets on its own clock.
+ * window alone (the window accounts are ordered by, else the longest), or,
+ * when the windows split into groups, each group's longest window ("Claude
+ * and GPT models weekly", "Gemini Models weekly"), since each group resets on
+ * its own clock.
  */
 export function resetColumns(
   t: Translate,
   windows: readonly { key: string; periodHours?: number | null }[],
-  reported?: Record<string, string>
+  reported?: Record<string, string>,
+  primary?: string | null
 ): { key: string; label: string }[] {
   const columns = windowColumns(t, windows, reported);
   if (!columns.some((column) => column.group)) {
-    return windows[0] ? [{ key: windows[0].key, label: windowLabel(t, windows[0].key, reported) }] : [];
+    const key = windows.find((window) => window.key === primary)?.key ?? windows[0]?.key;
+    return key ? [{ key, label: windowLabel(t, key, reported) }] : [];
   }
   // Columns run shortest first within a group, so the last one seen is the group's longest.
   const longest = new Map<string, WindowColumn>();

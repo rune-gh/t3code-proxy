@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/MoeForge/moego/ojson"
 	coreauth "github.com/rune-oai/t3code-proxy/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
 )
@@ -620,10 +621,39 @@ func (r *Recorder) request(ctx context.Context, auth *coreauth.Auth, method, url
 	}
 	if status < 200 || status >= 300 {
 		// Usage responses can echo credentials or personal data. Keep errors bounded
-		// to the status code for both storage and logs.
+		// to the status code and a machine-readable reason code for both storage and logs.
+		if reason := errorReason(body); reason != "" {
+			return nil, fmt.Errorf("HTTP %d %s", status, reason)
+		}
 		return nil, fmt.Errorf("HTTP %d", status)
 	}
 	return body, nil
+}
+
+// errorReason returns the reason code of a Google RPC error
+// (error.details[].reason, such as VALIDATION_REQUIRED). Only upper-case
+// identifiers are kept, so no message text, URL or account data reaches the
+// stored error.
+func errorReason(body []byte) string {
+	for _, detail := range ojson.ParseBytes(body).Get("error.details").Array() {
+		reason := detail.Get("reason").String()
+		if isReasonCode(reason) {
+			return reason
+		}
+	}
+	return ""
+}
+
+func isReasonCode(value string) bool {
+	if value == "" || len(value) > 64 {
+		return false
+	}
+	for _, r := range value {
+		if (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *Recorder) setPlan(authIndex, plan string) {

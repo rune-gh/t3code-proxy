@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -273,6 +274,27 @@ func TestParseAntigravityPlan(t *testing.T) {
 	} {
 		if got := parseAntigravityPlan([]byte(body)); got != want {
 			t.Fatalf("parseAntigravityPlan(%s) = %q, want %q", body, got, want)
+		}
+	}
+}
+
+func TestQuotaErrorsKeepGoogleReasonCode(t *testing.T) {
+	body := `{"error":{"code":403,"message":"Verify your account to continue.","status":"PERMISSION_DENIED","details":[` +
+		`{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"VALIDATION_REQUIRED","metadata":{"validation_url":"https://accounts.google.com/secret-plt"}},` +
+		`{"@type":"type.googleapis.com/google.rpc.Help","links":[{"url":"https://accounts.google.com/secret-plt"}]}]}}`
+	r := NewRecorder(Deps{DoRequest: func(context.Context, *coreauth.Auth, string, string, map[string]string, []byte) (int, []byte, error) {
+		return 403, []byte(body), nil
+	}})
+	auth := &coreauth.Auth{ID: t.Name(), Provider: "antigravity", Metadata: map[string]any{"project_id": "fixture"}}
+	rec := r.sample(context.Background(), auth)
+	if rec.Error != "HTTP 403 VALIDATION_REQUIRED" {
+		t.Fatalf("error = %q, want status and reason code only", rec.Error)
+	}
+
+	for _, reason := range []string{"verify at https://x", "lower_case", strings.Repeat("A", 65)} {
+		doc := `{"error":{"details":[{"reason":` + strconv.Quote(reason) + `}]}}`
+		if got := errorReason([]byte(doc)); got != "" {
+			t.Fatalf("errorReason(%q) = %q, want empty", reason, got)
 		}
 	}
 }

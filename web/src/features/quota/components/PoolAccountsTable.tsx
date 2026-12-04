@@ -69,6 +69,9 @@ export interface PoolAccountsTableProps {
   renderDetail?: (row: PoolAccountRow) => ReactNode;
 }
 
+/** The provider (Google) wants the account owner to verify the account before it can be used. */
+const needsVerification = (error: string) => /\bVALIDATION_REQUIRED\b/.test(error);
+
 const meterLevel = (remaining: number) =>
   remaining <= 0 ? 'empty' : remaining < 20 ? 'low' : 'ok';
 
@@ -321,11 +324,16 @@ export function PoolAccountsTable({
                     ) : row.exhausted ? (
                       <Badge tone="warning">{t('quota_accounts.badge_exhausted')}</Badge>
                     ) : null}
-                    {row.error && (
-                      <Badge tone="destructive" title={row.error}>
-                        {t('quota_accounts.badge_read_failed')}
-                      </Badge>
-                    )}
+                    {row.error &&
+                      (needsVerification(row.error) ? (
+                        <Badge tone="destructive" title={t('quota_accounts.verify_hint')}>
+                          {t('quota_accounts.badge_verify')}
+                        </Badge>
+                      ) : (
+                        <Badge tone="destructive" title={row.error}>
+                          {t('quota_accounts.badge_read_failed')}
+                        </Badge>
+                      ))}
                   </div>
                 </TableCell>
                 <TableCell className={styles.plan}>{formatPlanName(row.plan)}</TableCell>

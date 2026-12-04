@@ -325,6 +325,18 @@ describe('owner pool fixture', () => {
         { key: 'five_hour', periodHours: 5 },
       ])
     ).toEqual([{ key: 'monthly', label: 'Monthly' }]);
+    // The window accounts are ordered by wins over the longest one.
+    expect(
+      resetColumns(
+        t,
+        [
+          { key: 'monthly', periodHours: 720 },
+          { key: 'five_hour', periodHours: 5 },
+        ],
+        undefined,
+        'five_hour'
+      )
+    ).toEqual([{ key: 'five_hour', label: '5-hour' }]);
     expect(resetColumns(t, [])).toEqual([]);
   });
 
