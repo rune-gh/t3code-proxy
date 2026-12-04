@@ -2,11 +2,8 @@
  * Recorded quota history (t3code-proxy hub extension).
  *
  * Contract: `GET …/quota-history?since=<ms>&until=<ms>` and
- * `POST …/quota-history/refresh`. The t3code-proxy hub serves both under the
- * v8 management prefix (used first, like every other panel request) and the
- * v0 prefix; the v0 URL, derived from the client's v8 base, is only tried
- * when the v8 route is missing. Requests still go through `apiClient`
- * (bearer auth, error normalization, connection events).
+ * `POST …/quota-history/refresh` under the v8 management prefix, through
+ * `apiClient` (bearer auth, error normalization, connection events).
  */
 
 import type { ApiError } from '@/types';
@@ -166,33 +163,11 @@ export const normalizeQuotaHistory = (payload: unknown, receivedAt = Date.now())
   };
 };
 
-const V0_PATH = '/v0/management/quota-history';
-const V8_PATH = '/quota-history';
-
-/** Absolute v0 URL derived from the v8 management base. */
-const v0Url = (suffix = ''): string => {
-  const base = apiClient.getApiBase().replace(/\/v8\/management\/?$/i, '');
-  return `${base}${V0_PATH}${suffix}`;
-};
+const PATH = '/quota-history';
 
 const isNotFound = (error: unknown): boolean =>
   (error as ApiError | undefined)?.status === 404 ||
   (error as ApiError | undefined)?.status === 405;
-
-/** Set once the v8 route 404s and v0 answers, so later polls skip the miss. */
-let preferV0 = false;
-
-async function withRouteFallback<T>(v8: () => Promise<T>, v0: () => Promise<T>): Promise<T> {
-  if (preferV0) return v0();
-  try {
-    return await v8();
-  } catch (error) {
-    if (!isNotFound(error)) throw error;
-    const result = await v0();
-    preferV0 = true;
-    return result;
-  }
-}
 
 /** A disabled/absent history is represented as `enabled: false`, never thrown. */
 export const EMPTY_QUOTA_HISTORY = (now = Date.now()): QuotaHistory => ({
@@ -208,10 +183,7 @@ export const quotaHistoryApi = {
   async get(since: number, until: number): Promise<QuotaHistory> {
     const params = { since: Math.floor(since), until: Math.ceil(until) };
     try {
-      const payload = await withRouteFallback(
-        () => apiClient.get<unknown>(V8_PATH, { params }),
-        () => apiClient.get<unknown>(v0Url(), { params })
-      );
+      const payload = await apiClient.get<unknown>(PATH, { params });
       return normalizeQuotaHistory(payload);
     } catch (error) {
       if (isNotFound(error)) return EMPTY_QUOTA_HISTORY();
@@ -222,10 +194,7 @@ export const quotaHistoryApi = {
   /** Ask the hub to poll every credential now. Missing endpoint is not an error. */
   async refresh(): Promise<void> {
     try {
-      await withRouteFallback(
-        () => apiClient.post(`${V8_PATH}/refresh`),
-        () => apiClient.post(v0Url('/refresh'))
-      );
+      await apiClient.post(`${PATH}/refresh`);
     } catch (error) {
       if (!isNotFound(error)) throw error;
     }

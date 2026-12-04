@@ -1,7 +1,7 @@
 /**
  * DEV fixture: about four days of 10-minute quota-history samples for six
  * Claude and three Codex accounts (one on the Codex Pro plan), shaped like the
- * hub's `GET /v0/management/quota-history` payload. Deterministic for a given
+ * hub's `GET /v8/management/quota-history` payload. Deterministic for a given
  * `now`, and drained soonest-reset-first like the hub routes traffic, so the
  * recorded line shows real reset steps. Never imported by production code.
  */

@@ -41,19 +41,11 @@ make verify
 
 ## Rules for changes
 
-[AGENTS.md](AGENTS.md) holds the full engineering rules; they apply to human contributors too.
-The ones most often missed:
-
-- Do not change or remove the `/v0/management` endpoints that T3 Code uses. They are a supported
-  compatibility contract, pinned by `test/t3code_contract_test.go`.
-- Use `github.com/MoeForge/moego/ojson` and `github.com/MoeForge/moego/base64`, not
-  `tidwall/gjson`, `tidwall/sjson` or `encoding/base64`.
-- Do not add network timeouts after an upstream connection is established, except where
-  `AGENTS.md` lists them.
-- Do not use `log.Fatal`; return errors and log through logrus. Never log secrets.
-- Keep `internal/runtime/executor/` to executors and their tests; helpers go in
-  `internal/runtime/executor/helps/`.
-- Comments and docs are in English.
+`make verify` enforces the mechanical rules: banned imports, `log.Fatal`, English comments,
+executor package layout, the frozen `/v0/management` surface, and the ratchets on raw ojson
+writes, post-connect timeouts and test sleeps. On the web side it enforces the v8-only API
+boundary, Bun-only lockfiles and the design ratchets. Each failure message explains the fix.
+[AGENTS.md](AGENTS.md) lists the rules that need judgment. They apply to human contributors too.
 
 ## Licensing
 
