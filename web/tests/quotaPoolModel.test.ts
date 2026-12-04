@@ -23,6 +23,7 @@ import {
   historyFromLiveSnapshots,
   jumpThreshold,
   nextResetAfter,
+  orderingWindowKey,
   parseWindowKey,
   defaultPoolWindow,
   poolProvidersFromHistory,
@@ -777,6 +778,50 @@ describe('pools for every provider', () => {
     const resets = rows.map((row) => row.weekly!.resetsAt!);
     expect([...resets].sort((a, b) => a - b)).toEqual(resets);
     expect(rows.filter((row) => row.isNext)).toHaveLength(1);
+  });
+
+  test('accounts order by a weekly window that reports resets, not an unused one listed first', () => {
+    const claudeGpt = 'group_claude_and_gpt_models_3p_weekly';
+    const gemini = 'group_gemini_models_gemini_weekly';
+    const h = history(
+      [
+        { id: 'g1', provider: 'antigravity', plan: 'pro' },
+        { id: 'g2', provider: 'antigravity', plan: 'pro' },
+      ],
+      [
+        sample(NOW - H, 'g1', {
+          [claudeGpt]: { used: 0 },
+          [gemini]: { used: 72, resetsAt: NOW + 50 * H },
+        }),
+        sample(NOW - H, 'g2', {
+          [claudeGpt]: { used: 0 },
+          [gemini]: { used: 10, resetsAt: NOW + 20 * H },
+        }),
+      ]
+    );
+    const windows = providerWindows(h, 'antigravity');
+    expect(windows[0].key).toBe(claudeGpt);
+    const primary = orderingWindowKey(h, 'antigravity', windows);
+    expect(primary).toBe(gemini);
+    const rows = buildPoolAccountRows(
+      h,
+      'antigravity',
+      ['g1', 'g2'].map((id) => ({ authIndex: id, label: id, plan: 'pro', disabled: false })),
+      NOW,
+      { windowKeys: windows.map((window) => window.key), primary }
+    );
+    expect(rows.map((row) => [row.authIndex, row.weekly?.resetsAt])).toEqual([
+      ['g2', NOW + 20 * H],
+      ['g1', NOW + 50 * H],
+    ]);
+    // With no window reporting a reset, the longest window listed first stays the default.
+    const unused = history(
+      [{ id: 'g1', provider: 'antigravity' }],
+      [sample(NOW - H, 'g1', { [claudeGpt]: { used: 0 }, [gemini]: { used: 0 } })]
+    );
+    expect(orderingWindowKey(unused, 'antigravity', providerWindows(unused, 'antigravity'))).toBe(
+      claudeGpt
+    );
   });
 });
 

@@ -1847,6 +1847,8 @@
     "badge_disabled": "Disabled",
     "badge_exhausted": "Exhausted",
     "badge_read_failed": "Read failed",
+    "badge_verify": "Verify account",
+    "verify_hint": "Google asks this account to verify itself before it can be used (HTTP 403 VALIDATION_REQUIRED). Sign in to Antigravity with this account and complete the check.",
     "credits_loading": "Loading…",
     "credits_unavailable": "Unavailable",
     "credit_expires": "next expires {{date}}",
