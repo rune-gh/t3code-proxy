@@ -69,7 +69,7 @@ import {
 } from './poolModel';
 import { formatPlanName, formatWeight } from './poolPrefs';
 import { liveReadFor, type LiveRead } from './liveWindows';
-import { windowColumns, windowLabel } from './poolWindowLabels';
+import { resetColumns, windowColumns } from './poolWindowLabels';
 import { formatMoney } from './poolFormat';
 import { useQuotaHistory } from './hooks/useQuotaHistory';
 import { usePlanWeights } from './hooks/usePlanWeights';
@@ -1058,8 +1058,8 @@ export function QuotaPage() {
                       providerLabel={providerLabel}
                       rows={rows}
                       windowColumns={columns}
-                      primaryLabel={
-                        orderingKey ? windowLabel(t, orderingKey, windowLabels) : undefined
+                      resetColumns={
+                        columns ? resetColumns(t, windows, windowLabels, orderingKey) : undefined
                       }
                       now={now}
                       locale={locale}

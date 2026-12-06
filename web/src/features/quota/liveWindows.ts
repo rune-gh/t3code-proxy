@@ -224,6 +224,10 @@ export function liveReadFor(provider: string, quota: unknown): LiveRead | null {
       const groups = quota as AntigravityQuotaState;
       windows = groupWindows(groups);
       plan = groups.subscription?.plan ? stableKey(groups.subscription.plan) : null;
+      // A trial ("Google AI Pro · Trial") has fewer models than the paid plan; the recorder says "pro-trial".
+      if (plan && plan !== 'unknown' && /trial/i.test(groups.subscription?.tierName ?? '')) {
+        plan += '_trial';
+      }
       break;
     }
     case 'xai': {
