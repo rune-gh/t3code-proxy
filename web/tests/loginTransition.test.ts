@@ -74,7 +74,7 @@ describe('login transition store', () => {
 
     expect(animationTotal(veil, 'loginVeilOut')).toBe(LOGIN_TRANSITION_TIMINGS.reveal);
     expect(animationTotal(page, 'exitToBase')).toBe(LOGIN_TRANSITION_TIMINGS.exit);
-    // Motion stays within the 120-160ms budget from DESIGN.md
+    // Motion stays within the 120-160ms budget (--duration-fast to --duration)
     expect(LOGIN_TRANSITION_TIMINGS.reveal).toBeLessThanOrEqual(160);
   });
 });

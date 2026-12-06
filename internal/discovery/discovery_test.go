@@ -482,8 +482,12 @@ func mustBuildTXTRecords(t *testing.T, opts TXTOptions) []string {
 
 func TestAdvertiserAndBrowser_Integration(t *testing.T) {
 	ifaces, _ := FilterInterfaces(nil, nil)
+	// Live multicast is shared by every test process on the LAN; a per-process name keeps
+	// concurrent runs from colliding on the instance name and host record.
+	instance := fmt.Sprintf("CPA-LiveTest-%d", os.Getpid())
+	host := strings.ToLower(instance) + ".local."
 	spec := ServiceSpec{
-		InstanceName: "CPA-LiveTest-42",
+		InstanceName: instance,
 		ServiceType:  DefaultServiceType,
 		Domain:       DefaultDomain,
 		Port:         54321,
@@ -519,7 +523,7 @@ func TestAdvertiserAndBrowser_Integration(t *testing.T) {
 
 	found := false
 	for _, res := range results {
-		if res.InstanceName == "CPA-LiveTest-42" {
+		if res.InstanceName == instance {
 			found = true
 			if res.Port != 54321 {
 				t.Errorf("expected port 54321, got %d", res.Port)
@@ -531,18 +535,18 @@ func TestAdvertiserAndBrowser_Integration(t *testing.T) {
 			if strings.EqualFold(res.Host, osHost) {
 				t.Errorf("expected proxy-specific host instead of OS host %q, got %q", osHost, res.Host)
 			}
-			if res.Host != "cpa-livetest-42.local." {
-				t.Errorf("expected advertised host cpa-livetest-42.local., got %q", res.Host)
+			if res.Host != host {
+				t.Errorf("expected advertised host %s, got %q", host, res.Host)
 			}
 			break
 		}
 	}
 
 	if !found {
-		t.Fatalf("advertised instance CPA-LiveTest-42 was not discovered")
+		t.Fatalf("advertised instance %s was not discovered", instance)
 	}
 
-	if errDirect := verifyDirectHostQueryAndGoodbye(t, ifaces, "cpa-livetest-42.local.", adv.Stop); errDirect != nil {
+	if errDirect := verifyDirectHostQueryAndGoodbye(t, ifaces, host, adv.Stop); errDirect != nil {
 		t.Fatalf("direct host query / goodbye verification failed: %v", errDirect)
 	}
 }

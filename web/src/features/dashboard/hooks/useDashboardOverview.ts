@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { authFilesApi } from '@/services/api';
 import { useAuthStore, useConfigStore, useModelsStore } from '@/stores';
 import { useApiKeysForModels } from '@/hooks/useApiKeysForModels';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
 import { useProviderRecentRequests } from '@/components/providers/hooks/useProviderRecentRequests';
 import {
   mergeRecentRequestBucketGroups,
@@ -131,17 +132,21 @@ export function useDashboardOverview() {
   const [authFiles, setAuthFiles] = useState<AuthFileItem[] | null>(null);
   const [authFilesError, setAuthFilesError] = useState('');
 
+  const beginAuthFilesRequest = useLatestRequest();
   const loadAuthFiles = useCallback(async () => {
     if (!connected) return;
+    const isCurrent = beginAuthFilesRequest();
     try {
       const response = await authFilesApi.list();
+      if (!isCurrent()) return;
       setAuthFiles(response.files);
       setAuthFilesError('');
     } catch (err: unknown) {
+      if (!isCurrent()) return;
       setAuthFiles(null);
       setAuthFilesError(getErrorMessage(err) || 'error');
     }
-  }, [connected]);
+  }, [connected, beginAuthFilesRequest]);
 
   const loadModels = useCallback(async () => {
     if (!connected || !apiBase) return;

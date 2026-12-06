@@ -299,7 +299,8 @@ func clearAntigravityCreditsFailureState(auth *cliproxyauth.Auth) {
 	_, hadFailure := antigravityCreditsFailureByAuth.LoadAndDelete(authID)
 	if hint, ok := cliproxyauth.GetAntigravityCreditsHint(authID); ok && hint.Known && !hint.Available {
 		if hadFailure || !cliproxyauth.IsAntigravityCreditsHintFresh(hint, time.Now()) {
-			cliproxyauth.SetAntigravityCreditsHint(authID, cliproxyauth.AntigravityCreditsHint{})
+			// A background refresh may publish a topped-up balance between the read and the clear.
+			cliproxyauth.ClearAntigravityCreditsHintIf(authID, hint)
 		}
 	}
 }

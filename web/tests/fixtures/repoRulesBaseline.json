@@ -1,0 +1,39 @@
+{
+  "axiosOutsideApi": [
+    "src/features/quota/providers/codex/resetCredits.ts"
+  ],
+  "design": {
+    "hardCodedColor": {
+      "src/styles/variables.scss": 4,
+      "src/styles/components.scss": 5,
+      "src/components/ui/ToggleSwitch.module.scss": 1,
+      "src/components/providers/ProviderStatusBar.tsx": 3,
+      "src/features/plugins/components/PluginInstallGateModal.module.scss": 3,
+      "src/features/quota/components/QuotaPoolCard.module.scss": 12,
+      "src/features/quota/components/QuotaBody.module.scss": 34
+    },
+    "legacyToken": {
+      "src/components/ui/AutocompleteInput.tsx": 5,
+      "src/components/common/PageTransition.scss": 1,
+      "src/features/config/components/FloatingSaveBar.module.scss": 14,
+      "src/features/authFiles/components/AuthFileCooldownSection.module.scss": 1,
+      "src/features/authFiles/components/ProviderTabs.module.scss": 16,
+      "src/features/quota/components/QuotaBody.module.scss": 24,
+      "src/features/quota/components/QuotaCard.module.scss": 22,
+      "src/features/quota/preview/QuotaTierPreview.module.scss": 19,
+      "src/features/quota/providers/claude/ClaudeResetGrantDialog.module.scss": 8,
+      "src/features/quota/providers/codex/CodexCreditOverage.module.scss": 30
+    },
+    "bannedEffect": {
+      "src/styles/themes.scss": 1,
+      "src/features/config/components/FloatingSaveBar.module.scss": 2,
+      "src/features/quota/components/QuotaBody.module.scss": 31,
+      "src/features/quota/components/QuotaCard.module.scss": 1
+    },
+    "untranslatedText": {
+      "src/features/config/components/DiffModal.tsx": 1,
+      "src/features/authFiles/components/AccountRow.tsx": 1,
+      "src/features/quota/preview/QuotaTierPreview.tsx": 2
+    }
+  }
+}

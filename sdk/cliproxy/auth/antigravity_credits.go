@@ -64,6 +64,26 @@ func SetAntigravityCreditsHint(authID string, hint AntigravityCreditsHint) {
 	antigravityCreditsHintByAuth.Store(authID, hint)
 }
 
+// ClearAntigravityCreditsHintIf resets the hint to unknown only while the stored hint still
+// equals expected, so a refresh that published newer credits state in the meantime is kept.
+// Home mode has no compare-and-swap, so it re-reads and compares just before the write.
+func ClearAntigravityCreditsHintIf(authID string, expected AntigravityCreditsHint) bool {
+	authID = strings.TrimSpace(authID)
+	if authID == "" {
+		return false
+	}
+	cleared := AntigravityCreditsHint{UpdatedAt: time.Now()}
+	if _, homeMode, _ := homekv.CurrentKVClient(); homeMode {
+		current, ok := GetAntigravityCreditsHint(authID)
+		if !ok || current != expected {
+			return false
+		}
+		homekv.KVSetJSONBestEffort(context.Background(), antigravityCreditsHintKey(authID), cleared, 30*time.Minute)
+		return true
+	}
+	return antigravityCreditsHintByAuth.CompareAndSwap(authID, expected, cleared)
+}
+
 // GetAntigravityCreditsHint returns the latest known AI credits state for an auth.
 func GetAntigravityCreditsHint(authID string) (AntigravityCreditsHint, bool) {
 	hint, ok, err := GetAntigravityCreditsHintRequired(context.Background(), authID)
