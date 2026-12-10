@@ -300,8 +300,25 @@ func (r *ModelRegistry) clientCatalog(scope, client string, includeUnavailable b
 		sort.Strings(providers)
 		out = append(out, RegisteredModel{Info: cloneModelInfo(entry.Info), Providers: providers, InfoByProvider: entry.InfoByProvider, ReadyClients: ready})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Info.ID < out[j].Info.ID })
+	if scope == "" {
+		sort.Slice(out, func(i, j int) bool { return out[i].Info.ID < out[j].Info.ID })
+	} else {
+		sort.Slice(out, func(i, j int) bool { return providerModelLess(out[i].Info, out[j].Info) })
+	}
 	return out
+}
+
+// providerModelLess orders one provider's catalog the way model pickers show it:
+// chat models before image, video and speech models, newest release first within
+// each group, then model ID.
+func providerModelLess(a, b *ModelInfo) bool {
+	if chatA, chatB := a.SupportsTextChat(), b.SupportsTextChat(); chatA != chatB {
+		return chatA
+	}
+	if a.Created != b.Created {
+		return a.Created > b.Created
+	}
+	return a.ID < b.ID
 }
 
 // GetClientProvider returns the provider key a credential registered under, or

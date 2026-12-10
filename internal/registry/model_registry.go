@@ -1763,7 +1763,6 @@ func (r *ModelRegistry) ClientModels(provider, client, handlerType string) []map
 // GetAvailableModelsForProvider returns a provider's catalog in the requested API format.
 func (r *ModelRegistry) GetAvailableModelsForProvider(provider, handlerType string) []map[string]any {
 	infos := r.GetAvailableModelsByProvider(provider)
-	sort.Slice(infos, func(i, j int) bool { return infos[i].ID < infos[j].ID })
 	models := make([]map[string]any, 0, len(infos))
 	for _, info := range infos {
 		if model := r.convertModelToMap(info, handlerType); model != nil {

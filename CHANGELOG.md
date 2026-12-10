@@ -79,6 +79,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `/provider/<name>/v1/models` lists chat models newest first, then image, video and speech models,
+  instead of alphabetically by ID, so the Grok CLI's picker no longer opens on Grok 3 Mini. A scoped
+  `auto` model follows that order and resolves to the provider's newest chat model.
 - The standalone hub reserves its Claude subscription credentials for Claude Code. OpenCode and other hub clients
   list and use models supplied by their eligible credentials, including Anthropic API keys.
 - Google Antigravity logins are reserved for the standalone Antigravity CLI (`antigravity/cli/…`) the same

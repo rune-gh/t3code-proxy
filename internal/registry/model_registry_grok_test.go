@@ -1,6 +1,9 @@
 package registry
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestGetAvailableModelInfosPreservesMetadataAndAvailability(t *testing.T) {
 	modelRegistry := newTestModelRegistry()
@@ -97,4 +100,67 @@ func TestGetAvailableModelInfosHonorsQuotaAndSuspensionAvailability(t *testing.T
 			}
 		})
 	}
+}
+
+func TestGetAvailableModelsByProviderListsNewestTextModelsFirst(t *testing.T) {
+	modelRegistry := newTestModelRegistry()
+	modelRegistry.RegisterClient("xai-a", "xai", []*ModelInfo{
+		{ID: "grok-3-mini", Created: 100},
+		{ID: "grok-imagine-image-2.0", Created: 900, SupportedOutputModalities: []string{"image"}},
+		{ID: "grok-4.7-build-fast", Created: 700},
+		{ID: "grok-4.3", Created: 300, SupportedOutputModalities: []string{"text"}},
+	})
+	modelRegistry.RegisterClient("xai-b", "xai", []*ModelInfo{
+		{ID: "grok-4.7", Created: 700},
+		{ID: "grok-imagine-video", Created: 50, SupportedOutputModalities: []string{"video"}},
+	})
+	modelRegistry.RegisterClient("claude-client", "claude", []*ModelInfo{{ID: "claude-opus-5-5", Created: 999}})
+
+	want := []string{"grok-4.7", "grok-4.7-build-fast", "grok-4.3", "grok-3-mini", "grok-imagine-image-2.0", "grok-imagine-video"}
+	for attempt := 0; attempt < 20; attempt++ {
+		models := modelRegistry.GetAvailableModelsByProvider("xai")
+		got := make([]string, 0, len(models))
+		for _, model := range models {
+			got = append(got, model.ID)
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("model order = %v, want %v", got, want)
+		}
+	}
+
+	formatted := modelRegistry.GetAvailableModelsForProvider("xai", "openai")
+	if len(formatted) != len(want) || formatted[0]["id"] != want[0] || formatted[len(want)-1]["id"] != want[len(want)-1] {
+		t.Fatalf("formatted order = %v, want %v", formatted, want)
+	}
+}
+
+func TestXAIProviderCatalogListsChatModelsBeforeMediaModels(t *testing.T) {
+	modelRegistry := newTestModelRegistry()
+	modelRegistry.RegisterClient("xai-client", "xai", GetXAIModels())
+
+	models := modelRegistry.GetAvailableModelsByProvider("xai")
+	seenMedia := false
+	for i, model := range models {
+		if !model.SupportsTextChat() {
+			seenMedia = true
+			continue
+		}
+		if seenMedia {
+			t.Fatalf("chat model %s listed after a media model: %v", model.ID, modelIDs(models))
+		}
+		if i > 0 && models[i-1].Created < model.Created {
+			t.Fatalf("chat model %s listed after older %s: %v", model.ID, models[i-1].ID, modelIDs(models))
+		}
+	}
+	if !seenMedia {
+		t.Fatalf("xAI catalog has no media models: %v", modelIDs(models))
+	}
+}
+
+func modelIDs(models []*ModelInfo) []string {
+	ids := make([]string, 0, len(models))
+	for _, model := range models {
+		ids = append(ids, model.ID)
+	}
+	return ids
 }
