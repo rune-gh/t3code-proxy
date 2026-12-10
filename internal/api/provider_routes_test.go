@@ -289,3 +289,36 @@ func TestProviderScopedAliasesPrefixesAndAuto(t *testing.T) {
 		t.Fatalf("missing credential prefix: %d %s", response.Code, response.Body.String())
 	}
 }
+
+func TestProviderScopedGrokModelsListNewestFirst(t *testing.T) {
+	server, _ := newProviderScopeServer(t)
+	executor := &providerScopeExecutor{provider: "xai"}
+	server.handlers.AuthManager.RegisterExecutor(executor)
+	a := &auth.Auth{ID: "provider-scope-xai", Provider: "xai", Status: auth.StatusActive}
+	if _, errRegister := server.handlers.AuthManager.Register(context.Background(), a); errRegister != nil {
+		t.Fatal(errRegister)
+	}
+	registry.GetGlobalRegistry().RegisterClient(a.ID, "xai", []*registry.ModelInfo{
+		{ID: "grok-3-mini", Created: 1740960000},
+		{ID: "grok-imagine-image-2.0", Created: 1786147200, SupportedOutputModalities: []string{"image"}},
+		{ID: "grok-4.3", Created: 1775606400},
+		{ID: "grok-4.7", Created: 1789948800},
+	})
+	t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(a.ID) })
+
+	want := "grok-4.7,grok-4.3,grok-3-mini,grok-imagine-image-2.0"
+	for _, userAgent := range []string{"grok-shell/1.0.104", "openai-client/1.0"} {
+		response := scopedRequest(server, http.MethodGet, "/provider/xai/v1/models", "", map[string]string{"User-Agent": userAgent})
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, body = %s", userAgent, response.Code, response.Body.String())
+		}
+		var ids []string
+		ojson.GetBytes(response.Body.Bytes(), "data").ForEach(func(_, model ojson.Result) bool {
+			ids = append(ids, model.Get("id").String())
+			return true
+		})
+		if got := strings.Join(ids, ","); got != want {
+			t.Fatalf("%s: model order = %s, want %s", userAgent, got, want)
+		}
+	}
+}
