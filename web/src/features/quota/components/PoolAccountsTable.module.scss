@@ -39,8 +39,9 @@
   width: 168px;
 }
 
+// Fits the count over its expiry date plus the "Use reset" button.
 .colCredits {
-  width: 176px;
+  width: 232px;
 }
 
 .accountCell {
@@ -120,6 +121,14 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-3);
+}
+
+// Count over the soonest expiry, as the reset column stacks its two lines.
+.creditInfo {
+  span {
+    display: block;
+    line-height: 1.35;
+  }
 }
 
 .creditCount {

@@ -205,12 +205,14 @@ export function PoolAccountsTable({
     const expiresAt = count > 0 ? creditExpiryMs(entry.credits[0].expiresAt) : null;
     return (
       <span className={styles.credits}>
-        <span className={styles.creditCount}>{count}</span>
-        {expiresAt !== null && (
-          <span className={styles.muted}>
-            {t('quota_accounts.credit_expires', { date: formatMonthDay(expiresAt, locale) })}
-          </span>
-        )}
+        <span className={styles.creditInfo}>
+          <span className={styles.creditCount}>{count}</span>
+          {expiresAt !== null && (
+            <span className={styles.muted}>
+              {t('quota_accounts.credit_expires', { date: formatMonthDay(expiresAt, locale) })}
+            </span>
+          )}
+        </span>
         {count > 0 && onUseReset && (
           <Button
             variant="secondary"
