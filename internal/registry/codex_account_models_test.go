@@ -96,7 +96,7 @@ func TestMergeCodexAccountModelsAddsModelsTheCatalogLacks(t *testing.T) {
 	revision := GetCodexClientModelsRevision()
 
 	known := accountModelEntry(t, "gpt-6.1-sol", "gpt-6.1-sol", "Account Renamed 6.1", "list")
-	added := accountModelEntry(t, "gpt-6.1-sol", "gpt-6.2-sol", "GPT-6.2-Sol", "list")
+	added := accountModelEntry(t, "gpt-6.1-sol", "gpt-6.1-sol-fixture", "GPT-6.1-Sol Fixture", "list")
 	hidden := accountModelEntry(t, "gpt-6.1-sol", "gpt-reserve", "GPT-Reserve", "hide")
 	invalid := map[string]any{"slug": "broken-model"}
 
@@ -112,8 +112,8 @@ func TestMergeCodexAccountModelsAddsModelsTheCatalogLacks(t *testing.T) {
 	}
 
 	served := catalogSlugs(t)
-	if served["gpt-6.2-sol"] == nil {
-		t.Fatal("gpt-6.2-sol missing from the served Codex client catalog")
+	if served["gpt-6.1-sol-fixture"] == nil {
+		t.Fatal("gpt-6.1-sol-fixture missing from the served Codex client catalog")
 	}
 	if served["gpt-6.1-sol"]["display_name"] == "Account Renamed 6.1" {
 		t.Fatal("an account entry replaced a catalog entry")
@@ -121,30 +121,30 @@ func TestMergeCodexAccountModelsAddsModelsTheCatalogLacks(t *testing.T) {
 	if served["broken-model"] != nil {
 		t.Fatal("an invalid account entry was served")
 	}
-	if levels := CodexClientModelThinkingLevels("gpt-6.2-sol"); len(levels) == 0 {
-		t.Fatal("expected thinking levels for gpt-6.2-sol")
+	if levels := CodexClientModelThinkingLevels("gpt-6.1-sol-fixture"); len(levels) == 0 {
+		t.Fatal("expected thinking levels for gpt-6.1-sol-fixture")
 	}
 
 	plus := GetCodexPlusModels()
-	info := findModel(plus, "gpt-6.2-sol")
+	info := findModel(plus, "gpt-6.1-sol-fixture")
 	if info == nil {
-		t.Fatal("gpt-6.2-sol missing from the plus models")
+		t.Fatal("gpt-6.1-sol-fixture missing from the plus models")
 	}
-	if info.DisplayName != "GPT-6.2-Sol" {
-		t.Fatalf("display name = %q, want GPT-6.2-Sol", info.DisplayName)
+	if info.DisplayName != "GPT-6.1-Sol Fixture" {
+		t.Fatalf("display name = %q, want GPT-6.1-Sol Fixture", info.DisplayName)
 	}
 	sibling := findModel(plus, "gpt-6.1-sol")
 	if sibling == nil || info.ContextLength != sibling.ContextLength || info.Thinking == nil ||
 		strings.Join(info.Thinking.Levels, ",") != strings.Join(sibling.Thinking.Levels, ",") {
-		t.Fatalf("gpt-6.2-sol should copy gpt-6.1-sol capabilities, got %+v", info)
+		t.Fatalf("gpt-6.1-sol-fixture should copy gpt-6.1-sol capabilities, got %+v", info)
 	}
 	if findModel(plus, "gpt-reserve") != nil {
 		t.Fatal("a hidden account model was listed")
 	}
-	if findModel(GetCodexFreeModels(), "gpt-6.2-sol") != nil {
+	if findModel(GetCodexFreeModels(), "gpt-6.1-sol-fixture") != nil {
 		t.Fatal("a plus account's model leaked into the free tier")
 	}
-	if LookupStaticModelInfo("gpt-6.2-sol") == nil {
+	if LookupStaticModelInfo("gpt-6.1-sol-fixture") == nil {
 		t.Fatal("static lookup does not find the account model")
 	}
 
@@ -162,14 +162,14 @@ func TestMergeCodexAccountModelsNotifiesCodexReregistration(t *testing.T) {
 	var notified []string
 	SetModelRefreshCallback(func(providers []string) { notified = append(notified, providers...) })
 
-	added := accountModelEntry(t, "gpt-6.1-sol", "gpt-6.2-astra", "GPT-6.2-Astra", "list")
+	added := accountModelEntry(t, "gpt-6.1-sol", "gpt-6-astra-fixture", "GPT-6-Astra Fixture", "list")
 	if _, err := MergeCodexAccountModels("prolite", accountModelsBody(t, added)); err != nil {
 		t.Fatalf("merge: %v", err)
 	}
 	if strings.Join(notified, ",") != "codex" {
 		t.Fatalf("notified %v, want [codex]", notified)
 	}
-	if findModel(GetCodexModelsForPlan("prolite"), "gpt-6.2-astra") == nil {
+	if findModel(GetCodexModelsForPlan("prolite"), "gpt-6-astra-fixture") == nil {
 		t.Fatal("a prolite account's model should be listed for its plan")
 	}
 
@@ -185,7 +185,7 @@ func TestMergeCodexAccountModelsNotifiesCodexReregistration(t *testing.T) {
 
 func TestCodexCatalogReloadKeepsAccountModelsAndCatalogWins(t *testing.T) {
 	isolateCodexAccountModels(t)
-	added := accountModelEntry(t, "gpt-6.1-sol", "gpt-6.2-sol", "GPT-6.2-Sol", "list")
+	added := accountModelEntry(t, "gpt-6.1-sol", "gpt-6.1-sol-fixture", "GPT-6.1-Sol Fixture", "list")
 	if _, err := MergeCodexAccountModels("pro", accountModelsBody(t, added)); err != nil {
 		t.Fatalf("merge: %v", err)
 	}
@@ -194,7 +194,7 @@ func TestCodexCatalogReloadKeepsAccountModelsAndCatalogWins(t *testing.T) {
 	if _, err := loadCodexClientModelsFromBytes(append([]byte(nil), embeddedCodexClientModelsJSON...), "test"); err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	if catalogSlugs(t)["gpt-6.2-sol"]["display_name"] != "GPT-6.2-Sol" {
+	if catalogSlugs(t)["gpt-6.1-sol-fixture"]["display_name"] != "GPT-6.1-Sol Fixture" {
 		t.Fatal("a catalog reload dropped the account model")
 	}
 
@@ -203,26 +203,26 @@ func TestCodexCatalogReloadKeepsAccountModelsAndCatalogWins(t *testing.T) {
 	if err := json.Unmarshal(embeddedCodexClientModelsJSON, &payload); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	curated := accountModelEntry(t, "gpt-6.1-sol", "gpt-6.2-sol", "Curated 6.2", "list")
+	curated := accountModelEntry(t, "gpt-6.1-sol", "gpt-6.1-sol-fixture", "Curated account model", "list")
 	payload["models"] = append(payload["models"].([]any), curated)
 	withModel, _ := json.Marshal(payload)
 	if _, err := loadCodexClientModelsFromBytes(withModel, "test"); err != nil {
 		t.Fatalf("reload with model: %v", err)
 	}
 	served := catalogSlugs(t)
-	if served["gpt-6.2-sol"]["display_name"] != "Curated 6.2" {
-		t.Fatalf("catalog entry should win, served %v", served["gpt-6.2-sol"]["display_name"])
+	if served["gpt-6.1-sol-fixture"]["display_name"] != "Curated account model" {
+		t.Fatalf("catalog entry should win, served %v", served["gpt-6.1-sol-fixture"]["display_name"])
 	}
 	count := 0
 	var all codexClientModelsPayload
 	_ = json.Unmarshal(GetCodexClientModelsJSON(), &all)
 	for _, model := range all.Models {
-		if model["slug"] == "gpt-6.2-sol" {
+		if model["slug"] == "gpt-6.1-sol-fixture" {
 			count++
 		}
 	}
 	if count != 1 {
-		t.Fatalf("gpt-6.2-sol served %d times, want once", count)
+		t.Fatalf("gpt-6.1-sol-fixture served %d times, want once", count)
 	}
 }
 
@@ -247,9 +247,9 @@ func TestClosestCodexSiblingPrefersSameVariant(t *testing.T) {
 		{ID: "gpt-image-2", Created: 400},
 	}
 	for slug, want := range map[string]string{
-		"gpt-6.2-sol":   "gpt-6.1-sol",
-		"gpt-6.2-astra": "gpt-6-astra",
-		"gpt-6.2-nova":  "gpt-6.1-terra",
+		"gpt-6.1-sol-fixture": "gpt-6.1-sol",
+		"gpt-6-astra-fixture": "gpt-6-astra",
+		"gpt-6.2-nova":        "gpt-6.1-terra",
 	} {
 		if got := closestCodexSibling(slug, models); got == nil || got.ID != want {
 			t.Fatalf("closestCodexSibling(%q) = %v, want %s", slug, got, want)

@@ -79,6 +79,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The embedded model catalogs (used with `-local-model` and until the first remote refresh) match
+  the community catalogs of 2026-12-11: GPT-6.2-Sol and GPT-6.2-Astra for Codex plans, Gemini Nano
+  Banana 3, Gemini 4 Neon on Vertex, Muse Ember 1.1, and new Devin models (SWE-2.1, GPT-6.2,
+  Gemini 4 Hydrogen and Neon, and Lightning variants). GPT-6.1 Terra leaves the Codex free tier.
+  Antigravity's Gemini 4 Carbon, Hydrogen and Neon keep their 262144-token output limit.
 - `/provider/<name>/v1/models` lists chat models newest first, then image, video and speech models,
   instead of alphabetically by ID, so the Grok CLI's picker no longer opens on Grok 3 Mini. A scoped
   `auto` model follows that order and resolves to the provider's newest chat model.
