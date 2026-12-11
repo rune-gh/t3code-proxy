@@ -26,9 +26,13 @@ const (
 	codexAccountModelsMaxBytes = 8 << 20
 	codexAccountModelsOrigin   = "codex-tui"
 	codexAccountModelsAgent    = "codex-tui/0.169.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.169.0)"
+	// codexAccountModelsSweepInterval is how often every credential's model
+	// list is re-read. OpenAI ships models to accounts without notice, so this
+	// is much shorter than the community catalog cadence.
+	codexAccountModelsSweepInterval = 15 * time.Minute
 	// codexAccountModelsMinInterval stops re-registrations from re-reading a
-	// credential's models; the periodic sweep runs every ModelsRefreshInterval.
-	codexAccountModelsMinInterval = time.Hour
+	// credential's models between sweeps.
+	codexAccountModelsMinInterval = 10 * time.Minute
 	// codexAccountModelsRetryInterval is the wait after a failed read, for
 	// example while an expired access token is being refreshed.
 	codexAccountModelsRetryInterval = 10 * time.Minute
@@ -116,7 +120,7 @@ func (s *Service) refreshCodexAccountModelsAsync(a *coreauth.Auth) {
 			wait = codexAccountModelsRetryInterval
 			forget = errors.Is(errRefresh, errCodexAccountGone)
 			if lifetime.Err() == nil && !forget {
-				log.WithError(errRefresh).WithField("auth_id", authID).Debug("codex account models: read failed")
+				log.WithError(errRefresh).WithField("auth_id", authID).Warn("codex account models: read failed")
 			}
 		}
 		s.codexAccountModels.finish(authID, wait, forget)
@@ -171,13 +175,13 @@ func (s *Service) refreshCodexAccountModels(ctx context.Context, authID string) 
 }
 
 // startCodexAccountModelsRefresher re-reads every Codex credential's model
-// list on the shared catalog cadence until ctx ends.
+// list every codexAccountModelsSweepInterval until ctx ends.
 func (s *Service) startCodexAccountModelsRefresher(ctx context.Context) {
 	if s == nil || s.coreManager == nil {
 		return
 	}
 	go func() {
-		ticker := time.NewTicker(registry.ModelsRefreshInterval)
+		ticker := time.NewTicker(codexAccountModelsSweepInterval)
 		defer ticker.Stop()
 		for {
 			select {

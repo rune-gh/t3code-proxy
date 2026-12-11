@@ -2154,6 +2154,7 @@ func TestModelsWithClientVersionReturnsCodexCatalog(t *testing.T) {
 			ContextLength: 123456,
 			Thinking:      &registry.ThinkingSupport{Levels: []string{"none", "minimal", "low", "medium", "unsupported", "high", "xhigh"}},
 		},
+		{ID: "gpt-6.1-sol", Object: "model", OwnedBy: "openai", Type: "openai"},
 		{ID: "grok-imagine-image-quality", Object: "model", OwnedBy: "xai", Type: "openai"},
 		{ID: "gpt-image-2", Object: "model", OwnedBy: "openai", Type: "openai"},
 		{ID: "gpt-image-2.5-flare", Object: "model", OwnedBy: "openai", Type: "openai"},
@@ -2204,11 +2205,14 @@ func TestModelsWithClientVersionReturnsCodexCatalog(t *testing.T) {
 	}
 
 	var gpt55 map[string]any
+	var gpt61Sol map[string]any
 	var custom map[string]any
 	for _, model := range resp.Models {
 		switch slug, _ := model["slug"].(string); slug {
 		case "gpt-5.5":
 			gpt55 = model
+		case "gpt-6.1-sol":
+			gpt61Sol = model
 		case "custom-codex-model-test":
 			custom = model
 		}
@@ -2225,9 +2229,8 @@ func TestModelsWithClientVersionReturnsCodexCatalog(t *testing.T) {
 	if got, _ := gpt55["max_tokens"].(float64); got != 64000 {
 		t.Fatalf("gpt-5.5 max_tokens = %v, want 64000", gpt55["max_tokens"])
 	}
-	serviceTiers, ok := gpt55["service_tiers"].([]any)
-	if !ok || len(serviceTiers) != 1 {
-		t.Fatalf("expected gpt-5.5 priority service tier, got %#v", gpt55["service_tiers"])
+	if want, _ := codexClientTestTemplate(t, "gpt-6.1-sol")["service_tiers"].([]any); len(want) == 0 || !reflect.DeepEqual(gpt61Sol["service_tiers"], any(want)) {
+		t.Fatalf("gpt-6.1-sol service_tiers = %#v, want nonempty catalog value %#v", gpt61Sol["service_tiers"], want)
 	}
 	if custom == nil {
 		t.Fatal("expected custom model codex catalog entry")
@@ -2562,6 +2565,23 @@ func codexClientTestPriority(raw any) int {
 	default:
 		return -1
 	}
+}
+
+func codexClientTestTemplate(t *testing.T, slug string) map[string]any {
+	t.Helper()
+	var payload struct {
+		Models []map[string]any `json:"models"`
+	}
+	if err := json.Unmarshal(registry.GetCodexClientModelsJSON(), &payload); err != nil {
+		t.Fatalf("parse Codex client model templates: %v", err)
+	}
+	for _, model := range payload.Models {
+		if model["slug"] == slug {
+			return model
+		}
+	}
+	t.Fatalf("Codex client model template %q not found", slug)
+	return nil
 }
 
 func codexClientTestMaxTemplatePriority(t *testing.T) int {

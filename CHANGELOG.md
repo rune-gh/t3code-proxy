@@ -21,7 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Codex models now appear as soon as your ChatGPT accounts can use them, before the community
   catalog lists them (GPT-6.2-Sol and GPT-6.2-Astra were missing from T3 Code and Codex model
   pickers). Each Codex login reads its own model list from ChatGPT when it registers and every
-  3 hours, and models the catalog lacks are added for that account's plan with the capabilities
+  15 minutes, and models the catalog lacks are added for that account's plan with the capabilities
   of their closest catalog sibling. Catalog entries keep precedence. Discovery is off with
   `--local-model` and in Home mode.
 - Models newer than the catalog now route instead of failing with `unknown provider for model`.
@@ -79,6 +79,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The embedded model catalogs (used with `-local-model` and until the first remote refresh) match
+  the community catalogs of 2026-12-11: GPT-6.2-Sol and GPT-6.2-Astra for Codex plans, Gemini Nano
+  Banana 3, Gemini 4 Neon on Vertex, Muse Ember 1.1, and new Devin models (SWE-2.1, GPT-6.2,
+  Gemini 4 Hydrogen and Neon, and Lightning variants). GPT-6.1 Terra leaves the Codex free tier.
+  Antigravity's Gemini 4 Carbon, Hydrogen and Neon keep their 262144-token output limit.
 - `/provider/<name>/v1/models` lists chat models newest first, then image, video and speech models,
   instead of alphabetically by ID, so the Grok CLI's picker no longer opens on Grok 3 Mini. A scoped
   `auto` model follows that order and resolves to the provider's newest chat model.
@@ -111,6 +116,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Failed or rejected model catalog refreshes log each source and its error instead of a bare
+  warning, and failed Codex account model reads log a warning instead of a debug line.
 - A model that every account's upstream rejects as unknown (Anthropic `not_found_error`, for
   example `claude-mythos-5-2`) now keeps answering `404 model_not_found`. Before, only the first
   request got the 404. Later requests got `503 auth_unavailable: no auth available`, which Claude
