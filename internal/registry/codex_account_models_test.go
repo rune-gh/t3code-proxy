@@ -247,9 +247,9 @@ func TestClosestCodexSiblingPrefersSameVariant(t *testing.T) {
 		{ID: "gpt-image-2", Created: 400},
 	}
 	for slug, want := range map[string]string{
-		"gpt-6.1-sol-fixture": "gpt-6.1-sol",
-		"gpt-6-astra-fixture": "gpt-6-astra",
-		"gpt-6.2-nova":        "gpt-6.1-terra",
+		"gpt-6.2-sol":   "gpt-6.1-sol",
+		"gpt-6.2-astra": "gpt-6-astra",
+		"gpt-6.2-nova":  "gpt-6.1-terra",
 	} {
 		if got := closestCodexSibling(slug, models); got == nil || got.ID != want {
 			t.Fatalf("closestCodexSibling(%q) = %v, want %s", slug, got, want)

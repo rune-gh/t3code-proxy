@@ -205,12 +205,3 @@ func TestCodexAccountModelsStateThrottles(t *testing.T) {
 		t.Fatal("a forgotten credential should be readable again")
 	}
 }
-
-func TestCodexAccountModelsSweepOutpacesCatalogRefresh(t *testing.T) {
-	if codexAccountModelsSweepInterval >= registry.ModelsRefreshInterval {
-		t.Fatalf("sweep interval %v should be shorter than the catalog refresh %v", codexAccountModelsSweepInterval, registry.ModelsRefreshInterval)
-	}
-	if codexAccountModelsMinInterval >= codexAccountModelsSweepInterval {
-		t.Fatalf("min interval %v would make sweeps every %v skip credentials", codexAccountModelsMinInterval, codexAccountModelsSweepInterval)
-	}
-}

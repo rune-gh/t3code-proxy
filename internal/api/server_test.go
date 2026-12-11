@@ -2154,6 +2154,7 @@ func TestModelsWithClientVersionReturnsCodexCatalog(t *testing.T) {
 			ContextLength: 123456,
 			Thinking:      &registry.ThinkingSupport{Levels: []string{"none", "minimal", "low", "medium", "unsupported", "high", "xhigh"}},
 		},
+		{ID: "gpt-6.1-sol", Object: "model", OwnedBy: "openai", Type: "openai"},
 		{ID: "grok-imagine-image-quality", Object: "model", OwnedBy: "xai", Type: "openai"},
 		{ID: "gpt-image-2", Object: "model", OwnedBy: "openai", Type: "openai"},
 		{ID: "gpt-image-2.5-flare", Object: "model", OwnedBy: "openai", Type: "openai"},
@@ -2204,11 +2205,14 @@ func TestModelsWithClientVersionReturnsCodexCatalog(t *testing.T) {
 	}
 
 	var gpt55 map[string]any
+	var gpt61Sol map[string]any
 	var custom map[string]any
 	for _, model := range resp.Models {
 		switch slug, _ := model["slug"].(string); slug {
 		case "gpt-5.5":
 			gpt55 = model
+		case "gpt-6.1-sol":
+			gpt61Sol = model
 		case "custom-codex-model-test":
 			custom = model
 		}
@@ -2225,8 +2229,8 @@ func TestModelsWithClientVersionReturnsCodexCatalog(t *testing.T) {
 	if got, _ := gpt55["max_tokens"].(float64); got != 64000 {
 		t.Fatalf("gpt-5.5 max_tokens = %v, want 64000", gpt55["max_tokens"])
 	}
-	if want := codexClientTestTemplate(t, "gpt-5.5")["service_tiers"]; !reflect.DeepEqual(gpt55["service_tiers"], want) {
-		t.Fatalf("gpt-5.5 service_tiers = %#v, want catalog value %#v", gpt55["service_tiers"], want)
+	if want, _ := codexClientTestTemplate(t, "gpt-6.1-sol")["service_tiers"].([]any); len(want) == 0 || !reflect.DeepEqual(gpt61Sol["service_tiers"], any(want)) {
+		t.Fatalf("gpt-6.1-sol service_tiers = %#v, want nonempty catalog value %#v", gpt61Sol["service_tiers"], want)
 	}
 	if custom == nil {
 		t.Fatal("expected custom model codex catalog entry")

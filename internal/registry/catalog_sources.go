@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -250,13 +251,18 @@ func readCatalogSource(ctx context.Context, source string) ([]byte, error) {
 	} else {
 		req, errRequest := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 		if errRequest != nil {
-			return nil, errRequest
+			// The parse error repeats the raw URL, which may carry a token.
+			return nil, errors.New("invalid catalog URL")
 		}
 		resp, errDo := http.DefaultClient.Do(req)
 		if errDo != nil {
 			// url.Error repeats the full URL, which may carry a token.
 			var errURL *url.Error
 			if errors.As(errDo, &errURL) {
+				// A malformed redirect also repeats the raw Location header.
+				if strings.Contains(errURL.Err.Error(), "Location header") {
+					return nil, errors.New("catalog redirect has an invalid Location header")
+				}
 				return nil, errURL.Err
 			}
 			return nil, errDo
@@ -287,8 +293,14 @@ func readCatalogSource(ctx context.Context, source string) ([]byte, error) {
 // catalogSourceLabel names a catalog source for logs without its user info or
 // query, which can hold credentials for a private catalog.
 func catalogSourceLabel(source string) string {
+	if filepath.IsAbs(source) {
+		return source
+	}
 	parsed, errParse := url.Parse(source)
-	if errParse != nil || parsed.Host == "" {
+	if errParse != nil {
+		return "invalid catalog URL"
+	}
+	if parsed.Host == "" {
 		return source
 	}
 	return parsed.Scheme + "://" + parsed.Host + parsed.Path
