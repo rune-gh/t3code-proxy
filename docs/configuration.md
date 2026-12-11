@@ -172,7 +172,11 @@ By default these are community-maintained catalogs published by the CLIProxyAPI 
 - start the hub with `-local-model` to use the catalogs embedded in the binary and make no catalog
   requests. A key you set explicitly still overrides `-local-model`.
 
-A failed refresh keeps the last good catalog.
+A failed refresh keeps the last good catalog and logs a warning naming each source and its error.
+
+Codex models do not wait for the catalog: every 15 minutes each ChatGPT login reads the models
+its plan can use, and the hub adds any the catalog does not list yet. This is off with
+`-local-model` and in Home mode.
 
 ## Plugins
 

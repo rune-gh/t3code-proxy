@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -531,5 +532,27 @@ func TestRefreshModelCatalogsOnDemand(t *testing.T) {
 	}
 	if fallbackRes.Catalog != generalSrv.URL || fallbackRes.Sources.Catalog != generalSrv.URL || fallbackRes.Catalogs["catalog"].Source != generalSrv.URL {
 		t.Fatalf("expected fallback source %q, got %+v", generalSrv.URL, fallbackRes)
+	}
+}
+
+func TestCatalogFetchErrorsOmitSourceCredentials(t *testing.T) {
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("invalid")) }))
+	defer broken.Close()
+	missing := httptest.NewServer(http.NotFoundHandler())
+	missing.Close()
+	sources := []string{broken.URL + "/models.json?token=secret-a", strings.Replace(missing.URL, "http://", "http://user:secret-b@", 1) + "/models.json?token=secret-c"}
+
+	_, _, errFetch := catalogFetcherWithSource(embeddedModelsJSON, sources, validateCatalogBytes)(context.Background(), "")
+	if errFetch == nil {
+		t.Fatal("expected an error from invalid and unreachable sources")
+	}
+	message := errFetch.Error()
+	if !strings.Contains(message, broken.URL+"/models.json") {
+		t.Fatalf("error %q should name the failing source", message)
+	}
+	for _, secret := range []string{"secret-a", "secret-b", "secret-c"} {
+		if strings.Contains(message, secret) {
+			t.Fatalf("error %q leaks %s", message, secret)
+		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -105,10 +106,10 @@ func (u *catalogUpdater) refresh(ctx context.Context, source string, generation 
 	seq := u.requestSeq
 	u.mu.Unlock()
 
-	data, _, errFetch := u.fetchCatalog(ctx, source)
+	data, resolvedSource, errFetch := u.fetchCatalog(ctx, source)
 	if errFetch != nil {
 		if ctx.Err() == nil {
-			log.Warn("model catalog refresh failed; keeping last valid catalog")
+			log.WithError(errFetch).Warn("model catalog refresh failed; keeping last valid catalog")
 		}
 		return
 	}
@@ -123,7 +124,7 @@ func (u *catalogUpdater) refresh(ctx context.Context, source string, generation 
 	}
 	u.mu.Unlock()
 	if errPublish != nil {
-		log.Warn("model catalog rejected; keeping last valid catalog")
+		log.WithError(errPublish).WithField("source", catalogSourceLabel(resolvedSource)).Warn("model catalog rejected; keeping last valid catalog")
 		return
 	}
 	notifyModelRefresh(changed)
@@ -187,7 +188,7 @@ func (u *catalogUpdater) refreshOnDemand(ctx context.Context, fallbackSource str
 	}
 	if errFetch != nil {
 		if fetchCtx.Err() == nil {
-			log.Warn("model catalog refresh failed; keeping last valid catalog")
+			log.WithError(errFetch).Warn("model catalog refresh failed; keeping last valid catalog")
 		}
 		return CatalogSourceStatus{
 			Source: displaySource,
@@ -224,7 +225,7 @@ func (u *catalogUpdater) refreshOnDemand(ctx context.Context, fallbackSource str
 	}
 	u.mu.Unlock()
 	if errPublish != nil {
-		log.Warn("model catalog rejected; keeping last valid catalog")
+		log.WithError(errPublish).WithField("source", catalogSourceLabel(displaySource)).Warn("model catalog rejected; keeping last valid catalog")
 		return CatalogSourceStatus{
 			Source: displaySource,
 			Error:  errPublish.Error(),
@@ -253,6 +254,11 @@ func readCatalogSource(ctx context.Context, source string) ([]byte, error) {
 		}
 		resp, errDo := http.DefaultClient.Do(req)
 		if errDo != nil {
+			// url.Error repeats the full URL, which may carry a token.
+			var errURL *url.Error
+			if errors.As(errDo, &errURL) {
+				return nil, errURL.Err
+			}
 			return nil, errDo
 		}
 		reader = resp.Body
@@ -278,6 +284,16 @@ func readCatalogSource(ctx context.Context, source string) ([]byte, error) {
 	return data, nil
 }
 
+// catalogSourceLabel names a catalog source for logs without its user info or
+// query, which can hold credentials for a private catalog.
+func catalogSourceLabel(source string) string {
+	parsed, errParse := url.Parse(source)
+	if errParse != nil || parsed.Host == "" {
+		return source
+	}
+	return parsed.Scheme + "://" + parsed.Host + parsed.Path
+}
+
 func catalogFetcherWithSource(embedded []byte, urls []string, validate func([]byte) error) func(context.Context, string) ([]byte, string, error) {
 	return func(ctx context.Context, source string) ([]byte, string, error) {
 		if source == embeddedCatalogSource {
@@ -287,11 +303,16 @@ func catalogFetcherWithSource(embedded []byte, urls []string, validate func([]by
 		if source != "" {
 			sources = []string{source}
 		}
+		var errs []error
 		for _, candidate := range sources {
 			data, errRead := readCatalogSource(ctx, candidate)
-			if errRead == nil && validate(data) == nil {
+			if errRead == nil {
+				errRead = validate(data)
+			}
+			if errRead == nil {
 				return data, candidate, nil
 			}
+			errs = append(errs, fmt.Errorf("%s: %w", catalogSourceLabel(candidate), errRead))
 			if ctx.Err() != nil {
 				break
 			}
@@ -300,7 +321,7 @@ func catalogFetcherWithSource(embedded []byte, urls []string, validate func([]by
 		if len(sources) > 0 {
 			fallbackCandidate = sources[0]
 		}
-		return nil, fallbackCandidate, fmt.Errorf("no valid model catalog source")
+		return nil, fallbackCandidate, fmt.Errorf("no valid model catalog source: %w", errors.Join(errs...))
 	}
 }
 
