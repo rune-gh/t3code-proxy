@@ -44,6 +44,7 @@ export interface OAuthStartOptions {
    * only in a POST body; blank values keep the original GET request.
    */
   proxyUrl?: string;
+  authIndex?: string;
 }
 
 export interface SiwcBindResponse {
@@ -64,6 +65,7 @@ export const oauthApi = {
     if (WEBUI_SUPPORTED.has(providerKey)) {
       params.is_webui = true;
     }
+    if (providerKey === 'claude' && options.authIndex) params.auth_index = options.authIndex;
     const proxyUrl = options.proxyUrl?.trim();
     if (proxyUrl) {
       // The backend rejects proxy_url in the query string, so everything moves to the body.
@@ -80,7 +82,13 @@ export const oauthApi = {
   },
 
   getAuthStatus: (state: string, signal?: AbortSignal) =>
-    apiClient.get<{ status: 'ok' | 'wait' | 'error'; error?: string }>(`/oauth/status`, {
+    apiClient.get<{
+      status: 'ok' | 'wait' | 'error';
+      error?: string;
+      target_mismatch?: string;
+      saved?: boolean;
+      adopted?: boolean;
+    }>(`/oauth/status`, {
       params: { state },
       ...(signal ? { signal } : {}),
     }),

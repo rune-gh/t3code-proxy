@@ -219,6 +219,12 @@ after adoption via `POST /v8/management/credentials/verify` (`{"name":"<file>","
 The login response includes the authorization URL and a session `state` (plus `target_auth_id`
 when targeted). Use that state for status queries and cancellation.
 
+Claude recovery accepts an updated email when both the account and organization IDs
+match the saved login. A different account or workspace leaves the saved login intact.
+On rejection, the v8 status response can include `target_mismatch` with a value of
+`account`, `organization`, or `incomplete`. Start a fresh sign-in after a terminal
+failure. A callback URL belongs to one attempt only.
+
 Callbacks accept `provider`, `state`, `code`, and `error` as GET query parameters
 or POST JSON fields. POST also accepts `redirect_url` containing the complete
 callback URL. If `provider` is omitted, it is inferred from the pending state;

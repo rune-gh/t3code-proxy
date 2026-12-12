@@ -127,3 +127,19 @@ describe('pool account rows', () => {
     expect(isReadingStale(null, NOW, 300)).toBe(false);
   });
 });
+
+test('an expired login cannot be next even when its last reading shows quota', () => {
+  const accounts = [
+    { ...account('expired'), signIn: 'required' as const },
+    { ...account('working'), signIn: 'soon' as const },
+  ];
+  const rows = buildPoolAccountRows(
+    history([sample('expired', NOW - HOUR, 10, 1), sample('working', NOW - HOUR, 50, 3)]),
+    'claude',
+    accounts,
+    NOW
+  );
+  expect(rows.find((row) => row.isNext)?.authIndex).toBe('working');
+  expect(rows.find((row) => row.authIndex === 'expired')?.weekly).toBeNull();
+  expect(rows.find((row) => row.authIndex === 'working')?.weekly?.remaining).toBe(50);
+});

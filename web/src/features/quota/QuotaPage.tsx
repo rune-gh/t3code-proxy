@@ -43,6 +43,7 @@ import {
   HistoryAccountDetail,
   type HistoryAccountDetailProps,
 } from './components/AccountDetail';
+import { claudeSignIns, availableHistory } from './claudeSignIn';
 import { OtherAccountsTable } from './components/OtherAccountsTable';
 import { PoolAccountsTable } from './components/PoolAccountsTable';
 import { ResetsView } from './components/ResetsView';
@@ -291,6 +292,22 @@ export function QuotaPage() {
   const refetchHistory = quotaHistory.refetch;
   const historyReady = quotaHistory.status === 'ready' && quotaHistory.history !== null;
 
+  // Either a single or a batch usage read can discover that renewal failed.
+  // Observe newly committed errors only, so reloading the list cannot loop.
+  const previousClaudeQuota = useRef(claudeQuota);
+  useEffect(() => {
+    const previous = previousClaudeQuota.current;
+    previousClaudeQuota.current = claudeQuota;
+    if (
+      Object.entries(claudeQuota).some(
+        ([key, quota]) => quota.status === 'error' && quota !== previous[key]
+      )
+    ) {
+      void loadFiles();
+      if (historyReady) void refetchHistory();
+    }
+  }, [claudeQuota, historyReady, loadFiles, refetchHistory]);
+
   // Accounts per provider the hub records without a credential file (Mistral).
   const historyOnlyCounts = useMemo(() => {
     const out: Record<string, number> = {};
@@ -355,9 +372,31 @@ export function QuotaPage() {
     () => (historyReady ? poolProvidersFromHistory(quotaHistory.history!) : []),
     [historyReady, quotaHistory.history]
   );
+  const signIns = useMemo(
+    () =>
+      claudeSignIns(
+        entries.map(({ type, file }) => ({
+          provider: type,
+          authIndex: historyAuthIndex(file),
+          renewalState: file.renewal_state,
+          expiresAt: file.access_token_expires_at,
+        })),
+        historyReady ? quotaHistory.history : null,
+        now
+      ),
+    [entries, historyReady, now, quotaHistory.history]
+  );
+  const canRead = useCallback(
+    (entry: QuotaFileEntry) => signIns.get(historyAuthIndex(entry.file)) !== 'required',
+    [signIns]
+  );
   const poolHistory: QuotaHistory = useMemo(
-    () => (historyReady ? mergeLiveHistory(quotaHistory.history!, liveHistory) : liveHistory),
-    [historyReady, liveHistory, quotaHistory.history]
+    () =>
+      availableHistory(
+        historyReady ? mergeLiveHistory(quotaHistory.history!, liveHistory) : liveHistory,
+        signIns
+      ),
+    [historyReady, liveHistory, quotaHistory.history, signIns]
   );
 
   // Every provider pools unless none of its accounts can: each one read back
@@ -365,6 +404,7 @@ export function QuotaPage() {
   // Accounts not read yet count as poolable, so a card waits for its first read.
   const pooledProviders = useMemo<PoolProvider[]>(() => {
     const canPool = (entry: QuotaFileEntry) => {
+      if (signIns.has(historyAuthIndex(entry.file))) return true;
       // Until the recorder answers, a provider may still have recorded windows:
       // keep its card instead of dropping it and adding it back.
       if (quotaHistory.status === 'loading') return true;
@@ -379,7 +419,15 @@ export function QuotaPage() {
       if (!providers.has(entry.type) && canPool(entry)) providers.add(entry.type);
     });
     return [...providers].sort((a, b) => poolOrder(a) - poolOrder(b));
-  }, [activeTab, liveReads, quotaHistory.status, recordedProviders, settledQuota, tabEntries]);
+  }, [
+    activeTab,
+    liveReads,
+    quotaHistory.status,
+    recordedProviders,
+    settledQuota,
+    signIns,
+    tabEntries,
+  ]);
   const pooledEntries = useMemo(
     () => tabEntries.filter((entry) => (pooledProviders as string[]).includes(entry.type)),
     [pooledProviders, tabEntries]
@@ -483,9 +531,11 @@ export function QuotaPage() {
   const attentionCount = useMemo(
     () =>
       entries.filter(
-        (entry) => quotaByType[entry.type][getQuotaCacheKey(entry.file)]?.status === 'error'
+        (entry) =>
+          signIns.has(historyAuthIndex(entry.file)) ||
+          quotaByType[entry.type][getQuotaCacheKey(entry.file)]?.status === 'error'
       ).length,
-    [entries, quotaByType]
+    [entries, quotaByType, signIns]
   );
 
   // Prune: once the file list settles, each provider cache keeps only credentials that still exist
@@ -553,13 +603,14 @@ export function QuotaPage() {
         disableControls
       )
     ) {
-      void loadQuota([...pooledEntries, ...pageItems]).then(() => refetchHistory());
+      void loadQuota([...pooledEntries, ...pageItems].filter(canRead)).then(() => refetchHistory());
     }
   }, [
     disableControls,
     error,
     filesGeneration,
     loading,
+    canRead,
     loadQuota,
     pageItems,
     pooledEntries,
@@ -600,6 +651,7 @@ export function QuotaPage() {
               label: entry.file.email || entry.file.name,
               plan: liveReads.get(historyAuthIndex(entry.file))?.plan ?? null,
               disabled: Boolean(entry.file.disabled),
+              signIn: signIns.get(historyAuthIndex(entry.file)),
               liveError:
                 quota?.status === 'error' ? ((quota as { error?: string }).error ?? '') : '',
             };
@@ -611,6 +663,7 @@ export function QuotaPage() {
               label: account.label || account.authIndex,
               plan: account.plan,
               disabled: account.disabled,
+              signIn: signIns.get(account.authIndex),
             }));
       const windows = isLivePoolProvider(provider) ? [] : providerWindows(poolHistory, provider);
       out[provider] = buildPoolAccountRows(poolHistory, provider, inputs, now, {
@@ -621,7 +674,16 @@ export function QuotaPage() {
       });
     });
     return out;
-  }, [effectiveWeightsFor, entries, liveReads, now, poolHistory, pooledProviders, quotaByType]);
+  }, [
+    effectiveWeightsFor,
+    entries,
+    liveReads,
+    now,
+    poolHistory,
+    pooledProviders,
+    quotaByType,
+    signIns,
+  ]);
 
   const [resetTarget, setResetTarget] = useState<UseResetTarget | null>(null);
   const [redeeming, setRedeeming] = useState<string | null>(null);
@@ -714,6 +776,43 @@ export function QuotaPage() {
       now,
       locale,
     };
+    if (entry && row.signIn) {
+      return (
+        <>
+          <div className={styles.migration}>
+            <span className={styles.migrationText}>
+              {t(
+                row.signIn === 'required'
+                  ? 'quota_accounts.renew_expired'
+                  : 'quota_accounts.renew_soon'
+              )}
+            </span>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!canUseActions}
+              onClick={() =>
+                navigate('/oauth', {
+                  state: {
+                    renewClaude: row.authIndex,
+                    renewLabel: [
+                      showEmails ? entry.file.email : undefined,
+                      row.plan && formatPlanName(row.plan),
+                    ]
+                      .filter(Boolean)
+                      .join(' · '),
+                    sessionGeneration,
+                  },
+                })
+              }
+            >
+              {t('quota_accounts.renew_now')}
+            </Button>
+          </div>
+          {row.signIn === 'soon' && renderAccountDetail(entry, recorded)}
+        </>
+      );
+    }
     // A credential shows what the hub recorded until a live read is taken.
     if (entry) return renderAccountDetail(entry, recorded);
     return <HistoryAccountDetail {...recorded} />;
@@ -998,6 +1097,7 @@ export function QuotaPage() {
           {pooledProviders.map((provider) => {
             const providerEntries = pooledEntries.filter((entry) => entry.type === provider);
             const rows = rowsByProvider[provider] ?? [];
+            const readable = providerEntries.filter(canRead);
             const lastReadAt = historyReady ? latestReadingAt(rows) : null;
             const windows = isLivePoolProvider(provider)
               ? []
@@ -1037,6 +1137,10 @@ export function QuotaPage() {
                 resolvedTheme={resolvedTheme}
                 locale={locale}
                 accountCount={providerEntries.length || rows.length}
+                signInRequired={
+                  rows.some((row) => row.signIn === 'required') &&
+                  rows.every((row) => row.disabled || row.signIn === 'required')
+                }
                 loading={poolLoading}
                 lastReadAt={lastReadAt}
                 stale={isReadingStale(lastReadAt, now, historyIntervalSeconds)}
@@ -1072,10 +1176,8 @@ export function QuotaPage() {
                 }
                 onReadNow={
                   // Only a live-fed card fills from a live read; a recorded one waits for the recorder.
-                  canUseActions &&
-                  providerEntries.length > 0 &&
-                  !recordedProviders.includes(provider)
-                    ? () => void loadQuota(providerEntries).then(() => refetchHistory())
+                  canUseActions && readable.length > 0 && !recordedProviders.includes(provider)
+                    ? () => void loadQuota(readable).then(() => refetchHistory())
                     : undefined
                 }
                 reading={batchLoading}

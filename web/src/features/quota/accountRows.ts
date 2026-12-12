@@ -36,6 +36,7 @@ export interface PoolAccountInput {
   disabled: boolean;
   /** A live read failed for this account (from the quota cache). */
   liveError?: string;
+  signIn?: 'soon' | 'required';
 }
 
 export interface PoolAccountRow extends PoolAccountInput {
@@ -127,7 +128,9 @@ const isTight = (row: PoolAccountRow): boolean =>
  * first, and the reserve may be configured differently.
  */
 export function pickNextAccount(rows: readonly PoolAccountRow[]): string | null {
-  const usable = rows.filter((row) => !row.disabled && !row.exhausted && row.weekly?.resetsAt);
+  const usable = rows.filter(
+    (row) => !row.disabled && row.signIn !== 'required' && !row.exhausted && row.weekly?.resetsAt
+  );
   const roomy = usable.filter((row) => !isTight(row));
   let best: PoolAccountRow | null = null;
   (roomy.length > 0 ? roomy : usable).forEach((row) => {
@@ -170,7 +173,8 @@ export function buildPoolAccountRows(
   const primary = named ? ROW_WINDOW_KEYS.weekly : (options.primary ?? extraKeys[0] ?? null);
 
   const rows: PoolAccountRow[] = accounts.map((account) => {
-    const samples = byAccount.get(account.authIndex) ?? [];
+    // Preserve history on disk, but never present an expired login's old readings as usable.
+    const samples = account.signIn === 'required' ? [] : (byAccount.get(account.authIndex) ?? []);
     const fiveHour = named ? readWindow(samples, ROW_WINDOW_KEYS.fiveHour, now) : null;
     const recorded = historyAccounts.get(account.authIndex);
     const plan = account.plan ?? recorded?.plan ?? null;

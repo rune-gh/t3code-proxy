@@ -77,6 +77,7 @@ export interface QuotaPoolCardProps {
   locale: string;
   /** Number of signed-in accounts for this provider (shown before readings arrive). */
   accountCount: number;
+  signInRequired?: boolean;
   /** First load: history still on its way and no live reading yet. */
   loading?: boolean;
   /** Newest recorded reading; null hides the line (live-only view). */
@@ -607,7 +608,13 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
           />
         ) : !hasData ? (
           <div className={styles.noData}>
-            <span>{onReadNow ? t('quota_pool.no_reading') : t('quota_pool.no_samples')}</span>
+            <span>
+              {props.signInRequired
+                ? t('quota_accounts.pool_sign_in')
+                : onReadNow
+                  ? t('quota_pool.no_reading')
+                  : t('quota_pool.no_samples')}
+            </span>
             {onReadNow && (
               <Button variant="secondary" size="sm" loading={reading} onClick={onReadNow}>
                 {t('quota_pool.read_now')}

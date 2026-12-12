@@ -57,6 +57,7 @@ type oauthSession struct {
 	Metadata        map[string]any
 	SIWC            *siwcBindSession
 	Target          *oauthRecoveryTarget
+	TargetMismatch  string
 	AuthID          string
 	SavedGrantHash  string
 	Saved           bool
@@ -171,6 +172,10 @@ func (s *oauthSessionStore) RegisterPluginWithProxy(state, provider string, meta
 }
 
 func (s *oauthSessionStore) SetError(state, message string) {
+	s.setError(state, message, "")
+}
+
+func (s *oauthSessionStore) setError(state, message, targetMismatch string) {
 	state = strings.TrimSpace(state)
 	message = strings.TrimSpace(message)
 	if state == "" {
@@ -190,6 +195,7 @@ func (s *oauthSessionStore) SetError(state, message string) {
 		return
 	}
 	session.Status = redactSessionProxyInString(message, session.ProxyURL)
+	session.TargetMismatch = targetMismatch
 	session.ProxyURL = ""
 	session.SIWCCommitting = false
 	session.ExpiresAt = now.Add(s.ttl)

@@ -6,6 +6,7 @@ import { getErrorMessage, isRecord } from '@/utils/helpers';
 import { notifyAuthFilesChanged } from '@/features/authFiles/authFilesEvents';
 import { createOAuthAttempts, type OAuthAttempt } from '../oauthAttempts';
 import { validateDevinCallback } from '../devinOAuth';
+import { claudeCallbackMatches } from '../claudeRecovery';
 import { resolveCallbackUrl } from '../callbackUrl';
 import { isInvalidProxyUrlError, planLoginProxy } from '../loginProxy';
 import {
@@ -21,6 +22,7 @@ export interface ProviderFlowState {
   status?: 'waiting' | 'success' | 'error';
   error?: string;
   polling?: boolean;
+  awaitingActivation?: boolean;
   cancelling?: boolean;
   cancelError?: string;
   callbackUrl?: string;
@@ -164,6 +166,7 @@ export function useOAuthFlows({ providerCards, isFocused }: UseOAuthFlowsOptions
       url: undefined,
       state: undefined,
       status: 'success',
+      awaitingActivation: false,
       error: undefined,
       polling: false,
       cancelling: false,
@@ -186,11 +189,22 @@ export function useOAuthFlows({ providerCards, isFocused }: UseOAuthFlowsOptions
       () => oauthApi.getAuthStatus(state, attempt.signal),
       (res) => {
         if (res.status === 'ok') {
+          // A completed exchange may precede adoption by the running hub.
+          if (provider === 'anthropic' && res.saved && res.adopted === false) {
+            updateProviderState(provider, {
+              awaitingActivation: true,
+              url: undefined,
+              callbackUrl: '',
+              callbackSubmitting: false,
+            });
+            return true;
+          }
           completeProviderAuth(provider);
           notify(provider, providerText(provider, 'oauth_status_success'), 'success');
         } else if (res.status === 'error') {
-          if (provider === 'devin') {
-            // Expired, denied and cancelled states cannot accept another callback.
+          if (provider === 'devin' || provider === 'anthropic') {
+            // A terminal provider result consumes the login. Network failures
+            // below leave the active attempt available for manual submission.
             attempt.invalidate();
             updateProviderState(provider, {
               url: undefined,
@@ -202,10 +216,20 @@ export function useOAuthFlows({ providerCards, isFocused }: UseOAuthFlowsOptions
               callbackValidation: undefined,
             });
           }
-          updateProviderState(provider, { status: 'error', error: res.error, polling: false });
+          const error =
+            provider === 'anthropic' && res.target_mismatch
+              ? t(
+                  res.target_mismatch === 'organization'
+                    ? 'auth_login.claude_wrong_workspace'
+                    : res.target_mismatch === 'incomplete'
+                      ? 'auth_login.claude_incomplete_identity'
+                      : 'auth_login.claude_wrong_account'
+                )
+              : res.error;
+          updateProviderState(provider, { status: 'error', error, polling: false });
           notify(
             provider,
-            `${providerText(provider, 'oauth_status_error')} ${res.error || ''}`,
+            `${providerText(provider, 'oauth_status_error')} ${error || ''}`,
             'error'
           );
         }
@@ -261,13 +285,14 @@ export function useOAuthFlows({ providerCards, isFocused }: UseOAuthFlowsOptions
     startPolling(provider, state, attempt);
   };
 
-  const startAuth = async (provider: string) => {
+  const startAuth = async (provider: string, authIndex?: string) => {
     // A network error can stop polling while the server is still waiting. Require
     // explicit cancellation before replacing that Devin session.
     if (provider === 'devin' && states[provider]?.state) return;
     const attempt = attempts.current.begin(provider);
     const proxyPlan = planLoginProxy(loginProxy);
     const resetFields: Partial<ProviderFlowState> = {
+      awaitingActivation: false,
       url: undefined,
       userCode: undefined,
       state: undefined,
@@ -303,7 +328,11 @@ export function useOAuthFlows({ providerCards, isFocused }: UseOAuthFlowsOptions
       const res = await oauthApi.startAuth(
         provider,
         attempt.signal,
-        proxyPlan.kind === 'proxy' ? { proxyUrl: proxyPlan.url } : undefined
+        proxyPlan.kind === 'proxy'
+          ? { proxyUrl: proxyPlan.url, authIndex }
+          : authIndex
+            ? { authIndex }
+            : undefined
       );
       if (!attempt.isCurrent()) return;
       if (!res.state) {
@@ -369,6 +398,14 @@ export function useOAuthFlows({ providerCards, isFocused }: UseOAuthFlowsOptions
       );
       return;
     }
+    if (provider === 'anthropic') {
+      if (states[provider]?.callbackSubmitting || states[provider]?.callbackStatus === 'success')
+        return;
+      if (!claudeCallbackMatches(callbackInput, states[provider]?.state)) {
+        rejectInput('auth_login.claude_stale_callback');
+        return;
+      }
+    }
     if (provider === 'devin') {
       const callbackError = validateDevinCallback(callbackInput, states[provider]?.state);
       if (callbackError) {
@@ -392,7 +429,11 @@ export function useOAuthFlows({ providerCards, isFocused }: UseOAuthFlowsOptions
     try {
       await oauthApi.submitCallback(provider, redirectUrl, attempt.signal);
       if (!attempt.isCurrent()) return;
-      updateProviderState(provider, { callbackSubmitting: false, callbackStatus: 'success' });
+      updateProviderState(provider, {
+        callbackSubmitting: false,
+        callbackStatus: 'success',
+        ...(provider === 'anthropic' ? { callbackUrl: '' } : {}),
+      });
       notify(provider, t('auth_login.oauth_callback_success'), 'success');
       // The backend only accepts callbacks for pending logins. If a failed status
       // request stopped polling, resume it so the card can report the outcome.

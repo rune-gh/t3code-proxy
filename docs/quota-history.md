@@ -72,9 +72,15 @@ must not be inside the auth directory; the recorder refuses such a path.
 Enabling quota history means the hub polls each selected provider's usage endpoint on the
 configured interval. Disabled accounts are included in the account list and skipped during polling.
 One account's reading is given at most 45 seconds; an account that does not answer in time is
-recorded as an error for that round and the next account is read. A reading never refreshes an
-OAuth token itself: an xAI or Antigravity account whose token is due for refresh is recorded as
-`token refresh due` for that round and read again after the hub's own refresh has renewed it.
+recorded as an error for that round and the next account is read. An xAI or Antigravity account
+due for renewal reports `token refresh due` until the hub renews it.
+
+When Claude reports an expired access token on a usage or profile read, the hub can renew it
+through the same credential manager that handles model requests and retry the read once.
+If Anthropic rejects the refresh grant, Overview shows **Sign in soon** while the existing
+access token works. Once access expires, the recorder skips upstream reads and the account
+stops contributing to available capacity. Expand its row and select **Sign in again** with
+the same Claude account on this hub. The next successful reading restores the quota display.
 
 When a provider leaves `providers`, or the recorder is turned off, the readings it took for those
 accounts are dropped from routing straight away.
