@@ -94,8 +94,9 @@ type Account struct {
 	Label     string `json:"label"`
 	Plan      string `json:"plan"`
 	// Weight is the plan capacity routing uses for this account (1 = base plan).
-	Weight   float64 `json:"weight"`
-	Disabled bool    `json:"disabled"`
+	Weight       float64 `json:"weight"`
+	Disabled     bool    `json:"disabled"`
+	RenewalState string  `json:"renewal_state,omitempty"`
 }
 
 // History is the GET /quota-history response.
@@ -426,6 +427,10 @@ func (r *Recorder) sample(ctx context.Context, auth *coreauth.Auth) record {
 	ctx, cancel := context.WithTimeout(ctx, sampleTimeout)
 	defer cancel()
 	rec := record{Sample: Sample{T: r.now().UnixMilli(), AuthIndex: auth.Index, Windows: map[string]Window{}}}
+	if providerOf(auth) == "claude" && auth.RenewalStateAt(r.now()) == coreauth.RenewalStateExpiredSignInRequired {
+		rec.Error = "sign in required"
+		return rec
+	}
 	poll := providerPollers[providerOf(auth)]
 	if poll == nil {
 		poll = (*Recorder).fetchPlugin
@@ -776,13 +781,18 @@ func (r *Recorder) accounts() []Account {
 		if providerOf(auth) != "mistral" {
 			weight = coreauth.PlanWeight(providerOf(auth), plan)
 		}
+		var renewalState string
+		if providerOf(auth) == "claude" {
+			renewalState = auth.RenewalStateAt(r.now())
+		}
 		out = append(out, Account{
-			AuthIndex: auth.Index,
-			Provider:  providerOf(auth),
-			Label:     r.label(auth),
-			Plan:      plan,
-			Weight:    weight,
-			Disabled:  isDisabled(auth),
+			RenewalState: renewalState,
+			AuthIndex:    auth.Index,
+			Provider:     providerOf(auth),
+			Label:        r.label(auth),
+			Plan:         plan,
+			Weight:       weight,
+			Disabled:     isDisabled(auth),
 		})
 	}
 	return out

@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Badge } from '@/components/ui/Badge';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Section } from '@/components/ui/Section';
-import { useAuthStore, useThemeStore } from '@/stores';
+import { useAuthStore, useQuotaStore, useThemeStore } from '@/stores';
 import iconVertex from '@/assets/icons/vertex.svg';
 import iconCodex from '@/assets/icons/codex.svg';
 import { LoginProxyField } from './components/LoginProxyField';
@@ -53,9 +53,24 @@ export function OAuthPage() {
   const primaryCards = providerCards.filter((card) => PRIMARY_PROVIDER_IDS.has(card.id));
   const moreCards = providerCards.filter((card) => !PRIMARY_PROVIDER_IDS.has(card.id));
 
-  const focusedRef = useRef<string | null>(null);
-  const [dialog, setDialog] = useState<DialogTarget | null>(null);
-  const [dialogOpen, setDialogOpen] = useState(false);
+  // An explicit Overview action opens the existing dialog. Only the user's
+  // sign-in click begins OAuth, bound to this hub and account.
+  const { state } = useLocation();
+  const generation = useQuotaStore((store) => store.cacheGeneration);
+  const [target, setTarget] = useState(() =>
+    typeof state?.renewClaude === 'string' && state.sessionGeneration === generation
+      ? {
+          authIndex: state.renewClaude as string,
+          generation,
+          label: typeof state.renewLabel === 'string' ? state.renewLabel : '',
+        }
+      : null
+  );
+  const focusedRef = useRef<string | null>(target ? 'anthropic' : null);
+  const [dialog, setDialog] = useState<DialogTarget | null>(
+    target ? { kind: 'oauth', id: 'anthropic' } : null
+  );
+  const [dialogOpen, setDialogOpen] = useState(Boolean(target));
   const [siwcOpen, setSiwcOpen] = useState(false);
   // A new key on every open remounts it (fresh selection and session); it stays mounted after
   // closing so the exit animation can finish.
@@ -115,7 +130,10 @@ export function OAuthPage() {
     setDialog({ kind: 'oauth', id: card.id });
     setDialogOpen(true);
     // An existing in-progress/failed/just-succeeded attempt is only reopened; otherwise start login now.
-    if (!flows.states[card.id]?.status) void flows.startAuth(card.id);
+    if (!flows.states[card.id]?.status) {
+      if (card.id === 'anthropic') clearTarget();
+      void flows.startAuth(card.id);
+    }
   };
 
   const openVertex = () => {
@@ -124,8 +142,19 @@ export function OAuthPage() {
     setDialogOpen(true);
   };
 
+  const clearTarget = () => {
+    if (target) {
+      setTarget(null);
+      navigate('/oauth', { replace: true, state: null });
+    }
+  };
+
   const closeDialog = () => {
-    if (dialog?.kind === 'oauth') flows.dismissSuccess(dialog.id);
+    if (dialog?.kind === 'oauth') {
+      const status = flows.states[dialog.id]?.status;
+      if (dialog.id === 'anthropic' && (!status || status === 'success')) clearTarget();
+      flows.dismissSuccess(dialog.id);
+    }
     if (dialog?.kind === 'vertex' && vertexImport.vertex.result) vertexImport.resetForAnother();
     focusedRef.current = null;
     setDialogOpen(false);
@@ -224,7 +253,24 @@ export function OAuthPage() {
           state={flows.states[dialogCard.id] ?? {}}
           text={(suffix) => flows.providerText(dialogCard.id, suffix)}
           supportsCallback={supportsManualCallback(dialogCard)}
-          onStart={() => void flows.startAuth(dialogCard.id)}
+          recovery={
+            dialogCard.id === 'anthropic' && target?.generation === generation
+              ? {
+                  label: target.label,
+                  startSeparate: () => {
+                    clearTarget();
+                    void flows.startAuth('anthropic');
+                  },
+                }
+              : undefined
+          }
+          onStart={() => {
+            const another = flows.states[dialogCard.id]?.status === 'success';
+            if (another && dialogCard.id === 'anthropic') clearTarget();
+            const renew =
+              dialogCard.id === 'anthropic' && !another && target?.generation === generation;
+            void flows.startAuth(dialogCard.id, renew ? target.authIndex : undefined);
+          }}
           onCancel={() => void flows.cancelAuth(dialogCard.id)}
           onCallbackChange={(value) => flows.setCallbackInput(dialogCard.id, value)}
           onCallbackSubmit={() => void flows.submitCallback(dialogCard.id)}

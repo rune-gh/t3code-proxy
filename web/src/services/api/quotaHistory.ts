@@ -44,6 +44,7 @@ export interface QuotaHistoryAccount {
   label: string;
   plan: string | null;
   disabled: boolean;
+  renewalState?: string;
   /**
    * The account's effective plan weight as the hub routes with it (1 = one
    * base-plan account). Absent on hubs that predate server-side plan weights.
@@ -131,6 +132,7 @@ export const normalizeQuotaHistory = (payload: unknown, receivedAt = Date.now())
         label: text(account.label),
         plan: text(account.plan) || null,
         disabled: account.disabled === true,
+        ...(typeof account.renewal_state === 'string' ? { renewalState: account.renewal_state } : {}),
         weight: weight !== null && weight > 0 ? weight : null,
       };
     })

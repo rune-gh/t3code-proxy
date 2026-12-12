@@ -303,3 +303,18 @@ func TestSettingsFromConfig(t *testing.T) {
 		t.Fatalf("sibling dir rejected: %v", errSettings)
 	}
 }
+func TestClaudeQuotaStopsOnlyAfterAccessExpires(t *testing.T) {
+	up := &fakeUpstream{}
+	r := newTestRecorder(t, up)
+	auth := testAuths()[0]
+	auth.RequiresSignIn = true
+	auth.Metadata["expired"] = r.now().Add(time.Hour).Format(time.RFC3339)
+	if got := r.sample(t.Context(), auth); got.Error != "" || len(got.Windows) == 0 {
+		t.Fatalf("working access token should remain usable: %q", got.Error)
+	}
+	n := len(up.requests)
+	auth.Metadata["expired"] = r.now().Add(-time.Hour).Format(time.RFC3339)
+	if got := r.sample(t.Context(), auth); got.Error != "sign in required" || len(up.requests) != n {
+		t.Fatalf("terminal grant: error=%q, upstream requests=%d", got.Error, len(up.requests)-n)
+	}
+}

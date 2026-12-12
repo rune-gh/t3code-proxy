@@ -120,9 +120,7 @@ func (h *Handler) quotaHistoryRequest(ctx context.Context, auth *coreauth.Auth, 
 	for _, value := range header {
 		needsToken = needsToken || strings.Contains(value, "$TOKEN$")
 	}
-	// The hub's refresh loop renews OAuth tokens. A usage read never starts a
-	// second refresh of the same token, which could invalidate a single-use
-	// refresh token; it reports the account as due and reads it next round.
+	// Leave providers without coordinated on-demand renewal to the refresh loop.
 	if needsToken && quotaHistoryTokenRefreshDue(auth) {
 		return 0, nil, errors.New("token refresh due")
 	}
@@ -164,7 +162,7 @@ func (h *Handler) quotaHistoryRequest(ctx context.Context, auth *coreauth.Auth, 
 		req.Header.Set(key, strings.ReplaceAll(value, "$TOKEN$", token))
 	}
 	client := &http.Client{Transport: h.apiCallTransport(auth, "")}
-	resp, errDo := client.Do(req)
+	resp, errDo := h.doManagementRequest(client, req, auth, token)
 	if errDo != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return 0, nil, ctxErr
@@ -250,6 +248,11 @@ func (h *Handler) GetQuotaHistory(c *gin.Context) {
 		log.WithError(errHistory).Warn("quota-history: query failed")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to read quota history"})
 		return
+	}
+	if !c.GetBool(ConfigV8ContextKey) {
+		for i := range history.Accounts {
+			history.Accounts[i].RenewalState = ""
+		}
 	}
 	c.JSON(http.StatusOK, history)
 }

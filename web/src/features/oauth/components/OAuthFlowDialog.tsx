@@ -42,6 +42,7 @@ export interface OAuthFlowDialogProps {
   /** Provider-specific copy: `auth_login.<id>_<suffix>` or the plugin template. */
   text: (suffix: string) => string;
   supportsCallback: boolean;
+  recovery?: { label: string; startSeparate: () => void };
   onStart: () => void;
   onCancel: () => void;
   onCallbackChange: (value: string) => void;
@@ -52,8 +53,10 @@ export interface OAuthFlowDialogProps {
 
 /** Add account, step two: what happens during sign-in, the link or code, and live status. */
 export function OAuthFlowDialog(props: OAuthFlowDialogProps) {
+  const { t } = useTranslation();
   const { open, heading, state, onClose } = props;
   const view = resolveFlowView(state);
+  const activating = state.status === 'waiting' && state.awaitingActivation;
 
   return (
     <Modal
@@ -62,9 +65,17 @@ export function OAuthFlowDialog(props: OAuthFlowDialogProps) {
       width={520}
       className={styles.dialog}
       title={<DialogTitle {...heading} />}
-      footer={view === 'flow' ? <FlowStatusBar {...props} /> : undefined}
+      footer={!activating && view === 'flow' ? <FlowStatusBar {...props} /> : undefined}
     >
-      {view === 'success' ? <SuccessView {...props} /> : <FlowBody {...props} view={view} />}
+      {activating ? (
+        <p role="status" className={styles.hint}>
+          {t('auth_login.claude_activating')}
+        </p>
+      ) : view === 'success' ? (
+        <SuccessView {...props} />
+      ) : (
+        <FlowBody {...props} view={view} />
+      )}
     </Modal>
   );
 }
@@ -73,7 +84,8 @@ function Explanation({
   text,
   flow,
   supportsCallback,
-}: Pick<OAuthFlowDialogProps, 'text' | 'flow' | 'supportsCallback'>) {
+  recovery,
+}: Pick<OAuthFlowDialogProps, 'text' | 'flow' | 'supportsCallback' | 'recovery'>) {
   const { t } = useTranslation();
   const how =
     flow === 'device'
@@ -83,8 +95,19 @@ function Explanation({
         : null;
   return (
     <div className={styles.explain}>
-      <p className={styles.hint}>{text('oauth_hint')}</p>
-      {how && <p className={styles.how}>{how}</p>}
+      {recovery ? (
+        <>
+          <p className={styles.hint}>
+            {t('auth_login.claude_renew')} <strong>{recovery.label}</strong>
+          </p>
+          <p className={styles.how}>{t('auth_login.claude_renew_hint')}</p>
+        </>
+      ) : (
+        <>
+          <p className={styles.hint}>{text('oauth_hint')}</p>
+          {how && <p className={styles.how}>{how}</p>}
+        </>
+      )}
     </div>
   );
 }
@@ -107,6 +130,11 @@ function FlowBody(props: OAuthFlowDialogProps & { view: Exclude<FlowView, 'succe
           <Button variant="primary" onClick={onStart}>
             {view === 'failed' ? t('auth_login.restart_login') : text('oauth_button')}
           </Button>
+          {props.recovery && view === 'failed' && (
+            <Button variant="ghost" onClick={props.recovery.startSeparate}>
+              {t('auth_login.claude_separate')}
+            </Button>
+          )}
         </div>
       </div>
     );
@@ -230,7 +258,11 @@ function CallbackStep({
   const feedbackId = useId();
   const isXai = providerId === 'xai';
   const isDevin = providerId === 'devin';
-  const disabled = !state.url || (isDevin && (state.cancelling || state.status !== 'waiting'));
+  const disabled =
+    !state.url ||
+    (providerId === 'anthropic' &&
+      (state.callbackSubmitting || state.callbackStatus === 'success')) ||
+    (isDevin && (state.cancelling || state.status !== 'waiting'));
   const hintKey = isXai
     ? 'auth_login.xai_callback_hint'
     : isDevin

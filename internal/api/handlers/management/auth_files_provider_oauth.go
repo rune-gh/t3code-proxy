@@ -480,6 +480,13 @@ func applyOAuthRecoveryTargetToRecord(target oauthRecoveryTarget, record *coreau
 	gotOrgID := authIdentityOrganizationID(record)
 	candidateFileName := firstNonEmpty(strings.TrimSpace(record.FileName), strings.TrimSpace(record.ID))
 
+	// Claude can change the email shown for an existing subscription. Only
+	// trust that change when both stable identifiers are present and match.
+	if strings.EqualFold(target.Provider, "claude") && strings.EqualFold(record.Provider, "claude") &&
+		gotEmail != "" && gotAccountID != "" && gotOrgID != "" &&
+		strings.EqualFold(gotAccountID, target.AccountID) && strings.EqualFold(gotOrgID, target.OrganizationID) {
+		target.Email = gotEmail
+	}
 	if !matchesOAuthRecoveryTargetWithOrg(target, gotEmail, gotAccountID, gotOrgID, candidateFileName) {
 		return false
 	}
@@ -533,6 +540,25 @@ func applyOAuthRecoveryTargetToRecord(target oauthRecoveryTarget, record *coreau
 	return true
 }
 
+// Return a bounded reason without exposing the sign-in identity or provider response.
+func claudeTargetMismatch(target oauthRecoveryTarget, record *coreauth.Auth) string {
+	if !strings.EqualFold(record.Provider, "claude") {
+		return ""
+	}
+	email, account := authIdentityEmailAndAccountID(record)
+	org := authIdentityOrganizationID(record)
+	switch {
+	case target.AccountID != "" && account == "", target.OrganizationID != "" && org == "", target.Email != "" && email == "":
+		return "incomplete"
+	case target.AccountID != "" && !strings.EqualFold(account, target.AccountID):
+		return "account"
+	case target.OrganizationID != "" && !strings.EqualFold(org, target.OrganizationID):
+		return "organization"
+	default:
+		return "account"
+	}
+}
+
 func (h *Handler) commitAndCompleteBuiltinOAuthSession(ctx context.Context, state, sessionProvider, sessionProxyURL string, record *coreauth.Auth, failSaveMessage string, alwaysTrackOutcome bool) (string, bool) {
 	if record == nil {
 		SetOAuthSessionError(state, failSaveMessage)
@@ -548,8 +574,9 @@ func (h *Handler) commitAndCompleteBuiltinOAuthSession(ctx context.Context, stat
 			return "", false
 		}
 		if !applyOAuthRecoveryTargetToRecord(target, record) {
-			SetOAuthSessionError(state, "Authenticated account does not match target credential")
-			log.Warnf("%s OAuth recovery rejected for %s: authenticated account does not match target credential", record.Provider, target.AuthID)
+			reason := claudeTargetMismatch(target, record)
+			oauthSessions.setError(state, "Authenticated account does not match target credential", reason)
+			log.WithFields(log.Fields{"provider": record.Provider, "reason": reason}).Warn("OAuth recovery rejected: identity mismatch")
 			return "", false
 		}
 		ctx = withTargetedOAuthSave(ctx)
@@ -1337,7 +1364,11 @@ func (h *Handler) GetAuthStatus(c *gin.Context) {
 		return
 	}
 	if session.Status != "" {
-		c.JSON(http.StatusOK, gin.H{"status": "error", "error": session.Status})
+		response := gin.H{"status": "error", "error": session.Status}
+		if c.GetBool(ConfigV8ContextKey) && session.TargetMismatch != "" {
+			response["target_mismatch"] = session.TargetMismatch
+		}
+		c.JSON(http.StatusOK, response)
 		return
 	}
 	if session.Committing || session.SIWCCommitting {

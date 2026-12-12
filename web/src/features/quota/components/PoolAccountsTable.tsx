@@ -161,10 +161,13 @@ export function PoolAccountsTable({
   };
   const generic = windowColumns !== undefined;
   // Capacity in pool percent, against the heaviest enabled account (as the pool headline counts).
-  const heaviest = Math.max(0, ...rows.filter((row) => !row.disabled).map((row) => row.weight));
+  const heaviest = Math.max(
+    0,
+    ...rows.filter((row) => !row.disabled && row.signIn !== 'required').map((row) => row.weight)
+  );
   const capacityOf = (row: PoolAccountRow) => (heaviest > 0 ? (100 * row.weight) / heaviest : 100);
   // "Next" only means something when there is another account to pick instead.
-  const showNext = rows.filter((row) => !row.disabled).length > 1;
+  const showNext = rows.filter((row) => !row.disabled && row.signIn !== 'required').length > 1;
   // Claude and Codex (and a provider with no reset windows): one "Next reset" column on `weekly`.
   const resets =
     generic && resetColumns?.length
@@ -323,10 +326,19 @@ export function PoolAccountsTable({
                       <Badge tone="neutral" outline>
                         {t('quota_accounts.badge_disabled')}
                       </Badge>
+                    ) : row.signIn ? (
+                      <Badge tone={row.signIn === 'required' ? 'destructive' : 'warning'}>
+                        {t(
+                          row.signIn === 'required'
+                            ? 'quota_accounts.sign_in'
+                            : 'quota_accounts.sign_in_soon'
+                        )}
+                      </Badge>
                     ) : row.exhausted ? (
                       <Badge tone="warning">{t('quota_accounts.badge_exhausted')}</Badge>
                     ) : null}
-                    {row.error &&
+                    {row.signIn !== 'required' &&
+                      row.error &&
                       (needsVerification(row.error) ? (
                         <Badge tone="destructive" title={t('quota_accounts.verify_hint')}>
                           {t('quota_accounts.badge_verify')}
@@ -344,7 +356,9 @@ export function PoolAccountsTable({
                   className={styles.weight}
                   title={t('quota_accounts.capacity_weight', { weight: formatWeight(row.weight) })}
                 >
-                  {row.disabled ? '—' : formatCapacity(capacityOf(row))}
+                  {row.disabled || row.signIn === 'required'
+                    ? '—'
+                    : formatCapacity(capacityOf(row))}
                 </TableCell>
                 {generic ? (
                   windowColumns.map((column) => (

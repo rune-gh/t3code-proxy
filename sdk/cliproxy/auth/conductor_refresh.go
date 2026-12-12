@@ -1420,6 +1420,12 @@ func (m *Manager) refreshAuthForRequestAtEpoch(ctx context.Context, id, failedAc
 		if !authMatchesTokenPartition(auth, failedAccessToken) && (authAccessToken(auth) != "" || authOuterAccessToken(auth) != "") {
 			return auth.Clone(), nil
 		}
+		// Claude usage and profile reads can reject the same token concurrently.
+		// Recheck a failed renewal's backoff under the per-credential refresh lock.
+		if !forceRefresh && strings.EqualFold(auth.Provider, "claude") && auth.RefreshError != nil &&
+			!auth.RequiresSignIn && auth.NextRefreshAfter.After(time.Now()) {
+			return nil, auth.RefreshError
+		}
 	}
 
 	// Do not repeatedly submit an unchanged refresh grant already known to be terminally rejected.
