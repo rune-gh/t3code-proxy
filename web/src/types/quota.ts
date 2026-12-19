@@ -468,6 +468,8 @@ export interface XaiBillingConfig {
   current_period?: XaiBillingPeriod | null;
   creditUsagePercent?: number | string | null;
   credit_usage_percent?: number | string | null;
+  isUnifiedBillingUser?: boolean | null;
+  is_unified_billing_user?: boolean | null;
   productUsage?: XaiBillingProductUsage[] | null;
   product_usage?: XaiBillingProductUsage[] | null;
   monthlyLimit?: XaiBillingCent | number | string | null;

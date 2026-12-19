@@ -121,6 +121,9 @@ array index. Kimi limit keys use the name/title/scope when available, then the e
 then the array index. Duplicate keys gain an index suffix. These index fallbacks follow the
 provider's response order. Unknown usage percentages produce no window, and an unknown period
 is stored as `0` with an absent reset stored as `null`.
+xAI serializes proto3 JSON, which omits `creditUsagePercent` at 0%; the recorder stores `0`
+only when the field is absent on a dated weekly or monthly period with an empty `productUsage`,
+while an explicit `null`, an invalid value or a partial product breakdown stays unknown.
 
 Soonest-reset-first routing uses the longest renewing window governing the requested model.
 Model-scoped windows take precedence over account-wide windows of equal length. Accounts whose

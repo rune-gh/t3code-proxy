@@ -118,14 +118,25 @@ func parseXAIUsage(body []byte) (map[string]Window, error) {
 	}
 	windows := make(map[string]Window)
 	current := firstExisting(config.Get("currentPeriod"), config.Get("current_period"))
-	if used, ok := number(firstExisting(config.Get("creditUsagePercent"), config.Get("credit_usage_percent"))); ok {
-		key := "weekly"
-		if strings.Contains(strings.ToLower(current.Get("type").String()), "monthly") {
-			key = "monthly"
+	periodType := strings.ToLower(current.Get("type").String())
+	key := "weekly"
+	if strings.Contains(periodType, "monthly") {
+		key = "monthly"
+	}
+	start := firstExisting(current.Get("start"), config.Get("billingPeriodStart"), config.Get("billing_period_start"))
+	end := firstExisting(current.Get("end"), config.Get("billingPeriodEnd"), config.Get("billing_period_end"))
+	percent, snake := config.Get("creditUsagePercent"), config.Get("credit_usage_percent")
+	if percent.Exists() || snake.Exists() {
+		if used, ok := number(firstExisting(percent, snake)); ok {
+			windows[key] = datedWindow(used, start, end)
 		}
-		start := firstExisting(current.Get("start"), config.Get("billingPeriodStart"), config.Get("billing_period_start"))
-		end := firstExisting(current.Get("end"), config.Get("billingPeriodEnd"), config.Get("billing_period_end"))
-		windows[key] = datedWindow(used, start, end)
+	} else if omittedZero := datedWindow(0, start, end); current.IsObject() &&
+		(strings.Contains(periodType, "weekly") || strings.Contains(periodType, "monthly")) &&
+		len(firstExisting(config.Get("productUsage"), config.Get("product_usage")).Array()) == 0 &&
+		omittedZero.ResetsAt != nil && omittedZero.PeriodHours > 0 {
+		// proto3 JSON omits a zero creditUsagePercent; on a dated period with no
+		// product breakdown the omission means nothing has been used yet.
+		windows[key] = omittedZero
 	}
 	limit := firstExisting(config.Get("monthlyLimit"), config.Get("monthly_limit"))
 	if limit.IsObject() {
