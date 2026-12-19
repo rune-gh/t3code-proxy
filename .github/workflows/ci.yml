@@ -57,6 +57,8 @@ jobs:
         run: for f in scripts/*.sh; do sh -n "$f"; done
       - name: shellcheck
         run: shellcheck scripts/*.sh docker-build.sh
+      - name: node --check
+        run: for f in scripts/*.mjs; do node --check "$f"; done
       - name: PowerShell syntax
         shell: pwsh
         run: |
