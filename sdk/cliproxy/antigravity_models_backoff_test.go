@@ -39,7 +39,7 @@ func TestAntigravityFailureBackoffWindowsAndCap(t *testing.T) {
 				t.Fatal("expired retry deadline discarded failure history")
 			}
 			// Truly inactive account/token histories can start over after retention.
-			state = nextAntigravityFailure(state, state.lastFailure.Add(2*antigravityCapabilityCacheTTL+time.Nanosecond), sample.random)
+			state = nextAntigravityFailure(state, state.lastFailure.Add(antigravityRetentionWindow+time.Nanosecond), sample.random)
 			if state.failures != 1 {
 				t.Fatal("inactive failure history did not reset")
 			}
@@ -81,7 +81,7 @@ func TestAntigravityFailureBackoffIntegration(t *testing.T) {
 	}
 	antigravityCapabilityMu.Lock()
 	antigravityAuthFailureCache["inactive-token"] = antigravityFailureState{
-		failures: 5, lastFailure: now.Add(-2*antigravityCapabilityCacheTTL - time.Nanosecond),
+		failures: 5, lastFailure: now.Add(-antigravityRetentionWindow - time.Nanosecond),
 	}
 	antigravityCapabilityMu.Unlock()
 	for i := range 8 {
@@ -119,7 +119,7 @@ func TestAntigravityFailureBackoffIntegration(t *testing.T) {
 		t.Fatal("successful retry did not restore models")
 	}
 	status.Store(503)
-	now = now.Add(antigravityCapabilityCacheTTL)
+	now = now.Add(antigravityCapabilityCacheTTL * 6 / 5)
 	svc.refreshAntigravityModels(t.Context())
 	svc.WaitAntigravityProbes()
 	if state := readFailure(); state.failures != 1 {

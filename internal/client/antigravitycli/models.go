@@ -3,9 +3,11 @@ package antigravitycli
 import (
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/rune-oai/t3code-proxy/internal/registry"
 	"github.com/rune-oai/t3code-proxy/internal/thinking"
+	log "github.com/sirupsen/logrus"
 )
 
 // maxCatalogEntries is the maximum number of `/v1beta/models` entries that the
@@ -260,7 +262,55 @@ func buildModelsWithCap(infos []*registry.ModelInfo, maxEntries int) []map[strin
 		result = append(result, group.entries...)
 	}
 	result = append(result, flatEntries...)
+	if maxEntries > 0 {
+		warnCapDrops(groups, result, maxEntries)
+	}
 	return result
+}
+
+var capDropsWarned struct {
+	sync.Mutex
+	seen map[string]struct{}
+}
+
+// warnCapDrops logs, once per distinct set, the effort levels the entry cap
+// left out and the entries past the cap that agy discards, so a model or level
+// missing from the agy picker has a cause in the log.
+func warnCapDrops(groups []*modelGroup, result []map[string]any, maxEntries int) {
+	var dropped []string
+	for _, group := range groups {
+		if len(group.availableLevels) < 2 {
+			continue
+		}
+		kept := make(map[string]struct{}, len(group.levels))
+		for _, level := range group.levels {
+			kept[level] = struct{}{}
+		}
+		for _, level := range group.availableLevels {
+			if _, ok := kept[level]; !ok {
+				dropped = append(dropped, group.primary.baseID+"("+level+")")
+			}
+		}
+	}
+	for _, entry := range result[min(len(result), maxEntries):] {
+		name, _ := entry["name"].(string)
+		dropped = append(dropped, strings.TrimPrefix(name, "models/"))
+	}
+	if len(dropped) == 0 {
+		return
+	}
+	sort.Strings(dropped)
+	key := strings.Join(dropped, ",")
+	capDropsWarned.Lock()
+	defer capDropsWarned.Unlock()
+	if _, ok := capDropsWarned.seen[key]; ok {
+		return
+	}
+	if capDropsWarned.seen == nil {
+		capDropsWarned.seen = make(map[string]struct{})
+	}
+	capDropsWarned.seen[key] = struct{}{}
+	log.WithFields(log.Fields{"limit": maxEntries, "dropped": key}).Warn("antigravity cli models: the entry cap left out these models or effort levels")
 }
 
 // FindModel looks up one model by action name (with or without the "models/"

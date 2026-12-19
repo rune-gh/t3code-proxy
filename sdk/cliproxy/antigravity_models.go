@@ -24,10 +24,15 @@ const (
 	antigravityModelBaseURLDaily     = sdkauth.AntigravityModelBaseURLDaily
 	antigravityModelsPath            = sdkauth.AntigravityModelsPath
 	antigravityPersistedHintsMetaKey = sdkauth.AntigravityPersistedHintsMetaKey
-	antigravityCapabilityCacheTTL    = registry.ModelsRefreshInterval
-	antigravityCapabilityRetryBase   = time.Minute
-	antigravityCapabilityRetryMax    = 30 * time.Minute
-	antigravityRefreshScanInterval   = time.Minute
+	// antigravityCapabilityCacheTTL is how long an account's model list is
+	// trusted before it is read again; each read spreads it by ±20%.
+	antigravityCapabilityCacheTTL = 30 * time.Minute
+	// antigravityRetentionWindow keeps failure histories and inactive catalogs.
+	// It is separate from the refresh TTL so retry backoff keeps its memory.
+	antigravityRetentionWindow     = 6 * time.Hour
+	antigravityCapabilityRetryBase = time.Minute
+	antigravityCapabilityRetryMax  = 30 * time.Minute
+	antigravityRefreshScanInterval = time.Minute
 )
 
 type antigravityProbeStatus = sdkauth.AntigravityProbeStatus
@@ -59,7 +64,7 @@ type antigravityFailureState struct {
 }
 
 func nextAntigravityFailure(previous antigravityFailureState, now time.Time, randomInt64N func(int64) int64) antigravityFailureState {
-	if now.Sub(previous.lastFailure) > 2*antigravityCapabilityCacheTTL {
+	if now.Sub(previous.lastFailure) > antigravityRetentionWindow {
 		previous.failures = 0
 	}
 	// Five failures reach the capped window: 2, 4, 8, 16, 30 minutes.
@@ -71,8 +76,16 @@ func nextAntigravityFailure(previous antigravityFailureState, now time.Time, ran
 	return antigravityFailureState{failures: failures, lastFailure: now, nextRetry: now.Add(delay)}
 }
 
+// antigravityCapabilityExpiry returns when a catalog read at now goes stale:
+// the TTL spread by ±20%, so accounts do not refresh in lockstep.
+func antigravityCapabilityExpiry(now time.Time) time.Time {
+	spread := int64(antigravityCapabilityCacheTTL * 2 / 5)
+	return now.Add(antigravityCapabilityCacheTTL*4/5 + time.Duration(antigravityTTLRandom(spread+1)))
+}
+
 var (
 	antigravityNowFunc          = time.Now
+	antigravityTTLRandom        = rand.Int64N
 	antigravityModelUserAgent   = misc.AntigravityUserAgent
 	antigravityCapabilityMu     sync.RWMutex
 	antigravityCapabilityCache  = make(map[string]antigravityCapabilityCacheEntry)
@@ -341,18 +354,24 @@ func (s *Service) fetchAntigravityModelCapabilityHints(ctx context.Context, auth
 		}
 		now := antigravityNowFunc()
 		for key, other := range antigravityCapabilityCache {
-			if key != cacheKey && !other.pending && now.Sub(other.lastUsed) > 2*antigravityCapabilityCacheTTL {
+			if key != cacheKey && !other.pending && now.Sub(other.lastUsed) > antigravityRetentionWindow {
 				delete(antigravityCapabilityCache, key)
 			}
 		}
 		for key, failure := range antigravityAuthFailureCache {
-			if now.Sub(failure.lastFailure) > 2*antigravityCapabilityCacheTTL {
+			if now.Sub(failure.lastFailure) > antigravityRetentionWindow {
 				delete(antigravityAuthFailureCache, key)
 			}
 		}
 		if status == antigravityProbeStatusSuccess && hints.ModelIDs != nil {
-			hints.revision = revision
-			current.hints, current.expiresAt, current.lastUsed = hints.clone(), now.Add(antigravityCapabilityCacheTTL), now
+			if current.hints.ModelIDs != nil && antigravityHintsEqual(current.hints, hints) {
+				// Same entitlements: keep the published revision, so nothing is
+				// persisted or republished.
+				hints = current.hints.clone()
+			} else {
+				hints.revision = revision
+			}
+			current.hints, current.expiresAt, current.lastUsed = hints.clone(), antigravityCapabilityExpiry(now), now
 			antigravityCapabilityCache[cacheKey] = current
 			delete(antigravityAuthFailureCache, failureKey)
 			return hints, nil
@@ -644,8 +663,34 @@ func (s *Service) asyncProbeAntigravityCapabilities(ctx context.Context, auth *c
 
 func (s *Service) probeAndRegisterAntigravityModels(ctx context.Context, auth *coreauth.Auth, providerKey string, expectedEpoch, expectedRegEpoch uint64) (string, antigravityModelCapabilityHints) {
 	expectedKey, hints := s.fetchAntigravityModelCapabilityHints(ctx, auth)
+	if antigravityHintsPublished(auth.ID, expectedKey, hints) {
+		return expectedKey, hints
+	}
 	s.applyAntigravityModelHints(ctx, auth, providerKey, hints, expectedKey, expectedEpoch, expectedRegEpoch)
 	return expectedKey, hints
+}
+
+// antigravityHintsEqual reports whether two catalogs list the same models,
+// thinking groups and web search support.
+func antigravityHintsEqual(a, b antigravityModelCapabilityHints) bool {
+	return maps.Equal(a.ModelIDs, b.ModelIDs) && maps.Equal(a.WebSearchModelIDs, b.WebSearchModelIDs) &&
+		maps.Equal(a.thinkingWebSearch, b.thinkingWebSearch) &&
+		maps.EqualFunc(a.thinkingGroups, b.thinkingGroups, func(x, y map[string]int) bool { return maps.Equal(x, y) })
+}
+
+// antigravityHintsPublished reports whether hints are the catalog already
+// published for the account's current registration, so a probe that found no
+// change can skip republishing (which would reset the registration epoch).
+func antigravityHintsPublished(authID, key string, hints antigravityModelCapabilityHints) bool {
+	if hints.ModelIDs == nil || hints.revision == 0 {
+		return false
+	}
+	epoch := GlobalModelRegistry().ClientRegistrationEpoch(authID)
+	antigravityCapabilityMu.RLock()
+	defer antigravityCapabilityMu.RUnlock()
+	entry := antigravityCapabilityCache[key]
+	return entry.hints.revision == hints.revision && entry.appliedRevision == hints.revision &&
+		entry.appliedEpoch == epoch && antigravityHintsEqual(entry.hints, hints)
 }
 
 // Request results change Generation, not these registration inputs. Compare the
