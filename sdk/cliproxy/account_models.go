@@ -35,13 +35,17 @@ const (
 	// accountModelsSweepInterval is how often due credentials are looked for.
 	accountModelsSweepInterval = 5 * time.Minute
 	// accountModelsReadTimeout bounds one background list read, which holds its
-	// provider's only read slot (see AGENTS.md exceptions).
+	// provider's only read slot. It is a reviewed exception to the post-connect
+	// timeout rule (see the repolint "network timeouts" policy).
 	accountModelsReadTimeout = time.Minute
 	accountModelsMaxBytes    = 4 << 20
 )
 
 // accountModelSource reads one provider's model list.
 type accountModelSource struct {
+	// eligible reports whether the credential's requests reach the endpoint
+	// whose model list request reads.
+	eligible func(*coreauth.Auth) bool
 	request  func(context.Context, *config.Config, *coreauth.Auth) (*http.Request, error)
 	parse    func([]byte, time.Time) ([]registry.AccountModel, error)
 	identity func(*coreauth.Auth) string
@@ -49,13 +53,17 @@ type accountModelSource struct {
 
 var accountModelSources = map[string]accountModelSource{
 	"claude": {
-		request: executor.NewClaudeModelListRequest,
-		parse:   registry.ParseClaudeAccountModels,
+		eligible: executor.ClaudeUsesAnthropicAPI,
+		request:  executor.NewClaudeModelListRequest,
+		parse:    registry.ParseClaudeAccountModels,
+		// The login stores the email; the account UUID can be filled in later
+		// by the first request, which must not read as another account.
 		identity: func(a *coreauth.Auth) string {
-			return firstMetadataString(a, "account_uuid", "email")
+			return firstMetadataString(a, "email", "account_uuid")
 		},
 	},
 	"xai": {
+		eligible: executor.XAIUsesCLIChatProxy,
 		request: func(ctx context.Context, _ *config.Config, a *coreauth.Auth) (*http.Request, error) {
 			return executor.NewXAIModelListRequest(ctx, a)
 		},
@@ -78,18 +86,23 @@ func firstMetadataString(a *coreauth.Auth, keys ...string) string {
 }
 
 // accountModelsEligible reports whether a credential lists its models: an
-// enabled Claude or xAI OAuth login on the provider's own endpoint.
+// enabled Claude or xAI OAuth login whose requests reach the endpoint the list
+// is read from (api.anthropic.com, the Grok CLI chat proxy).
 func accountModelsEligible(a *coreauth.Auth) bool {
 	if a == nil || a.ID == "" || a.Disabled || a.AuthKind() != coreauth.AuthKindOAuth {
 		return false
 	}
-	_, ok := accountModelSources[strings.ToLower(strings.TrimSpace(a.Provider))]
-	return ok && strings.TrimSpace(a.Attributes["base_url"]) == ""
+	source, ok := accountModelSources[accountModelsProvider(a)]
+	return ok && source.eligible(a)
+}
+
+func accountModelsProvider(a *coreauth.Auth) string {
+	return strings.ToLower(strings.TrimSpace(a.Provider))
 }
 
 // accountModelsIdentity names the account a credential is signed in to.
 func accountModelsIdentity(a *coreauth.Auth) string {
-	if source, ok := accountModelSources[strings.ToLower(strings.TrimSpace(a.Provider))]; ok {
+	if source, ok := accountModelSources[accountModelsProvider(a)]; ok {
 		return source.identity(a)
 	}
 	return ""
@@ -102,9 +115,44 @@ type accountModelsState struct {
 	inFlight map[string]struct{}
 	next     map[string]time.Time
 	failures map[string]int
+	// identity is the account each credential's last successful read was for.
+	identity map[string]string
 	slots    map[string]chan struct{}
 	now      func() time.Time
 	random   func(int64) int64
+}
+
+// forget drops authID's schedule and recorded identity, so its next claim
+// succeeds at once. A read in flight keeps running and is fenced when it ends.
+func (st *accountModelsState) forget(authID string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.forgetLocked(authID)
+}
+
+func (st *accountModelsState) forgetLocked(authID string) {
+	delete(st.next, authID)
+	delete(st.failures, authID)
+	delete(st.identity, authID)
+}
+
+// recordIdentity notes the account authID's successful read was for.
+func (st *accountModelsState) recordIdentity(authID, identity string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.identity == nil {
+		st.identity = make(map[string]string)
+	}
+	st.identity[authID] = identity
+}
+
+// identityChanged reports whether authID's last successful read was for
+// another account than identity.
+func (st *accountModelsState) identityChanged(authID, identity string) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	recorded, ok := st.identity[authID]
+	return ok && recorded != identity
 }
 
 func (st *accountModelsState) clock() time.Time {
@@ -152,8 +200,7 @@ func (st *accountModelsState) finish(authID string, errRead error, forget bool) 
 	defer st.mu.Unlock()
 	delete(st.inFlight, authID)
 	if forget {
-		delete(st.next, authID)
-		delete(st.failures, authID)
+		st.forgetLocked(authID)
 		return
 	}
 	if st.next == nil {
@@ -202,7 +249,21 @@ func parseRetryAfter(raw string, now time.Time) time.Duration {
 	return 0
 }
 
-var errAccountModelsGone = errors.New("account models: credential no longer eligible")
+var (
+	errAccountModelsGone = errors.New("account models: credential no longer eligible")
+	// errAccountModelsStale means the credential was signed in to another
+	// account while its list was read, so the list is not the current account's.
+	errAccountModelsStale = errors.New("account models: credential changed accounts during the read")
+)
+
+// forgetAccountModels drops a credential's discovered models and its read
+// schedule, on removal, disable or an account change.
+func (s *Service) forgetAccountModels(authID string) {
+	registry.ForgetAccountModels(authID)
+	if s != nil {
+		s.accountModels.forget(authID)
+	}
+}
 
 // refreshAccountModelsAsync reads the credential's model list in the
 // background when a read is due. It does nothing before the service runs.
@@ -214,7 +275,7 @@ func (s *Service) refreshAccountModelsAsync(a *coreauth.Auth) {
 	if lifetime == nil || lifetime.Err() != nil {
 		return
 	}
-	authID, provider := a.ID, strings.ToLower(strings.TrimSpace(a.Provider))
+	authID, provider := a.ID, accountModelsProvider(a)
 	if !s.accountModels.claim(authID) {
 		return
 	}
@@ -228,24 +289,33 @@ func (s *Service) refreshAccountModelsAsync(a *coreauth.Auth) {
 		}
 		errRefresh := s.refreshAccountModels(lifetime, authID)
 		<-slot
-		forget := errors.Is(errRefresh, errAccountModelsGone)
+		stale := errors.Is(errRefresh, errAccountModelsStale)
+		forget := stale || errors.Is(errRefresh, errAccountModelsGone)
 		if errRefresh != nil && !forget && lifetime.Err() == nil {
 			log.WithError(errRefresh).WithFields(log.Fields{"auth_id": authID, "provider": provider}).Warn("account models: read failed")
 		}
 		s.accountModels.finish(authID, errRefresh, forget)
+		if stale {
+			// Read the new account's list now instead of at the next sweep.
+			if latest, ok := s.coreManager.GetByID(authID); ok {
+				s.refreshAccountModelsAsync(latest)
+			}
+		}
 	}()
 }
 
 // refreshAccountModels reads one credential's model list, records it, and
 // re-registers the credential when its discovered models changed. A failed
-// read keeps the last good list.
+// read keeps the last good list. The list is recorded only while the
+// credential is still eligible and signed in to the account that was read.
 func (s *Service) refreshAccountModels(ctx context.Context, authID string) error {
 	auth, ok := s.coreManager.GetByID(authID)
 	if !ok || !accountModelsEligible(auth) {
 		registry.ForgetAccountModels(authID)
 		return errAccountModelsGone
 	}
-	source := accountModelSources[strings.ToLower(strings.TrimSpace(auth.Provider))]
+	provider := accountModelsProvider(auth)
+	source := accountModelSources[provider]
 	identity := source.identity(auth)
 	if previous, recorded := registry.AccountModelsIdentity(authID); recorded && previous != identity {
 		// Signed in to another account: the old list is not this account's.
@@ -260,12 +330,37 @@ func (s *Service) refreshAccountModels(ctx context.Context, authID string) error
 	if errParse != nil {
 		return errParse
 	}
-	if registry.SetAccountModels(authID, strings.ToLower(strings.TrimSpace(auth.Provider)), identity, models) {
-		if latest, exists := s.coreManager.GetByID(authID); exists && latest != nil {
-			s.refreshModelRegistrationForAuth(latest)
-		}
+	// The credential can be removed, disabled or signed in elsewhere while the
+	// list is read. Check before recording, and again after, so a removal that
+	// ran in between cannot leave the list behind.
+	if _, errCurrent := s.currentAccountModelsAuth(authID, provider, identity); errCurrent != nil {
+		registry.ForgetAccountModels(authID)
+		return errCurrent
+	}
+	changed := registry.SetAccountModels(authID, provider, identity, models)
+	latest, errCurrent := s.currentAccountModelsAuth(authID, provider, identity)
+	if errCurrent != nil {
+		registry.ForgetAccountModels(authID)
+		return errCurrent
+	}
+	s.accountModels.recordIdentity(authID, identity)
+	if changed {
+		s.refreshModelRegistrationForAuth(latest)
 	}
 	return nil
+}
+
+// currentAccountModelsAuth returns the credential when it is still eligible
+// and signed in to identity on provider.
+func (s *Service) currentAccountModelsAuth(authID, provider, identity string) (*coreauth.Auth, error) {
+	latest, ok := s.coreManager.GetByID(authID)
+	if !ok || !accountModelsEligible(latest) || accountModelsProvider(latest) != provider {
+		return nil, errAccountModelsGone
+	}
+	if accountModelsIdentity(latest) != identity {
+		return nil, errAccountModelsStale
+	}
+	return latest, nil
 }
 
 func (s *Service) readAccountModels(ctx context.Context, auth *coreauth.Auth, source accountModelSource) ([]byte, error) {
@@ -332,6 +427,13 @@ func (s *Service) withAccountModels(a *coreauth.Auth, provider string, models []
 	if !accountModelsEligible(a) {
 		return models
 	}
+	identity := accountModelsIdentity(a)
+	recorded, hasList := registry.AccountModelsIdentity(a.ID)
+	if (hasList && recorded != identity) || s.accountModels.identityChanged(a.ID, identity) {
+		// Signed in to another account: drop the old account's list and read
+		// the new one now instead of when the old schedule comes due.
+		s.forgetAccountModels(a.ID)
+	}
 	s.refreshAccountModelsAsync(a)
-	return registry.WithAccountModels(a.ID, provider, accountModelsIdentity(a), models)
+	return registry.WithAccountModels(a.ID, provider, identity, models)
 }

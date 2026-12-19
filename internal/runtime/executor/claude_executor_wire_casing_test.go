@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/rune-oai/t3code-proxy/internal/config"
 	cliproxyauth "github.com/rune-oai/t3code-proxy/sdk/cliproxy/auth"
 )
 
@@ -215,5 +217,34 @@ func TestClaudeExecutorHasSingleUpstreamSendBoundary(t *testing.T) {
 		if !strings.Contains(text, "doClaudeUpstreamRequest(") {
 			t.Errorf("%s does not route through doClaudeUpstreamRequest", name)
 		}
+	}
+}
+
+// Claude Code 2.1.351's gateway model discovery sends GET /v1/models?limit=1000
+// with only these headers; an OAuth token adds its required beta.
+func TestClaudeModelListRequestMatchesClaudeCode(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.ClaudeHeaderDefaults.UserAgent = "claude-cli/2.1.351 (external, cli)"
+	auth := &cliproxyauth.Auth{ID: "list", Provider: "claude", Metadata: map[string]any{"access_token": "sk-ant-oat01-list"},
+		Attributes: map[string]string{"header:anthropic-version": "2023-06-01"}}
+	req, errReq := NewClaudeModelListRequest(t.Context(), cfg, auth)
+	if errReq != nil {
+		t.Fatal(errReq)
+	}
+	// A custom header in another spelling must fold into the wire one.
+	if errPrepare := (&ClaudeExecutor{}).PrepareRequest(req, auth); errPrepare != nil {
+		t.Fatal(errPrepare)
+	}
+	want := http.Header{
+		"Authorization":     {"Bearer sk-ant-oat01-list"},
+		"User-Agent":        {"claude-code/2.1.351"},
+		"anthropic-version": {"2023-06-01"},
+		"anthropic-beta":    {"oauth-2025-04-20"},
+		"Accept":            {"*/*"},
+		"Accept-Encoding":   {"gzip, deflate, br, zstd"},
+		"Connection":        {"keep-alive"},
+	}
+	if req.URL.String() != "https://api.anthropic.com/v1/models?limit=1000" || !reflect.DeepEqual(req.Header, want) {
+		t.Fatalf("request %s headers\n%v\nwant\n%v", req.URL, req.Header, want)
 	}
 }

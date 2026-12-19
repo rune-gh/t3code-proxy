@@ -216,8 +216,9 @@ list once the catalog has it or no account reports it.
 ```
 
 `accounts` counts the logins that report the model. `listed` says whether the
-hub serves it (to those logins only, with excluded-models settings applied);
-`reason` explains a model it does not serve. The list is sorted by provider and
+hub currently serves it for at least one of those logins (to those logins only,
+after excluded-models settings apply); `reason` explains a model it does not
+serve, `excluded` when every login's model filters remove it. The list is sorted by provider and
 model and is empty (`[]`) when the catalog covers everything.
 
 ## OAuth

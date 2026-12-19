@@ -41,13 +41,16 @@ type AccountModel struct {
 type AccountModelThinking struct {
 	// Off means the model takes no reasoning settings.
 	Off bool
-	// Levels are the effort levels; empty keeps the sibling's.
+	// Levels are the effort levels; empty keeps the sibling's unless NoLevels.
 	Levels []string
+	// NoLevels means the upstream says the model takes no effort level.
+	NoLevels bool
 	// Budget means Claude enabled thinking with a token budget instead of
 	// adaptive thinking with effort levels.
 	Budget bool
 	// DisableType is the Claude thinking.type that turns thinking off; nil
-	// keeps the sibling's. ZeroAllowed goes with it.
+	// keeps the sibling's. ZeroAllowed goes with it: false means thinking
+	// cannot be turned off.
 	DisableType *string
 	ZeroAllowed bool
 }
@@ -242,7 +245,9 @@ func SetAntigravityAccountModels(authID string, listed []string, unlisted map[st
 	}
 }
 
-// DiscoveredModel is one model accounts list that the catalog lacks.
+// DiscoveredModel is one model accounts list that the catalog lacks. Listed
+// means the hub serves it for at least one of those accounts; otherwise Reason
+// says why not ("excluded" when the credential's model filters removed it).
 type DiscoveredModel struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
@@ -258,32 +263,46 @@ func DiscoveredModels() []DiscoveredModel {
 	for _, provider := range []string{"claude", "xai", "antigravity"} {
 		catalogs[provider] = modelIDSet(accountModelsCatalog(provider))
 	}
-	type key struct{ provider, model string }
-	found := make(map[key]*DiscoveredModel)
-	add := func(provider, model string, listed bool, reason string) {
-		if _, inCatalog := catalogs[provider][strings.ToLower(model)]; inCatalog {
-			return
-		}
-		k := key{provider, strings.ToLower(model)}
-		report := found[k]
-		if report == nil {
-			report = &DiscoveredModel{Provider: provider, Model: model, Listed: listed, Reason: reason}
-			found[k] = report
-		}
-		report.Accounts++
-	}
+	// reported is one account's listing; reason is set when it is unlisted by design.
+	type reported struct{ authID, provider, model, reason string }
+	var reports []reported
 	accountModels.Lock()
-	for _, entry := range accountModels.byAuth {
+	for authID, entry := range accountModels.byAuth {
 		for _, model := range entry.models {
-			add(entry.provider, model.ID, true, "")
+			reports = append(reports, reported{authID, entry.provider, model.ID, ""})
 		}
 	}
-	for _, ids := range accountModels.antigravity {
+	for authID, ids := range accountModels.antigravity {
 		for id, reason := range ids {
-			add("antigravity", id, reason == "", reason)
+			reports = append(reports, reported{authID, "antigravity", id, reason})
 		}
 	}
 	accountModels.Unlock()
+
+	type key struct{ provider, model string }
+	found := make(map[key]*DiscoveredModel)
+	served := GetGlobalRegistry()
+	for _, r := range reports {
+		if _, inCatalog := catalogs[r.provider][strings.ToLower(r.model)]; inCatalog {
+			continue
+		}
+		k := key{r.provider, strings.ToLower(r.model)}
+		report := found[k]
+		if report == nil {
+			report = &DiscoveredModel{Provider: r.provider, Model: r.model}
+			found[k] = report
+		}
+		report.Accounts++
+		switch {
+		case report.Listed:
+		case r.reason == "" && served.clientServesModel(r.authID, r.model):
+			report.Listed, report.Reason = true, ""
+		case r.reason != "":
+			report.Reason = r.reason
+		case report.Reason == "":
+			report.Reason = "excluded"
+		}
+	}
 	out := make([]DiscoveredModel, 0, len(found))
 	for _, report := range found {
 		out = append(out, *report)
@@ -295,6 +314,20 @@ func DiscoveredModels() []DiscoveredModel {
 		return out[i].Model < out[j].Model
 	})
 	return out
+}
+
+// clientServesModel reports whether the registry currently serves model for
+// clientID, under its own name or a credential prefix ("team/model").
+func (r *ModelRegistry) clientServesModel(clientID, model string) bool {
+	r.mutex.RLock()
+	defer r.mutex.RUnlock()
+	for _, id := range r.clientModels[clientID] {
+		id = strings.TrimSpace(id)
+		if strings.EqualFold(id, model) || strings.EqualFold(lastPathSegment(id), model) {
+			return true
+		}
+	}
+	return false
 }
 
 // ResetAccountModels drops every discovered model. Tests use it to clean up.
@@ -383,9 +416,9 @@ func applyAccountModelThinking(info *ModelInfo, upstream *AccountModelThinking) 
 	if len(upstream.Levels) > 0 {
 		thinking.Levels = append([]string(nil), upstream.Levels...)
 	}
-	if upstream.Budget {
+	if upstream.Budget || upstream.NoLevels {
 		// Claude sends adaptive thinking whenever levels are set, so a model
-		// that only accepts a token budget must have none.
+		// that only accepts a token budget, or takes no effort, must have none.
 		thinking.Levels = nil
 		if thinking.Max == 0 {
 			thinking.Min, thinking.Max = 1024, max(info.MaxCompletionTokens-1, 1024)
@@ -493,7 +526,9 @@ func claudeAccountModelThinking(capabilities ojson.Result) *AccountModelThinking
 		return &AccountModelThinking{Off: true}
 	}
 	out := &AccountModelThinking{}
-	if capabilities.Get("effort.supported").Bool() {
+	effort := capabilities.Get("effort.supported")
+	out.NoLevels = effort.Exists() && !effort.Bool()
+	if effort.Bool() {
 		for _, level := range accountModelLevelOrder {
 			if capabilities.Get("effort." + level + ".supported").Bool() {
 				out.Levels = append(out.Levels, level)
@@ -505,17 +540,23 @@ func claudeAccountModelThinking(capabilities ojson.Result) *AccountModelThinking
 		return out
 	}
 	adaptive := types.Get("adaptive.supported").Bool()
-	out.Budget = !adaptive && types.Get("enabled.supported").Bool()
+	enabled := types.Get("enabled.supported").Bool()
+	if adaptive && !enabled && out.NoLevels {
+		// The executor sends adaptive thinking only with an effort level, and
+		// this model takes neither a level nor a budget: leave its reasoning
+		// to the upstream default instead of sending a request it rejects.
+		return &AccountModelThinking{Off: true}
+	}
+	out.Budget = !adaptive && enabled
+	// The upstream's thinking types are authoritative: a model that lists
+	// neither off switch cannot turn thinking off, whatever its sibling does.
+	disableType := ""
 	disabled := types.Get("disabled.supported").Bool()
 	betweenTools := types.Get("between_tools.supported").Bool()
-	switch {
-	case disabled:
-		empty := ""
-		out.DisableType = &empty
-	case betweenTools:
-		betweenToolsType := "between_tools"
-		out.DisableType = &betweenToolsType
+	if !disabled && betweenTools {
+		disableType = "between_tools"
 	}
+	out.DisableType = &disableType
 	out.ZeroAllowed = disabled || betweenTools
 	return out
 }

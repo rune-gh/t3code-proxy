@@ -50,7 +50,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				return false
 			}
 		}
-		registry.ForgetAccountModels(a.ID)
+		s.forgetAccountModels(a.ID)
 		return s.unregisterModelsForAuthFenced(a, fence)
 	}
 	if s != nil && s.coreManager != nil {

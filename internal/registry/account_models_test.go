@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -61,6 +62,47 @@ func TestParseClaudeAccountModelsFilters(t *testing.T) {
 	}
 	if _, errParse := ParseClaudeAccountModels([]byte(`{"error":{"type":"authentication_error"}}`), accountModelsNow); errParse == nil {
 		t.Fatal("a body without data must fail, so the last good list is kept")
+	}
+
+	// Upstream capabilities override the sibling's thinking. claude-sonnet-5-5,
+	// the sibling here, takes levels and turns thinking off with between_tools.
+	const types = `"types":{"enabled":{"supported":%s},"adaptive":{"supported":%s},"disabled":{"supported":%s},"between_tools":{"supported":false}}`
+	for _, tc := range []struct {
+		name, effort, types string
+		check               func(*ThinkingSupport) bool
+	}{
+		{
+			name:   "no off switch listed: thinking cannot be turned off",
+			effort: `{"supported":true,"low":{"supported":true},"high":{"supported":true}}`,
+			types:  fmt.Sprintf(types, "false", "true", "false"),
+			check: func(th *ThinkingSupport) bool {
+				return th != nil && th.DisableType == "" && !th.ZeroAllowed && slices.Equal(th.Levels, []string{"low", "high"})
+			},
+		},
+		{
+			name:   "effort unsupported: no levels, so a budget is sent",
+			effort: `{"supported":false}`,
+			types:  fmt.Sprintf(types, "true", "true", "true"),
+			check: func(th *ThinkingSupport) bool {
+				return th != nil && len(th.Levels) == 0 && th.Max > 0 && th.DisableType == "" && th.ZeroAllowed
+			},
+		},
+		{
+			name:   "adaptive only without effort: the executor cannot express it",
+			effort: `{"supported":false}`,
+			types:  fmt.Sprintf(types, "false", "true", "true"),
+			check:  func(th *ThinkingSupport) bool { return th == nil },
+		},
+	} {
+		body := `{"data":[{"type":"model","id":"claude-sonnet-5-9","line":"sonnet","max_tokens":64000,"capabilities":{"effort":` +
+			tc.effort + `,"thinking":{"supported":true,` + tc.types + `}}}]}`
+		parsed, errParse := ParseClaudeAccountModels([]byte(body), accountModelsNow)
+		if errParse != nil || len(parsed) != 1 {
+			t.Fatalf("%s: parse = %v, %v", tc.name, parsed, errParse)
+		}
+		if info := accountModelInfo("claude", parsed[0], GetClaudeModels()); !tc.check(info.Thinking) {
+			t.Fatalf("%s: thinking = %+v", tc.name, info.Thinking)
+		}
 	}
 }
 

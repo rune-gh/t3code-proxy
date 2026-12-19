@@ -3,14 +3,17 @@ package cliproxy
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
+	"maps"
 	"net/http"
-	"strings"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/rune-oai/t3code-proxy/internal/registry"
+	"github.com/rune-oai/t3code-proxy/internal/runtime/executor/helps"
 	coreauth "github.com/rune-oai/t3code-proxy/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/rune-oai/t3code-proxy/sdk/cliproxy/executor"
 	"github.com/rune-oai/t3code-proxy/sdk/config"
@@ -23,6 +26,8 @@ type accountModelsExecutor struct {
 	status   int
 	bodies   map[string]string
 	reqs     []*http.Request
+	// during runs while a read is in flight, before it answers.
+	during func()
 }
 
 func (e *accountModelsExecutor) Identifier() string { return e.provider }
@@ -40,6 +45,9 @@ func (e *accountModelsExecutor) CountTokens(context.Context, *coreauth.Auth, cli
 }
 
 func (e *accountModelsExecutor) HttpRequest(_ context.Context, auth *coreauth.Auth, req *http.Request) (*http.Response, error) {
+	if e.during != nil {
+		e.during()
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.reqs = append(e.reqs, req)
@@ -116,11 +124,49 @@ func TestAccountModelsAreScopedToTheirCredential(t *testing.T) {
 	if ids := registeredModelIDs(b.ID); ids["claude-mythos-6"] || !ids["claude-fable-6"] {
 		t.Fatalf("account B must not list account A's model: %v", ids)
 	}
-	// Claude Code identity, in the wire casing the Messages path sends.
-	req, wire := exec.reqs[0], func(name string) string { return strings.Join(exec.reqs[0].Header[name], ",") }
-	if req.URL.String() != "https://api.anthropic.com/v1/models?limit=1000" || wire("anthropic-version") == "" ||
-		wire("x-app") != "cli" || wire("anthropic-beta") != "oauth-2025-04-20" || !strings.HasPrefix(req.Header.Get("User-Agent"), "claude-cli/") {
+	// Claude Code's own model discovery request, before the executor adds the
+	// credential: none of the Messages identity headers.
+	req := exec.reqs[0]
+	want := http.Header{
+		"User-Agent":        {"claude-code/" + helps.DefaultClaudeVersion(nil)},
+		"anthropic-version": {"2023-06-01"},
+		"anthropic-beta":    {"oauth-2025-04-20"},
+		"Accept":            {"*/*"},
+		"Accept-Encoding":   {"gzip, deflate, br, zstd"},
+		"Connection":        {"keep-alive"},
+	}
+	if req.URL.String() != "https://api.anthropic.com/v1/models?limit=1000" || !reflect.DeepEqual(req.Header, want) {
 		t.Fatalf("request %s headers %v", req.URL, req.Header)
+	}
+}
+
+func TestAccountModelsEligibilityFollowsTheResolvedEndpoint(t *testing.T) {
+	xaiOAuth := func(attrs map[string]string) *coreauth.Auth {
+		attributes := map[string]string{"auth_kind": "oauth", "base_url": "https://api.x.ai/v1"}
+		maps.Copy(attributes, attrs)
+		return &coreauth.Auth{ID: "xai-login", Provider: "xai", Attributes: attributes, Metadata: map[string]any{
+			"type": "xai", "access_token": "token", "refresh_token": "refresh", "auth_kind": "oauth",
+			"base_url": "https://api.x.ai/v1", "email": "user@example.com", "sub": "user-1",
+		}}
+	}
+	for _, tc := range []struct {
+		name string
+		auth *coreauth.Auth
+		want bool
+	}{
+		{"xai login on the default API base URL chats through the CLI proxy", xaiOAuth(nil), true},
+		{"xai login with using_api chats through the official API", xaiOAuth(map[string]string{"using_api": "true"}), false},
+		{"xai login with a custom base URL", xaiOAuth(map[string]string{"base_url": "https://grok.example.com/v1"}), false},
+		{"claude login on api.anthropic.com", claudeOAuthTestAuth("claude-default", "acct"), true},
+		{"claude login with a custom base URL", func() *coreauth.Auth {
+			a := claudeOAuthTestAuth("claude-gateway", "acct")
+			a.Attributes = map[string]string{"base_url": "https://gateway.example.com"}
+			return a
+		}(), false},
+	} {
+		if got := accountModelsEligible(tc.auth); got != tc.want {
+			t.Errorf("%s: eligible = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -167,6 +213,76 @@ func TestAccountModelsReadOutcomes(t *testing.T) {
 	_ = readAccountModels(svc, exec, auth.ID)
 	if _, recorded := registry.AccountModelsIdentity(auth.ID); recorded {
 		t.Fatal("the previous account's list is still recorded")
+	}
+}
+
+// Signing a credential in to another account must not wait out the old
+// account's schedule: registration clears it, so the next claim reads at once.
+func TestAccountModelsIdentityChangeReadsPromptly(t *testing.T) {
+	auth := claudeOAuthTestAuth("claude-account-switch", "acct-a")
+	svc, exec := newAccountModelsTestService(t, &config.Config{}, auth)
+	exec.set(http.StatusOK, map[string]string{auth.ID: claudeListBoth})
+	if !svc.accountModels.claim(auth.ID) {
+		t.Fatal("the first read must be due")
+	}
+	errRead := readAccountModels(svc, exec, auth.ID)
+	svc.accountModels.finish(auth.ID, errRead, false)
+	if errRead != nil || svc.accountModels.claim(auth.ID) {
+		t.Fatalf("after a good read (err %v) the next read must wait for the interval", errRead)
+	}
+
+	moved := auth.Clone()
+	moved.Metadata["account_uuid"] = "acct-b"
+	if _, err := svc.coreManager.Update(context.Background(), moved); err != nil {
+		t.Fatal(err)
+	}
+	svc.registerModelsForAuth(context.Background(), moved)
+	if !svc.accountModels.claim(auth.ID) {
+		t.Fatal("an identity change must make the next read due at once")
+	}
+	if ids := registeredModelIDs(auth.ID); ids["claude-mythos-6"] {
+		t.Fatalf("the previous account's models survived the identity change: %v", ids)
+	}
+
+	// The login filling in the account UUID of the same email is not a change.
+	sameEmail := claudeOAuthTestAuth("claude-account-email", "")
+	sameEmail.Metadata["email"] = "user@example.com"
+	if accountModelsIdentity(sameEmail) != "user@example.com" {
+		t.Fatal("identity must not depend on the lazily filled account UUID")
+	}
+	sameEmail.Metadata["account_uuid"] = "acct-c"
+	if accountModelsIdentity(sameEmail) != "user@example.com" {
+		t.Fatal("filling in the account UUID changed the identity")
+	}
+}
+
+// A credential removed or moved to another account while its list is read
+// must not get that list recorded.
+func TestAccountModelsFenceTheReadResult(t *testing.T) {
+	auth := claudeOAuthTestAuth("claude-account-fenced", "acct-a")
+	svc, exec := newAccountModelsTestService(t, &config.Config{}, auth)
+	exec.set(http.StatusOK, map[string]string{auth.ID: claudeListBoth})
+
+	exec.during = func() {
+		moved := auth.Clone()
+		moved.Metadata["account_uuid"] = "acct-b"
+		if _, err := svc.coreManager.Update(context.Background(), moved); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := readAccountModels(svc, exec, auth.ID); !errors.Is(err, errAccountModelsStale) {
+		t.Fatalf("read across an account change = %v, want stale", err)
+	}
+	if _, recorded := registry.AccountModelsIdentity(auth.ID); recorded {
+		t.Fatal("the previous account's list was recorded")
+	}
+
+	exec.during = func() { svc.applyCoreAuthRemoval(context.Background(), auth.ID) }
+	if err := readAccountModels(svc, exec, auth.ID); !errors.Is(err, errAccountModelsGone) {
+		t.Fatalf("read across a removal = %v, want gone", err)
+	}
+	if _, recorded := registry.AccountModelsIdentity(auth.ID); recorded {
+		t.Fatal("a removed credential's list was recorded")
 	}
 }
 

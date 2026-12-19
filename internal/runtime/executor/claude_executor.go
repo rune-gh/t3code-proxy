@@ -758,6 +758,11 @@ func (e *ClaudeExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Au
 		attrs = auth.Attributes
 	}
 	util.ApplyCustomHeadersFromAttrs(req, attrs)
+	if hasClaudeWireHeaderCasing(req) {
+		// The request was built in wire casing; fold any header set since then
+		// into that spelling instead of sending both.
+		applyClaudeWireHeaderCasing(req)
+	}
 	return nil
 }
 
@@ -783,27 +788,35 @@ func (e *ClaudeExecutor) SupportsApplyPatch() bool { return e != nil }
 // claudeModelListURL lists the models a Claude account can use.
 const claudeModelListURL = "https://api.anthropic.com/v1/models?limit=1000"
 
-// NewClaudeModelListRequest builds GET /v1/models for a Claude OAuth credential
-// with the Claude Code identity headers /v1/messages carries. Send it through
-// the executor's HttpRequest (coreManager.HttpRequest) so the TLS fingerprint
-// and credentials match normal traffic.
+// ClaudeUsesAnthropicAPI reports whether the credential's requests go to
+// Anthropic's own API rather than a custom base URL.
+func ClaudeUsesAnthropicAPI(auth *cliproxyauth.Auth) bool {
+	_, baseURL := claudeCreds(auth)
+	baseURL = strings.TrimSpace(baseURL)
+	return baseURL == "" || isAnthropicUpstreamBase(baseURL)
+}
+
+// NewClaudeModelListRequest builds GET /v1/models the way Claude Code's own
+// gateway model discovery sends it: anthropic-version, a claude-code/<version>
+// User-Agent, and the transport headers, plus the OAuth beta Anthropic requires
+// for a bearer token. It carries none of the Messages identity (no x-app,
+// X-Stainless-*, session ID or feature betas). Send it through the executor's
+// HttpRequest (coreManager.HttpRequest), which adds the credential.
 func NewClaudeModelListRequest(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth) (*http.Request, error) {
 	req, errReq := http.NewRequestWithContext(ctx, http.MethodGet, claudeModelListURL, nil)
 	if errReq != nil {
 		return nil, errReq
 	}
-	apiKey, _ := claudeCreds(auth)
-	if errHeaders := applyClaudeHeaders(req, auth, apiKey, false, nil, nil, cfg, http.Header{}, false); errHeaders != nil {
-		return nil, errHeaders
-	}
-	// A body-less GET: no content type, and only the credential's beta instead
-	// of the Messages feature set.
-	req.Header.Del("Content-Type")
-	req.Header.Del("Anthropic-Beta")
-	if resolveClaudeFingerprintPolicy(cfg, auth, apiKey).UseOAuthBetas {
+	req.Header.Set("User-Agent", "claude-code/"+helps.DefaultClaudeVersion(cfg))
+	req.Header.Set("Anthropic-Version", "2023-06-01")
+	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
+	req.Header.Set("Connection", "keep-alive")
+	if apiKey, _ := claudeCreds(auth); isClaudeOAuthToken(apiKey) {
 		req.Header.Set("Anthropic-Beta", claudeOAuthBeta)
 	}
-	// HttpRequest only adds credentials after this, so the casing survives.
+	// PrepareRequest re-applies the casing after it adds credentials and
+	// custom headers, so a header is never sent under both spellings.
 	applyClaudeWireHeaderCasing(req)
 	return req, nil
 }
