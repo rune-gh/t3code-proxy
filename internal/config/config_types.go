@@ -1143,6 +1143,12 @@ type OpenAICompatibility struct {
 	// Models defines the model configurations including aliases for routing.
 	Models []OpenAICompatibilityModel `yaml:"models" json:"models"`
 
+	// DiscoverModels lists the chat models the upstream reports through
+	// GET {base-url}/models in addition to Models, read with its first usable
+	// key (the next one when the upstream refuses it) at startup and about
+	// hourly after. Models entries win on conflict.
+	DiscoverModels bool `yaml:"discover-models,omitempty" json:"discover-models,omitempty"`
+
 	// Headers optionally adds extra HTTP headers for requests sent to this provider.
 	Headers map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`
 

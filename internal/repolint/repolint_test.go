@@ -318,7 +318,7 @@ var ratchets = []ratchet{
 			"established, do not set timeouts or deadlines on any later network behavior. Reviewed " +
 			"exceptions: Codex websocket liveness deadlines, wsrelay session deadlines, the management " +
 			"APICall timeout, the quota-history per-account sample timeout, the one-minute per-read " +
-			"timeout of Claude and xAI account model-list reads (sdk/cliproxy/account_models.go; like the " +
+			"timeout of account and discover-models upstream model-list reads (sdk/cliproxy/account_models.go; like the " +
 			"quota-history sample, a background read, not client traffic), and cmd/fetch_* utilities. " +
 			"If the new site is credential acquisition or one of those, regenerate the baseline with -update.",
 		count: func(f goFile) int {

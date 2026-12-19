@@ -204,14 +204,18 @@ weight, or outside 0 to 1000 for the reserve) are rejected with 422.
 report that the model catalog does not have yet. Claude and xAI OAuth logins
 read their account's model list when they register and about hourly after
 that; Antigravity logins read theirs about every 30 minutes. A model leaves the
-list once the catalog has it or no account reports it.
+list once the catalog has it or no account reports it. OpenAI-compatible
+upstreams with `discover-models: true` add the models their `GET /models`
+reports that their `models:` list does not declare, with the upstream's name
+as `provider`; `accounts` then counts the upstream's registered keys.
 
 ```json
 [
   {"provider": "antigravity", "model": "gemini-helium-xhigh", "accounts": 2, "listed": true},
   {"provider": "antigravity", "model": "tab_flash_lite", "accounts": 2, "listed": false,
    "reason": "entitled, but in no thinking group and not in the catalog"},
-  {"provider": "claude", "model": "claude-mythos-5-2", "accounts": 1, "listed": true}
+  {"provider": "claude", "model": "claude-mythos-5-2", "accounts": 1, "listed": true},
+  {"provider": "mistral-vibe", "model": "mistral-5-flash", "accounts": 1, "listed": true}
 ]
 ```
 

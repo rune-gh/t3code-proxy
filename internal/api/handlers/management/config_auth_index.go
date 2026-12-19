@@ -56,6 +56,7 @@ type openAICompatibilityWithAuthIndex struct {
 	BaseURL               string                                   `json:"base-url"`
 	APIKeyEntries         []openAICompatibilityAPIKeyWithAuthIndex `json:"api-key-entries,omitempty"`
 	Models                []config.OpenAICompatibilityModel        `json:"models,omitempty"`
+	DiscoverModels        bool                                     `json:"discover-models,omitempty"`
 	Headers               map[string]string                        `json:"headers,omitempty"`
 	SupportPromptCacheKey bool                                     `json:"support-prompt-cache-key,omitempty"`
 	DisableCooling        *bool                                    `json:"disable-cooling,omitempty"`
@@ -918,6 +919,7 @@ func (h *Handler) openAICompatibilityWithAuthIndex() []openAICompatibilityWithAu
 			ReservedFor:           entry.ReservedFor,
 			BaseURL:               entry.BaseURL,
 			Models:                entry.Models,
+			DiscoverModels:        entry.DiscoverModels,
 			Headers:               entry.Headers,
 			SupportPromptCacheKey: entry.SupportPromptCacheKey,
 			DisableCooling:        entry.DisableCooling,

@@ -21,6 +21,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   old list. Discovery is off with `--local-model` and in Home mode. The hub logs the first time
   it lists such a model, and `GET /v8/management/models/discovered` lists them, together with
   Antigravity models an account is entitled to that the hub leaves unlisted and why.
+- `discover-models: true` on an OpenAI-compatible upstream lists the chat models its
+  `GET {base-url}/models` reports, so a new Mistral model reaches clients, OpenCode's catalog
+  included, without editing `config.yaml`. The hub reads the list with the upstream's first key
+  (moving on to the next key when the upstream refuses one with 401 or 403) at startup and about
+  hourly after, on the same schedule, backoff and fencing as account discovery. Each
+  `openai-compatibility` entry keeps its own list, also when entries share a name. Models the payload marks as non-chat (`capabilities.completion_chat: false`) or
+  deprecated with a past date are skipped. A discovered model gets alias = name = its ID,
+  Mistral's display name, context window, image input and reasoning levels; prefix,
+  `force-model-prefix` and `reserved-for` apply as to configured models, and a `models:` entry
+  of the same name always wins. A failed read keeps the last list, and a model the upstream
+  drops disappears at the next successful read. The hub logs each newly listed model, and
+  `GET /v8/management/models/discovered` reports them with the upstream's name as provider.
 - `reserved-for: opencode` on an OpenAI-compatible upstream gives its credentials to OpenCode
   alone, for example to spend Mistral's Vibe Code budget from OpenCode instead of Mistral Vibe.
   Other clients neither list nor reach its models (`403 ... available only through OpenCode`).
