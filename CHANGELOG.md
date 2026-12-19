@@ -116,6 +116,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Antigravity lists a model Google has released before the model catalog includes it. When an
+  account's model list declares a thinking group the catalog lacks, such as `gemini-helium` on
+  2026-12-18, the hub lists it as `gemini-helium-xhigh` with its effort levels, using the closest
+  catalog model's limits. Exclusions still apply, and the catalog's own entry wins once it exists.
 - Failed or rejected model catalog refreshes log each source and its error instead of a bare
   warning, and failed Codex account model reads log a warning instead of a debug line.
 - A model that every account's upstream rejects as unknown (Anthropic `not_found_error`, for

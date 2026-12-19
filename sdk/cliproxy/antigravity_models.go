@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -534,6 +535,83 @@ func filterAntigravityModels(models []*ModelInfo, hints antigravityModelCapabili
 	return filtered
 }
 
+// antigravityLevelOrder ranks the effort suffixes Antigravity groups declare.
+var antigravityLevelOrder = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
+
+// appendUncataloguedAntigravityGroups lists the thinking groups an account is
+// entitled to but the catalog does not cover yet, such as a model Google
+// released after the catalog's last update. Each group becomes one model named
+// after its highest level, like catalog entries (gemini-4-hydrogen-xhigh), and
+// copies the closest catalog sibling's limits. Requests then reach every level
+// through the group, as they do for catalogued models.
+func appendUncataloguedAntigravityGroups(models, catalog []*ModelInfo, hints antigravityModelCapabilityHints) []*ModelInfo {
+	if len(hints.thinkingGroups) == 0 {
+		return models
+	}
+	covered := make(map[string]struct{}, len(catalog))
+	for _, model := range catalog {
+		if model == nil {
+			continue
+		}
+		id := normalizeAntigravityFetchedModelID(model.ID)
+		covered[id] = struct{}{}
+		if dash := strings.LastIndexByte(id, '-'); dash > 0 {
+			covered[id[:dash]] = struct{}{}
+		}
+	}
+	groups := make([]string, 0, len(hints.thinkingGroups))
+	for group := range hints.thinkingGroups {
+		if _, ok := covered[normalizeAntigravityFetchedModelID(group)]; !ok {
+			groups = append(groups, group)
+		}
+	}
+	sort.Strings(groups)
+	for _, group := range groups {
+		var levels []string
+		for _, level := range antigravityLevelOrder {
+			if hints.thinkingGroups[group][level] > 0 {
+				levels = append(levels, level)
+			}
+		}
+		if len(levels) == 0 {
+			continue
+		}
+		top := levels[len(levels)-1]
+		id := group + "-" + top
+		if _, entitled := hints.ModelIDs[normalizeAntigravityFetchedModelID(id)]; !entitled {
+			continue
+		}
+		info := registry.AdoptedModelInfo(id, "antigravity")
+		info.Name = id
+		info.OwnedBy, info.Type, info.UserDefined = "antigravity", "antigravity", false
+		info.DisplayName = antigravityGroupDisplayName(group)
+		info.Description = info.DisplayName + " (" + antigravityGroupDisplayName(top) + ")"
+		info.MaxCompletionTokens = hints.thinkingGroups[group][top]
+		thinkingSupport := registry.ThinkingSupport{}
+		if info.Thinking != nil {
+			thinkingSupport = *info.Thinking
+		}
+		thinkingSupport.Levels = levels
+		info.Thinking = &thinkingSupport
+		// The sibling's web search support says nothing about this model.
+		info.SupportsWebSearch = hints.thinkingWebSearch[id]
+		info.NativeCapabilities = nil
+		models = append(models, info)
+	}
+	return models
+}
+
+// antigravityGroupDisplayName turns "gemini-helium" into "Gemini Helium".
+func antigravityGroupDisplayName(id string) string {
+	words := strings.Split(id, "-")
+	for i, word := range words {
+		if word != "" {
+			words[i] = strings.ToUpper(word[:1]) + word[1:]
+		}
+	}
+	return strings.Join(words, " ")
+}
+
 func (s *Service) antigravityModelsForHints(auth *coreauth.Auth, hints antigravityModelCapabilityHints) []*ModelInfo {
 	s.cfgMu.RLock()
 	cfg := s.cfg
@@ -545,7 +623,9 @@ func (s *Service) antigravityModelsForHintsWithConfig(auth *coreauth.Auth, hints
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
-	models := filterAntigravityModels(registry.GetAntigravityModels(), hints)
+	catalog := registry.GetAntigravityModels()
+	models := filterAntigravityModels(catalog, hints)
+	models = appendUncataloguedAntigravityGroups(models, catalog, hints)
 	models = applyAntigravityFetchedModelCapabilities(models, hints)
 	excluded := coreauth.AntigravityExcludedModels(auth, cfg)
 	models = applyExcludedModels(models, excluded)
