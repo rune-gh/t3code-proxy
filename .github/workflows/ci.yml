@@ -57,6 +57,13 @@ jobs:
         run: for f in scripts/*.sh; do sh -n "$f"; done
       - name: shellcheck
         run: shellcheck scripts/*.sh docker-build.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: node --check
+        run: for f in scripts/*.mjs; do node --check "$f"; done
+      - name: node --test
+        run: node --test scripts/t3-model-sync.test.mjs
       - name: PowerShell syntax
         shell: pwsh
         run: |

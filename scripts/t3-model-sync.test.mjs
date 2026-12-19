@@ -1,0 +1,323 @@
+// Tests for t3-model-sync.mjs's OpenCode and Mistral Vibe sync. Each test runs the script in a
+// throwaway HOME against a fake hub and a fake T3 server. Run: node --test scripts/
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+
+const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 't3-model-sync.mjs');
+const isRoot = process.getuid?.() === 0;
+
+// ---------- fake hub ----------
+
+const hub = { catalog: {}, vibe: [] };
+const hubServer = http.createServer((req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  if (req.url === '/opencode/test-key/api.json') {
+    res.end(JSON.stringify({ 't3code-proxy-mistral-vibe': { api: hubUrl + '/provider/mistral-vibe/v1', models: hub.catalog } }));
+  } else if (req.url === '/provider/mistral-vibe/v1/models' && req.headers.authorization === 'Bearer test-key') {
+    res.end(JSON.stringify({ object: 'list', data: hub.vibe.map(id => ({ id, object: 'model' })) }));
+  } else {
+    res.statusCode = 404;
+    res.end('{}');
+  }
+});
+let hubUrl;
+
+function catalogModel(id, reasoning = false) {
+  return { id, name: id, reasoning, limit: { context: 1000, output: 100 },
+    ...(reasoning ? { reasoning_options: [{ type: 'effort', values: ['none', 'high'] }] } : {}) };
+}
+
+// ---------- fake T3 ----------
+
+// Lists what each instance's config offers when asked to reload, as T3 does: OpenCode models
+// as "<provider>/<model>" unless disabled, Vibe models by alias.
+const t3 = { home: '', mode: 'ok', lists: {} };
+function listModels(instanceId) {
+  if (instanceId === 'opencode') {
+    const doc = JSON.parse(fs.readFileSync(path.join(t3.home, 'oc', 'opencode.json'), 'utf8'));
+    return Object.entries(doc.providers).flatMap(([key, p]) =>
+      Object.entries(p.models ?? {}).filter(([, m]) => !m.disabled).map(([id]) => `${key}/${id}`));
+  }
+  const text = fs.readFileSync(path.join(t3.home, 'vibe', 'config.toml'), 'utf8');
+  return [...text.matchAll(/^alias = (?:"([^"]*)"|'([^']*)')$/gm)].map(m => m[1] ?? m[2]);
+}
+function providers() {
+  return Object.entries(t3.lists).map(([instanceId, slugs]) => ({
+    instanceId, enabled: true, status: 'ready', checkedAt: new Date().toISOString(), models: slugs.map(slug => ({ slug })),
+  }));
+}
+function answer(tag, payload) {
+  if (tag === 'server.refreshProviders') {
+    if (t3.mode === 'fail') return null;
+    t3.lists[payload.instanceId] = listModels(payload.instanceId);
+  }
+  return { providers: providers() };
+}
+
+function sendFrame(socket, text) {
+  const data = Buffer.from(text);
+  const head = data.length < 126 ? Buffer.from([0x81, data.length])
+    : data.length < 65536 ? Buffer.from([0x81, 126, data.length >> 8, data.length & 255]) : null;
+  if (!head) throw new Error('frame too large for the fake');
+  socket.write(Buffer.concat([head, data]));
+}
+
+const t3Server = http.createServer((req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  res.end(req.url === '/api/auth/websocket-ticket' ? '{"ticket":"t"}' : '{}');
+});
+t3Server.on('upgrade', (req, socket) => {
+  const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  let buf = Buffer.alloc(0);
+  socket.on('error', () => {});
+  socket.on('data', chunk => {
+    buf = Buffer.concat([buf, chunk]);
+    for (;;) {
+      if (buf.length < 2) return;
+      let len = buf[1] & 0x7f;
+      let at = 2;
+      if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); at = 4; }
+      if (buf.length < at + 4 + len) return;
+      const mask = buf.subarray(at, at + 4);
+      const data = Buffer.from(buf.subarray(at + 4, at + 4 + len)).map((b, i) => b ^ mask[i % 4]);
+      const opcode = buf[0] & 0x0f;
+      buf = buf.subarray(at + 4 + len);
+      if (opcode === 8) { socket.end(); return; }
+      if (opcode !== 1) continue;
+      const msg = JSON.parse(data.toString());
+      if (msg._tag !== 'Request') continue;
+      const value = answer(msg.tag, msg.payload);
+      sendFrame(socket, JSON.stringify({ _tag: 'Exit', requestId: msg.id,
+        exit: value ? { _tag: 'Success', value } : { _tag: 'Failure' } }));
+    }
+  });
+});
+
+before(async () => {
+  await new Promise(r => hubServer.listen(0, '127.0.0.1', r));
+  await new Promise(r => t3Server.listen(0, '127.0.0.1', r));
+  hubUrl = `http://127.0.0.1:${hubServer.address().port}`;
+});
+after(() => { hubServer.close(); t3Server.close(); });
+
+// ---------- harness ----------
+
+function setup({ opencode = {}, vibe = '' } = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 't3-model-sync-test-'));
+  t3.home = home;
+  t3.mode = 'ok';
+  t3.lists = {};
+  hub.catalog = {};
+  hub.vibe = [];
+  fs.mkdirSync(path.join(home, '.t3', 'userdata'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.t3', 'userdata', 'settings.json'), JSON.stringify({ providerInstances: {
+    opencode: { driver: 'opencode', enabled: true, environment: [{ name: 'OPENCODE_CONFIG_DIR', value: path.join(home, 'oc') }] },
+    vibe: { driver: 'acpRegistry', enabled: true, environment: [{ name: 'VIBE_HOME', value: path.join(home, 'vibe') }] },
+  } }));
+  fs.writeFileSync(path.join(home, '.t3', 'userdata', 'server-runtime.json'),
+    JSON.stringify({ origin: `http://127.0.0.1:${t3Server.address().port}` }));
+  const cli = path.join(home, 't3');
+  fs.writeFileSync(cli, '#!/bin/sh\n[ "$3" = issue ] && echo \'{"token":"x","sessionId":"s1"}\'\nexit 0\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(home, 'codex.toml'),
+    'model_provider = "hub"\n[model_providers.hub]\nbase_url = "http://hub/v1"\nexperimental_bearer_token = "test-key"\n');
+  fs.mkdirSync(path.join(home, 'oc'));
+  fs.writeFileSync(path.join(home, 'oc', 'opencode.json'), JSON.stringify({ providers: {
+    hub150: { package: '@ai-sdk/openai-compatible', settings: { baseURL: hubUrl + '/provider/mistral-vibe/v1', apiKey: 'k' }, models: opencode },
+  } }, null, 2) + '\n');
+  fs.mkdirSync(path.join(home, 'vibe'));
+  fs.writeFileSync(path.join(home, 'vibe', 'config.toml'),
+    `[[providers]]\nname = "mistral"\napi_base = "${hubUrl}/v1"\n${vibe}`);
+  return home;
+}
+
+function run(home) {
+  return new Promise(resolve => {
+    const child = spawn(process.execPath, [script, '--codex-config', path.join(home, 'codex.toml'), '--hub', hubUrl,
+      '--state-dir', path.join(home, 'state')], { env: { ...process.env, HOME: home, T3_CLI: path.join(home, 't3') } });
+    let out = '';
+    child.stdout.on('data', d => { out += d; });
+    child.stderr.on('data', d => { out += d; });
+    child.on('close', code => resolve({ code, out }));
+  });
+}
+
+const read = (home, ...p) => fs.readFileSync(path.join(home, ...p), 'utf8');
+const ocModels = home => JSON.parse(read(home, 'oc', 'opencode.json')).providers.hub150.models;
+const state = home => JSON.parse(read(home, 'state', 't3-model-sync.state.json'));
+
+// ---------- tests ----------
+
+test('OpenCode: first run is a baseline, later models are added and removed after 2 runs', async () => {
+  const home = setup({ opencode: { 'vibe/a': { name: 'A' } } });
+  hub.catalog = { 'vibe/a': catalogModel('vibe/a'), 'vibe/b': catalogModel('vibe/b') };
+  let r = await run(home);
+  assert.match(r.out, /opencode=baseline\(hub150:2\)/);
+  assert.deepEqual(Object.keys(ocModels(home)), ['vibe/a'], 'the baseline does not backfill vibe/b');
+  r = await run(home);
+  assert.match(r.out, /opencode=unchanged/);
+  assert.equal(r.code, 0);
+
+  hub.catalog['vibe/c'] = catalogModel('vibe/c', true);
+  r = await run(home);
+  assert.match(r.out, /opencode=refreshed\(\+hub150\/vibe\/c\)/);
+  assert.equal(r.code, 0);
+  assert.deepEqual(ocModels(home)['vibe/c'].variants.map(v => v.id), ['off', 'high']);
+  assert.equal(fs.readdirSync(path.join(home, 'oc')).filter(n => n.includes('.bak-t3-model-sync-')).length, 1);
+  assert.equal(state(home).opencode.expect, undefined);
+
+  delete hub.catalog['vibe/c'];
+  r = await run(home);
+  assert.match(r.out, /opencode=removal-pending/);
+  assert.ok(ocModels(home)['vibe/c']);
+  r = await run(home);
+  assert.match(r.out, /opencode=refreshed\(-hub150\/vibe\/c\)/);
+  assert.equal(ocModels(home)['vibe/c'], undefined);
+  assert.equal(r.code, 0);
+});
+
+test('OpenCode: a reload T3 never confirms is given up after 3 runs', async () => {
+  const home = setup();
+  hub.catalog = { 'vibe/a': catalogModel('vibe/a') };
+  await run(home);
+  hub.catalog['vibe/b'] = catalogModel('vibe/b');
+  t3.mode = 'fail';
+  for (let i = 0; i < 3; i++) {
+    const r = await run(home);
+    assert.match(r.out, /opencode=refresh-failed/);
+    assert.equal(r.code, 1);
+  }
+  let r = await run(home);
+  assert.match(r.out, /opencode=refresh-abandoned/);
+  r = await run(home);
+  assert.match(r.out, /opencode=unchanged/);
+  assert.equal(r.code, 0);
+});
+
+test('OpenCode: a failed removal keeps ownership and is retried', { skip: isRoot && 'needs a non-root user' }, async () => {
+  const home = setup();
+  hub.catalog = { 'vibe/a': catalogModel('vibe/a') };
+  await run(home);
+  hub.catalog['vibe/b'] = catalogModel('vibe/b');
+  await run(home);
+  delete hub.catalog['vibe/b'];
+  await run(home);
+  fs.chmodSync(path.join(home, 'oc'), 0o555);
+  let r = await run(home);
+  fs.chmodSync(path.join(home, 'oc'), 0o755);
+  assert.match(r.out, /opencode=error\(config write failed/);
+  assert.ok(state(home).opencode.owned['hub150/vibe/b'], 'still owned');
+  assert.equal(state(home).opencode.expect, undefined, 'nothing expected from a write that failed');
+  r = await run(home);
+  assert.match(r.out, /opencode=refreshed\(-hub150\/vibe\/b\)/);
+  assert.equal(ocModels(home)['vibe/b'], undefined);
+});
+
+test('OpenCode: a symlinked config stays a symlink', async () => {
+  const home = setup();
+  const real = path.join(home, 'real.json');
+  fs.renameSync(path.join(home, 'oc', 'opencode.json'), real);
+  fs.symlinkSync(real, path.join(home, 'oc', 'opencode.json'));
+  hub.catalog = { 'vibe/a': catalogModel('vibe/a') };
+  await run(home);
+  hub.catalog['vibe/b'] = catalogModel('vibe/b');
+  const r = await run(home);
+  assert.match(r.out, /opencode=refreshed/);
+  assert.ok(fs.lstatSync(path.join(home, 'oc', 'opencode.json')).isSymbolicLink());
+  assert.ok(JSON.parse(fs.readFileSync(real, 'utf8')).providers.hub150.models['vibe/b']);
+});
+
+test('Vibe: a failed add is retried, not left expected forever', { skip: isRoot && 'needs a non-root user' }, async () => {
+  const home = setup();
+  hub.vibe = ['vibe/a'];
+  let r = await run(home);
+  assert.match(r.out, /vibe=baseline\(1\)/);
+  hub.vibe.push('vibe/c');
+  fs.chmodSync(path.join(home, 'vibe'), 0o555);
+  r = await run(home);
+  fs.chmodSync(path.join(home, 'vibe'), 0o755);
+  assert.match(r.out, /vibe=error\(config write failed/);
+  assert.deepEqual(state(home).vibe.known, ['vibe/a'], 'not marked known');
+  r = await run(home);
+  assert.match(r.out, /vibe=refreshed\(\+c\)/);
+  assert.equal(r.code, 0);
+  assert.match(read(home, 'vibe', 'config.toml'), /\[\[models\]\]\nname = "vibe\/c"\nprovider = "mistral"\nalias = "c"\n$/);
+});
+
+test('Vibe: an error in one target does not stop the others', async () => {
+  const home = setup();
+  hub.catalog = { 'vibe/a': catalogModel('vibe/a') };
+  hub.vibe = ['vibe/a'];
+  await run(home);
+  fs.rmSync(path.join(home, 'vibe', 'config.toml'));
+  fs.mkdirSync(path.join(home, 'vibe', 'config.toml'));
+  hub.catalog['vibe/b'] = catalogModel('vibe/b');
+  const r = await run(home);
+  assert.match(r.out, /vibe=error\(/);
+  assert.match(r.out, /opencode=refreshed\(\+hub150\/vibe\/b\)/);
+  assert.equal(r.code, 1);
+});
+
+test('Vibe: a block with a sub-table after it is left in place', async () => {
+  const home = setup();
+  hub.vibe = ['vibe/a'];
+  await run(home);
+  hub.vibe.push('vibe/c');
+  await run(home);
+  fs.appendFileSync(path.join(home, 'vibe', 'config.toml'), '\n[models.extra]\nnote = "mine"\n');
+  const before = read(home, 'vibe', 'config.toml');
+  hub.vibe = ['vibe/a'];
+  await run(home);
+  const r = await run(home);
+  assert.match(r.out, /vibe=unchanged/);
+  assert.equal(read(home, 'vibe', 'config.toml'), before);
+  assert.deepEqual(state(home).vibe.owned, {});
+});
+
+test('Vibe: names and aliases in any string form are not duplicated', async () => {
+  const home = setup({ vibe: "\n[[models]]\nname = 'vibe/other'\nprovider = 'mistral'\nalias = 'c'\n\n[[models]]\nname = 'vibe/d'\nprovider = 'mistral'\nalias = 'dee'\n" });
+  hub.vibe = ['vibe/a'];
+  await run(home);
+  hub.vibe.push('vibe/c', 'vibe/d');
+  const r = await run(home);
+  assert.match(r.out, /vibe=refreshed\(\+vibe\/c\)/);
+  const text = read(home, 'vibe', 'config.toml');
+  assert.match(text, /name = "vibe\/c"\nprovider = "mistral"\nalias = "vibe\/c"/);
+  assert.doesNotMatch(text, /name = "vibe\/d"/);
+});
+
+test('Vibe: a block written by a run that died before saving state is taken back', async () => {
+  const home = setup();
+  hub.vibe = ['vibe/a'];
+  await run(home);
+  fs.appendFileSync(path.join(home, 'vibe', 'config.toml'),
+    '\n# t3-model-sync: added this model; edit or remove the comment to keep it\n[[models]]\nname = "vibe/c"\nprovider = "mistral"\nalias = "c"\n');
+  hub.vibe.push('vibe/c');
+  const r = await run(home);
+  assert.match(r.out, /vibe=refreshed\(\+c\)/);
+  assert.equal(read(home, 'vibe', 'config.toml').match(/name = "vibe\/c"/g).length, 1);
+  assert.ok(state(home).vibe.owned['vibe/c']);
+});
+
+test('OpenCode: an added entry the user deletes is not added again', async () => {
+  const home = setup();
+  hub.catalog = { 'vibe/a': catalogModel('vibe/a') };
+  await run(home);
+  hub.catalog['vibe/b'] = catalogModel('vibe/b');
+  await run(home);
+  const file = path.join(home, 'oc', 'opencode.json');
+  const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete doc.providers.hub150.models['vibe/b'];
+  fs.writeFileSync(file, JSON.stringify(doc, null, 2) + '\n');
+  const r = await run(home);
+  assert.match(r.out, /opencode=unchanged/);
+  assert.equal(ocModels(home)['vibe/b'], undefined);
+  assert.deepEqual(state(home).opencode.owned, {});
+});
