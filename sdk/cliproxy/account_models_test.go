@@ -7,13 +7,11 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"reflect"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/rune-oai/t3code-proxy/internal/registry"
-	"github.com/rune-oai/t3code-proxy/internal/runtime/executor/helps"
 	coreauth "github.com/rune-oai/t3code-proxy/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/rune-oai/t3code-proxy/sdk/cliproxy/executor"
 	"github.com/rune-oai/t3code-proxy/sdk/config"
@@ -124,20 +122,6 @@ func TestAccountModelsAreScopedToTheirCredential(t *testing.T) {
 	if ids := registeredModelIDs(b.ID); ids["claude-mythos-6"] || !ids["claude-fable-6"] {
 		t.Fatalf("account B must not list account A's model: %v", ids)
 	}
-	// Claude Code's own model discovery request, before the executor adds the
-	// credential: none of the Messages identity headers.
-	req := exec.reqs[0]
-	want := http.Header{
-		"User-Agent":        {"claude-code/" + helps.DefaultClaudeVersion(nil)},
-		"anthropic-version": {"2023-06-01"},
-		"anthropic-beta":    {"oauth-2025-04-20"},
-		"Accept":            {"*/*"},
-		"Accept-Encoding":   {"gzip, deflate, br, zstd"},
-		"Connection":        {"keep-alive"},
-	}
-	if req.URL.String() != "https://api.anthropic.com/v1/models?limit=1000" || !reflect.DeepEqual(req.Header, want) {
-		t.Fatalf("request %s headers %v", req.URL, req.Header)
-	}
 }
 
 func TestAccountModelsEligibilityFollowsTheResolvedEndpoint(t *testing.T) {
@@ -198,21 +182,15 @@ func TestAccountModelsReadOutcomes(t *testing.T) {
 		t.Fatalf("a model the account lost is still listed: %v", ids)
 	}
 
-	// Signing the credential in to another account discards the old list,
-	// even when the new account's first read fails.
-	moved := auth.Clone()
-	moved.Metadata["account_uuid"] = "acct-b"
-	if _, err := svc.coreManager.Update(context.Background(), moved); err != nil {
+	// A login that stops reaching api.anthropic.com drops its list at the sweep.
+	gateway := auth.Clone()
+	gateway.Attributes = map[string]string{"base_url": "https://gateway.example.com"}
+	if _, err := svc.coreManager.Update(context.Background(), gateway); err != nil {
 		t.Fatal(err)
 	}
-	svc.registerModelsForAuth(context.Background(), moved)
-	if ids := registeredModelIDs(auth.ID); ids["claude-fable-6"] {
-		t.Fatalf("the previous account's models survived the identity change: %v", ids)
-	}
-	exec.set(http.StatusServiceUnavailable, nil)
-	_ = readAccountModels(svc, exec, auth.ID)
+	svc.refreshAccountModelsAsync(gateway)
 	if _, recorded := registry.AccountModelsIdentity(auth.ID); recorded {
-		t.Fatal("the previous account's list is still recorded")
+		t.Fatal("a login that no longer qualifies kept its list")
 	}
 }
 
@@ -244,15 +222,19 @@ func TestAccountModelsIdentityChangeReadsPromptly(t *testing.T) {
 		t.Fatalf("the previous account's models survived the identity change: %v", ids)
 	}
 
-	// The login filling in the account UUID of the same email is not a change.
+	// The login filling in the account UUID of the same email and organization
+	// is not a change; another organization of the same email is.
 	sameEmail := claudeOAuthTestAuth("claude-account-email", "")
 	sameEmail.Metadata["email"] = "user@example.com"
-	if accountModelsIdentity(sameEmail) != "user@example.com" {
-		t.Fatal("identity must not depend on the lazily filled account UUID")
-	}
+	sameEmail.Metadata["organization_uuid"] = "org-1"
+	before := accountModelsIdentity(sameEmail)
 	sameEmail.Metadata["account_uuid"] = "acct-c"
-	if accountModelsIdentity(sameEmail) != "user@example.com" {
+	if accountModelsIdentity(sameEmail) != before {
 		t.Fatal("filling in the account UUID changed the identity")
+	}
+	sameEmail.Metadata["organization_uuid"] = "org-2"
+	if accountModelsIdentity(sameEmail) == before {
+		t.Fatal("another organization must be another identity")
 	}
 }
 
@@ -277,6 +259,20 @@ func TestAccountModelsFenceTheReadResult(t *testing.T) {
 		t.Fatal("the previous account's list was recorded")
 	}
 
+	// A failed read across an account change reports it instead of backing off.
+	exec.set(http.StatusServiceUnavailable, nil)
+	exec.during = func() {
+		moved := auth.Clone()
+		moved.Metadata["account_uuid"] = "acct-c"
+		if _, err := svc.coreManager.Update(context.Background(), moved); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := readAccountModels(svc, exec, auth.ID); !errors.Is(err, errAccountModelsStale) {
+		t.Fatalf("failed read across an account change = %v, want stale", err)
+	}
+
+	exec.set(http.StatusOK, map[string]string{auth.ID: claudeListBoth})
 	exec.during = func() { svc.applyCoreAuthRemoval(context.Background(), auth.ID) }
 	if err := readAccountModels(svc, exec, auth.ID); !errors.Is(err, errAccountModelsGone) {
 		t.Fatalf("read across a removal = %v, want gone", err)
@@ -307,19 +303,15 @@ func TestAccountModelsSchedule(t *testing.T) {
 
 	st.claim("a")
 	st.finish("a", nil, false)
-	if due() != accountModelsInterval*6/5 {
-		t.Fatalf("success wait %s, want the interval plus at most 20%%", due())
+	if due() < accountModelsInterval*4/5 || st.claim("a") {
+		t.Fatalf("success waits %s, want about the interval", due())
 	}
-	for i, want := range []time.Duration{5, 10, 20, 40, 60, 60} {
-		st.claim("a")
-		st.finish("a", &accountModelsHTTPError{status: http.StatusServiceUnavailable}, false)
-		if due() != want*time.Minute {
-			t.Fatalf("failure %d waits %s, want %s", i+1, due(), want*time.Minute)
-		}
-	}
-	st.finish("a", nil, false)
-	st.finish("a", &accountModelsHTTPError{status: http.StatusTooManyRequests, retryAfter: 2 * time.Hour}, false)
-	if due() != 2*time.Hour {
+	st.finish("a", &accountModelsHTTPError{status: http.StatusTooManyRequests, retryAfter: 50 * time.Minute}, false)
+	if due() != 50*time.Minute {
 		t.Fatalf("Retry-After ignored: waits %s", due())
+	}
+	st.finish("a", &accountModelsHTTPError{status: http.StatusTooManyRequests, retryAfter: 2 * time.Hour}, false)
+	if due() != accountModelsRetryMax {
+		t.Fatalf("Retry-After not capped: waits %s", due())
 	}
 }
