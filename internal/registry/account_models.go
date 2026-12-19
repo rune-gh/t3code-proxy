@@ -257,7 +257,9 @@ type DiscoveredModel struct {
 }
 
 // DiscoveredModels returns the models accounts list that the catalog does not
-// have yet, ordered by provider and model.
+// have yet, and the models OpenAI-compatible upstreams list that their models
+// lists do not declare (provider is the upstream name), ordered by provider
+// and model.
 func DiscoveredModels() []DiscoveredModel {
 	catalogs := map[string]map[string]struct{}{}
 	for _, provider := range []string{"claude", "xai", "antigravity"} {
@@ -307,6 +309,7 @@ func DiscoveredModels() []DiscoveredModel {
 	for _, report := range found {
 		out = append(out, *report)
 	}
+	out = append(out, discoveredUpstreamModels(served)...)
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Provider != out[j].Provider {
 			return out[i].Provider < out[j].Provider
