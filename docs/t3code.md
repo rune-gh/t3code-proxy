@@ -218,7 +218,7 @@ To run both through the hub, give the hub both keys as two upstreams.
    `vibe/<model>`, so nothing else spends the Vibe budget by accident. On macOS, Vibe keeps its key
    in the keychain under the service `ai.mistral.vibe`.
 3. With `discover-models`, the hub reads Mistral's `GET /v1/models` with the upstream's first key
-   at startup and about hourly after, and lists every chat model there, a new release included,
+   (the next key if Mistral refuses it) at startup and about hourly after, and lists every chat model there, a new release included,
    with Mistral's display name, context window, image input and reasoning levels. Models are no
    longer listed by hand. List one under `models:` only to override it: the entry wins over what
    Mistral reports, for example `thinking: {levels: [high]}` to hide "thinking off". A model

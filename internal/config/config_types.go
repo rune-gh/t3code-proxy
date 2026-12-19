@@ -1145,7 +1145,8 @@ type OpenAICompatibility struct {
 
 	// DiscoverModels lists the chat models the upstream reports through
 	// GET {base-url}/models in addition to Models, read with its first usable
-	// key at startup and about hourly after. Models entries win on conflict.
+	// key (the next one when the upstream refuses it) at startup and about
+	// hourly after. Models entries win on conflict.
 	DiscoverModels bool `yaml:"discover-models,omitempty" json:"discover-models,omitempty"`
 
 	// Headers optionally adds extra HTTP headers for requests sent to this provider.

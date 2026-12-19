@@ -1062,7 +1062,7 @@ upstream:
 #           # connection-pool: # optional: per-key override of the group pool block
 #           #   enabled: true
 #         - api-key: "sk-or-v1-...b781" # without proxy-url
-#       discover-models: false # optional: also list the chat models GET {base-url}/models reports (read with the first key at startup and hourly); models entries below win
+#       discover-models: false # optional: also list the chat models GET {base-url}/models reports (read with the first key, or the next one on 401/403, at startup and hourly); models entries below win
 #       models: # The models supported by the provider.
 #         - name: "moonshotai/kimi-k2:free" # The actual model name.
 #           alias: "kimi-k2"               # The alias used in the API.

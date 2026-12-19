@@ -24,8 +24,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `discover-models: true` on an OpenAI-compatible upstream lists the chat models its
   `GET {base-url}/models` reports, so a new Mistral model reaches clients, OpenCode's catalog
   included, without editing `config.yaml`. The hub reads the list with the upstream's first key
-  at startup and about hourly after, on the same schedule, backoff and fencing as account
-  discovery. Models the payload marks as non-chat (`capabilities.completion_chat: false`) or
+  (moving on to the next key when the upstream refuses one with 401 or 403) at startup and about
+  hourly after, on the same schedule, backoff and fencing as account discovery. Each
+  `openai-compatibility` entry keeps its own list, also when entries share a name. Models the payload marks as non-chat (`capabilities.completion_chat: false`) or
   deprecated with a past date are skipped. A discovered model gets alias = name = its ID,
   Mistral's display name, context window, image input and reasoning levels; prefix,
   `force-model-prefix` and `reserved-for` apply as to configured models, and a `models:` entry
