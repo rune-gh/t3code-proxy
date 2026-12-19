@@ -777,6 +777,14 @@ func (s *Service) applyAntigravityModelHints(ctx context.Context, auth *coreauth
 		}
 		antigravityCapabilityMu.Unlock()
 		s.cfgMu.RUnlock()
+		// A removal that ran since the fence check has already forgotten the
+		// credential; do not leave its report behind. The manager is read
+		// outside the locks above.
+		if updated && s.coreManager != nil {
+			if _, exists := s.coreManager.GetByID(auth.ID); !exists {
+				registry.ForgetAccountModels(auth.ID)
+			}
+		}
 	} else {
 		// Older capability-only responses cannot revoke model entitlements.
 		aliasMap := s.buildAntigravityReverseAliasMap(auth)
