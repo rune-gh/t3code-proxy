@@ -14,7 +14,8 @@ import (
 
 // Upstream model discovery lists the chat models an OpenAI-compatible upstream
 // with discover-models reports through GET {base-url}/models. One list is kept
-// per upstream, because every key of an upstream reaches the same models.
+// per upstream entry (the caller's key), because every key of an entry reaches
+// the same models; entries that share a name are kept apart.
 // Configured models keep precedence: a discovered model only adds an ID the
 // upstream's models list does not declare.
 
@@ -36,40 +37,41 @@ type UpstreamModel struct {
 }
 
 type upstreamModelsEntry struct {
-	name        string
-	providerKey string
-	// fingerprint names the upstream configuration and credential the list was
-	// read with. A list is only used while the upstream still matches it.
+	// name is the upstream's configured name. Several entries can share it;
+	// each is recorded under its own key.
+	name string
+	// fingerprint names the upstream configuration and credentials the list
+	// was read with. A list is only used while the upstream still matches it.
 	fingerprint string
 	models      []UpstreamModel
 	// declared holds the lower-cased names and aliases the upstream's models
 	// list declared at its last registration.
 	declared map[string]struct{}
+	// clients are the upstream credentials the list was registered for.
+	clients map[string]struct{}
 }
 
 var upstreamModels struct {
 	sync.Mutex
-	byName    map[string]*upstreamModelsEntry
+	byKey     map[string]*upstreamModelsEntry
 	announced map[string]struct{}
 }
 
-func upstreamModelsKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
-
-// SetUpstreamModels records the chat models an upstream listed in a successful
-// read under fingerprint, replacing its previous list. It reports whether the
-// recorded list changed.
-func SetUpstreamModels(name, providerKey, fingerprint string, models []UpstreamModel) bool {
+// SetUpstreamModels records the chat models the upstream entry key (named
+// name) listed in a successful read under fingerprint, replacing its previous
+// list. It reports whether the recorded list changed.
+func SetUpstreamModels(key, name, fingerprint string, models []UpstreamModel) bool {
 	seen := make(map[string]struct{}, len(models))
 	kept := make([]UpstreamModel, 0, len(models))
 	for _, model := range models {
-		key := strings.ToLower(model.ID)
+		id := strings.ToLower(model.ID)
 		if !IsAdoptableModelID(model.ID) {
 			continue
 		}
-		if _, dup := seen[key]; dup {
+		if _, dup := seen[id]; dup {
 			continue
 		}
-		seen[key] = struct{}{}
+		seen[id] = struct{}{}
 		kept = append(kept, model)
 	}
 	sort.Slice(kept, func(i, j int) bool { return kept[i].ID < kept[j].ID })
@@ -81,20 +83,19 @@ func SetUpstreamModels(name, providerKey, fingerprint string, models []UpstreamM
 
 	upstreamModels.Lock()
 	defer upstreamModels.Unlock()
-	key := upstreamModelsKey(name)
-	previous := upstreamModels.byName[key]
-	if upstreamModels.byName == nil {
-		upstreamModels.byName = make(map[string]*upstreamModelsEntry)
+	previous := upstreamModels.byKey[key]
+	if upstreamModels.byKey == nil {
+		upstreamModels.byKey = make(map[string]*upstreamModelsEntry)
 	}
-	entry := &upstreamModelsEntry{name: strings.TrimSpace(name), providerKey: providerKey, fingerprint: fingerprint, models: kept}
+	entry := &upstreamModelsEntry{name: strings.TrimSpace(name), fingerprint: fingerprint, models: kept}
 	if previous != nil {
-		entry.declared = previous.declared
+		entry.declared, entry.clients = previous.declared, previous.clients
 	}
-	upstreamModels.byName[key] = entry
+	upstreamModels.byKey[key] = entry
 	if previous == nil {
 		return true
 	}
-	return previous.fingerprint != fingerprint || previous.providerKey != providerKey || !slices.EqualFunc(previous.models, kept, upstreamModelEqual)
+	return previous.fingerprint != fingerprint || previous.name != entry.name || !slices.EqualFunc(previous.models, kept, upstreamModelEqual)
 }
 
 func upstreamModelEqual(a, b UpstreamModel) bool {
@@ -108,12 +109,12 @@ func upstreamModelEqual(a, b UpstreamModel) bool {
 	return a.Thinking.ZeroAllowed == b.Thinking.ZeroAllowed && slices.Equal(a.Thinking.Levels, b.Thinking.Levels)
 }
 
-// UndeclaredUpstreamModels returns the models the upstream listed under
-// fingerprint that declared (its configured model names and aliases) lacks,
-// and remembers declared for the discovered-models report. It logs each model
-// the first time the hub lists it. A list read under another fingerprint is
-// ignored.
-func UndeclaredUpstreamModels(name, fingerprint string, declared []string) []UpstreamModel {
+// UndeclaredUpstreamModels returns the models the upstream entry key listed
+// under fingerprint that declared (its configured model names and aliases)
+// lacks, and remembers declared and clientID for the discovered-models report.
+// It logs each model the first time the hub lists it for the upstream's name.
+// A list read under another fingerprint is ignored.
+func UndeclaredUpstreamModels(key, fingerprint string, declared []string, clientID string) []UpstreamModel {
 	declaredSet := make(map[string]struct{}, len(declared))
 	for _, id := range declared {
 		if id = strings.ToLower(strings.TrimSpace(id)); id != "" {
@@ -122,18 +123,24 @@ func UndeclaredUpstreamModels(name, fingerprint string, declared []string) []Ups
 	}
 	upstreamModels.Lock()
 	defer upstreamModels.Unlock()
-	entry := upstreamModels.byName[upstreamModelsKey(name)]
+	entry := upstreamModels.byKey[key]
 	if entry == nil || entry.fingerprint != fingerprint {
 		return nil
 	}
 	entry.declared = declaredSet
+	if clientID != "" {
+		if entry.clients == nil {
+			entry.clients = make(map[string]struct{})
+		}
+		entry.clients[clientID] = struct{}{}
+	}
 	var out []UpstreamModel
 	for _, model := range entry.models {
 		if _, ok := declaredSet[strings.ToLower(model.ID)]; ok {
 			continue
 		}
 		out = append(out, model)
-		announceKey := entry.name + "/" + strings.ToLower(model.ID)
+		announceKey := strings.ToLower(entry.name) + "/" + strings.ToLower(model.ID)
 		if _, done := upstreamModels.announced[announceKey]; done {
 			continue
 		}
@@ -146,34 +153,33 @@ func UndeclaredUpstreamModels(name, fingerprint string, declared []string) []Ups
 	return out
 }
 
-// UpstreamModelsRecorded reports whether a list is recorded for the upstream.
-func UpstreamModelsRecorded(name string) bool {
+// UpstreamModelsRecorded reports whether a list is recorded for the upstream entry key.
+func UpstreamModelsRecorded(key string) bool {
 	upstreamModels.Lock()
 	defer upstreamModels.Unlock()
-	_, ok := upstreamModels.byName[upstreamModelsKey(name)]
+	_, ok := upstreamModels.byKey[key]
 	return ok
 }
 
-// UpstreamModelNames returns the upstreams with a recorded list.
-func UpstreamModelNames() []string {
+// UpstreamModelKeys returns the upstream entries with a recorded list.
+func UpstreamModelKeys() []string {
 	upstreamModels.Lock()
 	defer upstreamModels.Unlock()
-	names := make([]string, 0, len(upstreamModels.byName))
-	for _, entry := range upstreamModels.byName {
-		names = append(names, entry.name)
+	keys := make([]string, 0, len(upstreamModels.byKey))
+	for key := range upstreamModels.byKey {
+		keys = append(keys, key)
 	}
-	sort.Strings(names)
-	return names
+	sort.Strings(keys)
+	return keys
 }
 
-// ForgetUpstreamModels drops the upstream's recorded list and reports whether
-// it had one.
-func ForgetUpstreamModels(name string) bool {
+// ForgetUpstreamModels drops the upstream entry's recorded list and reports
+// whether it had one.
+func ForgetUpstreamModels(key string) bool {
 	upstreamModels.Lock()
 	defer upstreamModels.Unlock()
-	key := upstreamModelsKey(name)
-	_, had := upstreamModels.byName[key]
-	delete(upstreamModels.byName, key)
+	_, had := upstreamModels.byKey[key]
+	delete(upstreamModels.byKey, key)
 	return had
 }
 
@@ -181,58 +187,77 @@ func ForgetUpstreamModels(name string) bool {
 func ResetUpstreamModels() {
 	upstreamModels.Lock()
 	defer upstreamModels.Unlock()
-	upstreamModels.byName, upstreamModels.announced = nil, nil
+	upstreamModels.byKey, upstreamModels.announced = nil, nil
 }
 
 // discoveredUpstreamModels reports the models upstreams list that their models
-// lists do not declare. Accounts counts the upstream's registered credentials.
+// lists do not declare, one row per upstream name and model. Accounts counts
+// the registered credentials of the entries that list it.
 func discoveredUpstreamModels(served *ModelRegistry) []DiscoveredModel {
 	type pending struct {
-		name, providerKey string
-		ids               []string
+		name    string
+		ids     []string
+		clients []string
 	}
 	var entries []pending
 	upstreamModels.Lock()
-	for _, entry := range upstreamModels.byName {
-		p := pending{name: entry.name, providerKey: entry.providerKey}
+	for _, entry := range upstreamModels.byKey {
+		p := pending{name: entry.name}
 		for _, model := range entry.models {
 			if _, ok := entry.declared[strings.ToLower(model.ID)]; !ok {
 				p.ids = append(p.ids, model.ID)
 			}
 		}
+		for clientID := range entry.clients {
+			p.clients = append(p.clients, clientID)
+		}
 		entries = append(entries, p)
 	}
 	upstreamModels.Unlock()
 
-	var out []DiscoveredModel
+	type rowKey struct{ name, model string }
+	rows := make(map[rowKey]*DiscoveredModel)
+	var order []rowKey
 	for _, entry := range entries {
-		clients := served.clientsOfProvider(entry.providerKey)
+		var clients []string
+		for _, clientID := range entry.clients {
+			if served.clientRegistered(clientID) {
+				clients = append(clients, clientID)
+			}
+		}
 		for _, id := range entry.ids {
-			report := DiscoveredModel{Provider: entry.name, Model: id, Accounts: len(clients), Reason: "excluded"}
+			k := rowKey{strings.ToLower(entry.name), strings.ToLower(id)}
+			row := rows[k]
+			if row == nil {
+				row = &DiscoveredModel{Provider: entry.name, Model: id, Reason: "excluded"}
+				rows[k] = row
+				order = append(order, k)
+			}
+			row.Accounts += len(clients)
+			if row.Listed {
+				continue
+			}
 			for _, clientID := range clients {
 				if served.clientServesModel(clientID, id) {
-					report.Listed, report.Reason = true, ""
+					row.Listed, row.Reason = true, ""
 					break
 				}
 			}
-			out = append(out, report)
 		}
+	}
+	out := make([]DiscoveredModel, 0, len(order))
+	for _, k := range order {
+		out = append(out, *rows[k])
 	}
 	return out
 }
 
-// clientsOfProvider returns the clients registered under provider.
-func (r *ModelRegistry) clientsOfProvider(provider string) []string {
+// clientRegistered reports whether the registry holds models for clientID.
+func (r *ModelRegistry) clientRegistered(clientID string) bool {
 	r.mutex.RLock()
 	defer r.mutex.RUnlock()
-	var out []string
-	for clientID, registered := range r.clientProviders {
-		if strings.EqualFold(registered, provider) {
-			out = append(out, clientID)
-		}
-	}
-	sort.Strings(out)
-	return out
+	_, ok := r.clientModels[clientID]
+	return ok
 }
 
 // ParseOpenAICompatModels reads the body of an OpenAI-compatible GET /models.

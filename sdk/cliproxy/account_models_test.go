@@ -22,6 +22,8 @@ type accountModelsExecutor struct {
 	provider string
 	mu       sync.Mutex
 	status   int
+	// statuses overrides status per credential.
+	statuses map[string]int
 	bodies   map[string]string
 	reqs     []*http.Request
 	// during runs while a read is in flight, before it answers.
@@ -50,6 +52,9 @@ func (e *accountModelsExecutor) HttpRequest(_ context.Context, auth *coreauth.Au
 	defer e.mu.Unlock()
 	e.reqs = append(e.reqs, req)
 	status := e.status
+	if override := e.statuses[auth.ID]; override != 0 {
+		status = override
+	}
 	if status == 0 {
 		status = http.StatusOK
 	}

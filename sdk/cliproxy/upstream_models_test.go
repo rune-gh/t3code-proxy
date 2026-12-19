@@ -15,6 +15,7 @@ import (
 const (
 	upstreamTestProvider = "openai-compatible-mistral-vibe"
 	upstreamTestAuthID   = "mistral-vibe-key-1"
+	upstreamTestKey      = "0:mistral-vibe"
 	// upstreamListFull lists a model the config declares (with another name),
 	// a new chat model, a new alias and a non-chat model.
 	upstreamListFull = `{"object":"list","data":[
@@ -93,7 +94,7 @@ func newUpstreamModelsTestServiceWithAuth(t *testing.T, cfg *config.Config, auth
 // because re-registration binds the real OpenAI-compatible executor.
 func readUpstreamModels(svc *Service, exec *accountModelsExecutor) error {
 	svc.coreManager.RegisterExecutor(exec)
-	return svc.refreshUpstreamModels(context.Background(), "mistral-vibe")
+	return svc.refreshUpstreamModels(context.Background(), upstreamTestKey)
 }
 
 // reregisterUpstreamTestAuth registers the manager's copy of the test
@@ -232,7 +233,7 @@ func TestUpstreamModelsReadFencedByConfigReload(t *testing.T) {
 	if err := readUpstreamModels(svc, exec); !errors.Is(err, errAccountModelsStale) {
 		t.Fatalf("read error = %v, want the stale-read fence", err)
 	}
-	if registry.UpstreamModelsRecorded("mistral-vibe") {
+	if registry.UpstreamModelsRecorded(upstreamTestKey) {
 		t.Fatal("a list read under the old configuration must not be recorded")
 	}
 	reregisterUpstreamTestAuth(t, svc)
@@ -265,7 +266,135 @@ func TestUpstreamModelsDropWhenDiscoveryIsTurnedOff(t *testing.T) {
 	if ids["vibe/mistral-5-flash"] || !ids["vibe/mistral-medium-latest"] {
 		t.Fatalf("registered %v, want only configured models once discovery is off", ids)
 	}
-	if registry.UpstreamModelsRecorded("mistral-vibe") {
+	if registry.UpstreamModelsRecorded(upstreamTestKey) {
 		t.Fatal("turning discovery off must drop the upstream's list")
+	}
+}
+
+// sameNameAuth is a credential of the openai-compatibility entry at index,
+// all of which are named "mistral".
+func sameNameAuth(id, index, key string) *coreauth.Auth {
+	return &coreauth.Auth{
+		ID:       id,
+		Provider: "openai-compatible-mistral",
+		Label:    "mistral",
+		Status:   coreauth.StatusActive,
+		Attributes: map[string]string{
+			"source":       "config:mistral[" + id + "]",
+			"base_url":     "https://api.mistral.ai/v1",
+			"compat_name":  "mistral",
+			"provider_key": "openai-compatible-mistral",
+			"config_index": index,
+			"api_key":      key,
+		},
+	}
+}
+
+func TestUpstreamModelsSameNamedEntriesKeepTheirOwnLists(t *testing.T) {
+	registry.ResetUpstreamModels()
+	cfg := &config.Config{}
+	cfg.OpenAICompatibility = []config.OpenAICompatibility{
+		{Name: "mistral", BaseURL: "https://api.mistral.ai/v1", DiscoverModels: true,
+			APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: "key-a"}}},
+		{Name: "mistral", BaseURL: "https://api.mistral.ai/v1",
+			APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: "key-b"}},
+			Models:        []config.OpenAICompatibilityModel{{Name: "mistral-medium-latest", Alias: "mistral-medium-latest"}}},
+	}
+	a, b := sameNameAuth("mistral-a", "0", "key-a"), sameNameAuth("mistral-b", "1", "key-b")
+	exec := &accountModelsExecutor{provider: "openai-compatible-mistral"}
+	manager := coreauth.NewManager(nil, nil, nil)
+	manager.RegisterExecutor(exec)
+	svc := &Service{cfg: cfg, coreManager: manager}
+	for _, auth := range []*coreauth.Auth{a, b} {
+		if _, err := manager.Register(context.Background(), auth); err != nil {
+			t.Fatalf("register %s: %v", auth.ID, err)
+		}
+	}
+	t.Cleanup(func() {
+		registry.ResetUpstreamModels()
+		GlobalModelRegistry().UnregisterClient(a.ID)
+		GlobalModelRegistry().UnregisterClient(b.ID)
+	})
+	exec.set(http.StatusOK, map[string]string{a.ID: upstreamListShort})
+	svc.coreManager.RegisterExecutor(exec)
+	if err := svc.refreshUpstreamModels(context.Background(), "0:mistral"); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if len(exec.reqs) != 1 {
+		t.Fatalf("requests = %d, want one read with the opted-in entry's key", len(exec.reqs))
+	}
+
+	// Registering the entry without discovery, as every config reload does,
+	// must leave the other entry's list alone.
+	for range 2 {
+		for _, id := range []string{b.ID, a.ID} {
+			current, _ := manager.GetByID(id)
+			svc.registerModelsForAuth(context.Background(), current)
+		}
+	}
+	if !registry.UpstreamModelsRecorded("0:mistral") {
+		t.Fatal("registering the same-named entry without discovery dropped the opted-in entry's list")
+	}
+	if ids := registeredModelIDs(a.ID); !ids["mistral-5-flash"] {
+		t.Fatalf("opted-in entry registered %v, want its discovered model", ids)
+	}
+	if ids := registeredModelIDs(b.ID); ids["mistral-5-flash"] || !ids["mistral-medium-latest"] {
+		t.Fatalf("entry without discovery registered %v, want only its configured model", ids)
+	}
+	var rows []registry.DiscoveredModel
+	for _, model := range registry.DiscoveredModels() {
+		if model.Provider == "mistral" {
+			rows = append(rows, model)
+		}
+	}
+	if len(rows) != 1 || rows[0].Model != "mistral-5-flash" || rows[0].Accounts != 1 || !rows[0].Listed {
+		t.Fatalf("report %+v, want mistral-5-flash once, listed on the opted-in entry's one key", rows)
+	}
+}
+
+func upstreamTwoKeyService(t *testing.T) (*Service, *accountModelsExecutor, *coreauth.Auth, *coreauth.Auth) {
+	t.Helper()
+	cfg := upstreamTestConfig(true)
+	cfg.OpenAICompatibility[0].APIKeyEntries = []config.OpenAICompatibilityAPIKey{{APIKey: "revoked-key"}, {APIKey: "test-key"}}
+	first := upstreamTestAuth()
+	first.ID = "mistral-vibe-key-0"
+	first.Attributes["api_key"] = "revoked-key"
+	second := upstreamTestAuth()
+	svc, exec := newUpstreamModelsTestServiceWithAuth(t, cfg, second)
+	if _, err := svc.coreManager.Register(context.Background(), first); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	t.Cleanup(func() { GlobalModelRegistry().UnregisterClient(first.ID) })
+	return svc, exec, first, second
+}
+
+func TestUpstreamModelsReadFallsBackFromARefusedKey(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		svc, exec, first, second := upstreamTwoKeyService(t)
+		exec.set(http.StatusOK, map[string]string{second.ID: upstreamListShort})
+		exec.statuses = map[string]int{first.ID: status}
+		if err := readUpstreamModels(svc, exec); err != nil {
+			t.Fatalf("HTTP %d on the first key: read error %v, want the second key to read the list", status, err)
+		}
+		if len(exec.reqs) != 2 {
+			t.Fatalf("HTTP %d: requests = %d, want the refused key then the next", status, len(exec.reqs))
+		}
+		if ids := registeredModelIDs(second.ID); !ids["vibe/mistral-5-flash"] {
+			t.Fatalf("HTTP %d: registered %v, want the list read with the second key", status, ids)
+		}
+	}
+}
+
+func TestUpstreamModelsReadDoesNotFallBackOnOtherErrors(t *testing.T) {
+	svc, exec, first, _ := upstreamTwoKeyService(t)
+	exec.set(http.StatusOK, map[string]string{upstreamTestAuthID: upstreamListShort})
+	exec.statuses = map[string]int{first.ID: http.StatusTooManyRequests}
+	errRead := readUpstreamModels(svc, exec)
+	var httpErr *accountModelsHTTPError
+	if !errors.As(errRead, &httpErr) || httpErr.status != http.StatusTooManyRequests {
+		t.Fatalf("read error = %v, want the first key's 429 so the read backs off", errRead)
+	}
+	if len(exec.reqs) != 1 {
+		t.Fatalf("requests = %d, want no fallback after a non-auth failure", len(exec.reqs))
 	}
 }

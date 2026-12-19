@@ -77,20 +77,23 @@ func TestUpstreamModelsAreScopedToTheirFingerprint(t *testing.T) {
 	ResetUpstreamModels()
 	t.Cleanup(ResetUpstreamModels)
 	models := []UpstreamModel{{ID: "mistral-5-flash"}, {ID: "Codestral-Latest"}, {ID: "mistral-5-flash"}, {ID: "bad id"}}
-	if !SetUpstreamModels("Mistral-Vibe", "openai-compatible-mistral-vibe", "fp-1", models) {
+	if !SetUpstreamModels("0:mistral-vibe", "Mistral-Vibe", "fp-1", models) {
 		t.Fatal("first list must report a change")
 	}
-	if SetUpstreamModels("mistral-vibe", "openai-compatible-mistral-vibe", "fp-1", models) {
+	if SetUpstreamModels("0:mistral-vibe", "Mistral-Vibe", "fp-1", models) {
 		t.Fatal("the same list must not report a change")
 	}
-	if got := UndeclaredUpstreamModels("mistral-vibe", "fp-2", nil); got != nil {
+	if got := UndeclaredUpstreamModels("0:mistral-vibe", "fp-2", nil, ""); got != nil {
 		t.Fatalf("a list read under another fingerprint must be ignored: %+v", got)
 	}
-	got := UndeclaredUpstreamModels("MISTRAL-VIBE", "fp-1", []string{"codestral-latest", ""})
+	got := UndeclaredUpstreamModels("0:mistral-vibe", "fp-1", []string{"codestral-latest", ""}, "")
 	if len(got) != 1 || got[0].ID != "mistral-5-flash" {
 		t.Fatalf("undeclared = %+v, want only mistral-5-flash (declared names match case-insensitively, duplicates and bad IDs dropped)", got)
 	}
-	if !ForgetUpstreamModels("mistral-vibe") || UpstreamModelsRecorded("mistral-vibe") {
+	if got := UndeclaredUpstreamModels("1:mistral-vibe", "fp-1", nil, ""); got != nil {
+		t.Fatalf("another entry's key must not see this list: %+v", got)
+	}
+	if !ForgetUpstreamModels("0:mistral-vibe") || UpstreamModelsRecorded("0:mistral-vibe") {
 		t.Fatal("forget must drop the list")
 	}
 }
