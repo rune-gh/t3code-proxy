@@ -211,14 +211,20 @@ budget, and the key Mistral Vibe gets when you sign in with Mistral draws on the
 To run both through the hub, give the hub both keys as two upstreams.
 
 1. Keep the console key as the `mistral` upstream (`api-keys.openai-compatibility`, base URL
-   `https://api.mistral.ai/v1`). OpenCode and other clients use it as `<model>`.
-2. Add the Vibe key as a second upstream with the same base URL and models and `prefix: vibe`, and
-   set `force-model-prefix: true`. Its models are then reachable only as `vibe/<model>`, so nothing
-   else spends the Vibe budget by accident. On macOS, Vibe keeps its key in the keychain under the
-   service `ai.mistral.vibe`.
-3. Declare the reasoning levels Mistral accepts on models that have them, for example
-   `thinking: {levels: [none, high], zero-allowed: true}` on `mistral-vibe-cli-latest`. Without it
-   the hub turns "thinking off" into `reasoning_effort: low`, which Mistral rejects.
+   `https://api.mistral.ai/v1`) with `discover-models: true`. OpenCode and other clients use it as
+   `<model>`.
+2. Add the Vibe key as a second upstream with the same base URL, `discover-models: true` and
+   `prefix: vibe`, and set `force-model-prefix: true`. Its models are then reachable only as
+   `vibe/<model>`, so nothing else spends the Vibe budget by accident. On macOS, Vibe keeps its key
+   in the keychain under the service `ai.mistral.vibe`.
+3. With `discover-models`, the hub reads Mistral's `GET /v1/models` with the upstream's first key
+   at startup and about hourly after, and lists every chat model there, a new release included,
+   with Mistral's display name, context window, image input and reasoning levels. Models are no
+   longer listed by hand. List one under `models:` only to override it: the entry wins over what
+   Mistral reports, for example `thinking: {levels: [high]}` to hide "thinking off". A model
+   Mistral drops disappears from the hub at the next successful read; a failed read keeps the
+   last list. `GET /v8/management/models/discovered` shows the models the hub found that `models:`
+   does not declare, with the upstream's name as the provider.
 4. Choose the client that spends the Vibe budget:
    - **OpenCode.** Set `reserved-for: opencode` on the Vibe upstream. Only OpenCode lists and
      uses the `vibe/<model>` models, in its catalog as `t3code-proxy/vibe/<model>`. Every other
@@ -242,13 +248,15 @@ api-keys:
     - name: mistral
       base-url: https://api.mistral.ai/v1
       keys: [{api-key: "<console key>"}]
-      models: [{name: mistral-medium-latest}]
+      discover-models: true
     - name: mistral-vibe
       prefix: vibe
       reserved-for: opencode
       base-url: https://api.mistral.ai/v1
       keys: [{api-key: "<Vibe key>"}]
+      discover-models: true
       models:
+        # Optional: an entry overrides what Mistral reports for that model.
         - name: mistral-vibe-cli-latest
           thinking: {levels: [none, high], zero-allowed: true}
 ```
@@ -308,8 +316,9 @@ The web panel's Overview page shows the same banked resets and has its own **Use
 
 The hub lists a model as soon as an account can use it, before the community catalog has it:
 Codex and Antigravity accounts are re-read every 15 and 30 minutes, Claude and xAI accounts every
-hour. `GET /v8/management/models/discovered` shows what the hub found that the catalog lacks, and
-why a model is not listed.
+hour, and OpenAI-compatible upstreams with `discover-models: true` every hour (see
+[Mistral](#mistral-opencode-and-vibe)). `GET /v8/management/models/discovered` shows what the hub
+found that the catalog or the upstream's `models:` list lacks, and why a model is not listed.
 
 T3 Code reloads Codex and Claude model lists on its own, but not Antigravity's, and Grok keeps its
 own cache. Run `scripts/t3-model-sync.mjs` after each machine's 5-minute hub refresh job. It
