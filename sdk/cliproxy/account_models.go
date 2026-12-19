@@ -425,7 +425,7 @@ func (s *Service) readAccountModels(ctx context.Context, auth *coreauth.Auth, so
 }
 
 // startAccountModelsRefresher re-reads due Claude and xAI credentials' model
-// lists until ctx ends.
+// lists, and due discover-models upstreams' lists, until ctx ends.
 func (s *Service) startAccountModelsRefresher(ctx context.Context) {
 	if s == nil || s.coreManager == nil {
 		return
@@ -441,6 +441,7 @@ func (s *Service) startAccountModelsRefresher(ctx context.Context) {
 				for _, auth := range s.coreManager.List() {
 					s.refreshAccountModelsAsync(auth)
 				}
+				s.refreshUpstreamModelsDue()
 			}
 		}
 	}()

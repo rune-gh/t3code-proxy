@@ -271,6 +271,7 @@ func (s *Service) applyConfigRuntime(ctx context.Context, commit configCommit, s
 		return false
 	}
 	s.syncPluginModelRuntime(registrationCtx)
+	s.refreshUpstreamModelsDue()
 	if ctx.Err() == nil && s.hooks.OnConfigApplied != nil {
 		s.hooks.OnConfigApplied(s, cfg)
 	}

@@ -22,12 +22,15 @@ const (
 	AttributeCodexAlphaSearch     = "codex_alpha_search"
 	AttributeCodexDisableCloaking = "codex_disable_cloaking"
 	AttributeConfigIndex          = "config_index"
-	AttributePath                 = "path"
-	AttributeReservedFor          = "reserved_for"
-	AttributeRuntimeOnly          = "runtime_only"
-	AttributeSource               = "source"
-	AttributeSourceBackend        = "source_backend"
-	AttributeWeight               = "weight"
+	// AttributeDiscoverModels marks an OpenAI-compatible upstream credential
+	// whose upstream lists its own models (discover-models).
+	AttributeDiscoverModels = "discover_models"
+	AttributePath           = "path"
+	AttributeReservedFor    = "reserved_for"
+	AttributeRuntimeOnly    = "runtime_only"
+	AttributeSource         = "source"
+	AttributeSourceBackend  = "source_backend"
+	AttributeWeight         = "weight"
 )
 
 // IsClaudeSubscription identifies a Claude OAuth credential independently of its model aliases.
