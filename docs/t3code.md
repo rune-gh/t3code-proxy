@@ -321,26 +321,29 @@ in `~/.codex-hub/config.toml` (or `~/.codex/config.toml`). It keeps its state an
 itself when installed on its own, or in `~/.local/state/t3-model-sync`
 (Windows: `%LOCALAPPDATA%\T3ModelSync`) when run from a git checkout; `--state-dir` overrides both.
 
-The script also edits the two config files, then reloads the instance and waits until T3 Code
-lists the new models:
+The script also edits the two config files. The first time it sees a config, it records the
+models the hub lists and adds nothing, so your curated list stays as it is. Afterwards it adds
+each model the hub newly lists, reloads the instance and waits until T3 Code lists it:
 
 - **OpenCode.** For each enabled OpenCode instance, it reads `opencode.json` in the instance's
-  `OPENCODE_CONFIG_DIR` and compares each provider with the hub's
-  [OpenCode catalog](#opencode), matching them by base URL. It adds the catalog models a
-  provider lacks, in the same shape as the hand-written entries: name, limits, and one reasoning
-  variant per effort, with `none` as `off`. A provider the catalog does not list is left alone.
+  `OPENCODE_CONFIG_DIR` and compares each provider pointing at the hub with the hub's
+  [OpenCode catalog](#opencode), matching them by base URL. A provider's first sighting records
+  its catalog and local models. New models get the same shape as the hand-written entries: name,
+  limits, and one reasoning variant per effort, with `none` as `off`.
 - **Mistral Vibe.** If the instance `vibe` is enabled and `config.toml` in its `VIBE_HOME`
-  (default `~/.vibe`) has a provider pointing at the hub, the first run records the hub's
-  `vibe/` models from `/provider/mistral-vibe/v1/models` and adds nothing, so your curated
-  list stays as it is. Afterwards it appends a `[[models]]` block, aliased by the model ID, for
-  each model the hub newly lists. A comment marks each block it adds.
+  (default `~/.vibe`) has a provider pointing at the hub, it compares the `vibe/` models from
+  `/provider/mistral-vibe/v1/models` and appends a `[[models]]` block, aliased by the model ID,
+  for each new one. A comment marks each block it adds. It adds nothing when a `[[models]]`
+  entry already uses the name or alias.
 
-It never changes or removes entries it did not add. It removes its own entries after the hub has
-dropped them for 2 runs, unless you edited them. To keep an entry, edit it: in OpenCode add
-`"disabled": true` to hide it, and in Vibe remove the comment above the block. It copies each file
-once before its first write, to `<file>.bak-t3-model-sync-<time>`, and writes it atomically,
-keeping the indentation and key order. `--dry-run` reports what it would change without writing
-anything or reloading T3 Code.
+It never changes or removes entries it did not add, and it does not add a model again after you
+delete it. It removes its own entries after the hub has dropped them for 2 runs, unless you
+edited them (or, in Vibe, added a `[models.<x>]` table after the block). To keep an entry, edit
+it, or in Vibe remove the comment above the block. It copies each file once before its first
+write, to `<file>.bak-t3-model-sync-<time>`, and writes it atomically, keeping the indentation
+and key order. If T3 Code still does not list a change after 3 runs, the script logs
+`refresh-abandoned` and stops reloading for it. `--dry-run` reports what it would change without
+writing anything or reloading T3 Code.
 
 ## How T3 Code talks to the hub
 
