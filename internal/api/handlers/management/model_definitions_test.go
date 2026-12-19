@@ -377,3 +377,28 @@ func TestGetStaticModelDefinitions_OAuthPluginCatalogDecoupledFromRegistry(t *te
 		})
 	}
 }
+
+func TestGetDiscoveredModelsShape(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	registry.ResetAccountModels()
+	t.Cleanup(registry.ResetAccountModels)
+	for _, authID := range []string{"claude-a", "claude-b"} {
+		registry.SetAccountModels(authID, "claude", authID, []registry.AccountModel{{ID: "claude-mythos-9"}, {ID: "claude-fable-5-2"}})
+	}
+	registry.SetAntigravityAccountModels("ag-a", []string{"gemini-neon-xhigh"}, map[string]string{"tab_flash_lite": "not grouped"})
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/v8/management/models/discovered", nil)
+	(&Handler{}).GetDiscoveredModels(ctx)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	want := `[{"provider":"antigravity","model":"gemini-neon-xhigh","accounts":1,"listed":true},` +
+		`{"provider":"antigravity","model":"tab_flash_lite","accounts":1,"listed":false,"reason":"not grouped"},` +
+		`{"provider":"claude","model":"claude-mythos-9","accounts":2,"listed":true}]`
+	if got := strings.TrimSpace(recorder.Body.String()); got != want {
+		t.Fatalf("body = %s\nwant   %s", got, want)
+	}
+}

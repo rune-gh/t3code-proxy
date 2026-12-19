@@ -50,6 +50,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				return false
 			}
 		}
+		registry.ForgetAccountModels(a.ID)
 		return s.unregisterModelsForAuthFenced(a, fence)
 	}
 	if s != nil && s.coreManager != nil {
@@ -155,6 +156,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				excluded = entry.ExcludedModels
 			}
 		}
+		models = s.withAccountModels(a, provider, models)
 		models = applyExcludedModels(models, excluded)
 	case "codex":
 		if authKind == "apikey" {
@@ -186,6 +188,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				excluded = entry.ExcludedModels
 			}
 		}
+		models = s.withAccountModels(a, provider, models)
 		models = applyExcludedModels(models, excluded)
 	case "devin":
 		models = registry.GetDevinModels()

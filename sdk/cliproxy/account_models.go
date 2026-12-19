@@ -1,0 +1,337 @@
+package cliproxy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/rune-oai/t3code-proxy/internal/registry"
+	"github.com/rune-oai/t3code-proxy/internal/runtime/executor"
+	"github.com/rune-oai/t3code-proxy/internal/runtime/executor/helps"
+	coreauth "github.com/rune-oai/t3code-proxy/sdk/cliproxy/auth"
+	"github.com/rune-oai/t3code-proxy/sdk/config"
+	log "github.com/sirupsen/logrus"
+)
+
+// Claude and xAI OAuth credentials list the models their account can use, so
+// models a provider ships before the community catalog lists them (Claude
+// Mythos on one account only, a new Grok) still reach clients. The registry
+// keeps the lists per credential; see internal/registry/account_models.go.
+
+const (
+	// accountModelsInterval is how often a credential's list is re-read after a
+	// successful read, spread by ±20% per read.
+	accountModelsInterval = 60 * time.Minute
+	// accountModelsRetryBase doubles per consecutive failure up to accountModelsRetryMax.
+	accountModelsRetryBase = 5 * time.Minute
+	accountModelsRetryMax  = 60 * time.Minute
+	// accountModelsSweepInterval is how often due credentials are looked for.
+	accountModelsSweepInterval = 5 * time.Minute
+	// accountModelsReadTimeout bounds one background list read, which holds its
+	// provider's only read slot (see AGENTS.md exceptions).
+	accountModelsReadTimeout = time.Minute
+	accountModelsMaxBytes    = 4 << 20
+)
+
+// accountModelSource reads one provider's model list.
+type accountModelSource struct {
+	request  func(context.Context, *config.Config, *coreauth.Auth) (*http.Request, error)
+	parse    func([]byte, time.Time) ([]registry.AccountModel, error)
+	identity func(*coreauth.Auth) string
+}
+
+var accountModelSources = map[string]accountModelSource{
+	"claude": {
+		request: executor.NewClaudeModelListRequest,
+		parse:   registry.ParseClaudeAccountModels,
+		identity: func(a *coreauth.Auth) string {
+			return firstMetadataString(a, "account_uuid", "email")
+		},
+	},
+	"xai": {
+		request: func(ctx context.Context, _ *config.Config, a *coreauth.Auth) (*http.Request, error) {
+			return executor.NewXAIModelListRequest(ctx, a)
+		},
+		parse: func(body []byte, _ time.Time) ([]registry.AccountModel, error) {
+			return registry.ParseXAIAccountModels(body)
+		},
+		identity: func(a *coreauth.Auth) string {
+			return firstMetadataString(a, "sub", "email")
+		},
+	},
+}
+
+func firstMetadataString(a *coreauth.Auth, keys ...string) string {
+	for _, key := range keys {
+		if value, _ := a.Metadata[key].(string); strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
+// accountModelsEligible reports whether a credential lists its models: an
+// enabled Claude or xAI OAuth login on the provider's own endpoint.
+func accountModelsEligible(a *coreauth.Auth) bool {
+	if a == nil || a.ID == "" || a.Disabled || a.AuthKind() != coreauth.AuthKindOAuth {
+		return false
+	}
+	_, ok := accountModelSources[strings.ToLower(strings.TrimSpace(a.Provider))]
+	return ok && strings.TrimSpace(a.Attributes["base_url"]) == ""
+}
+
+// accountModelsIdentity names the account a credential is signed in to.
+func accountModelsIdentity(a *coreauth.Auth) string {
+	if source, ok := accountModelSources[strings.ToLower(strings.TrimSpace(a.Provider))]; ok {
+		return source.identity(a)
+	}
+	return ""
+}
+
+// accountModelsState schedules list reads per credential and allows one read
+// per provider at a time.
+type accountModelsState struct {
+	mu       sync.Mutex
+	inFlight map[string]struct{}
+	next     map[string]time.Time
+	failures map[string]int
+	slots    map[string]chan struct{}
+	now      func() time.Time
+	random   func(int64) int64
+}
+
+func (st *accountModelsState) clock() time.Time {
+	if st.now != nil {
+		return st.now()
+	}
+	return time.Now()
+}
+
+// claim reserves a read for authID unless one is running or not yet due.
+func (st *accountModelsState) claim(authID string) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if _, running := st.inFlight[authID]; running {
+		return false
+	}
+	if due, ok := st.next[authID]; ok && st.clock().Before(due) {
+		return false
+	}
+	if st.inFlight == nil {
+		st.inFlight = make(map[string]struct{})
+	}
+	st.inFlight[authID] = struct{}{}
+	return true
+}
+
+// slot returns the channel that serializes provider's reads.
+func (st *accountModelsState) slot(provider string) chan struct{} {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.slots == nil {
+		st.slots = make(map[string]chan struct{})
+	}
+	if st.slots[provider] == nil {
+		st.slots[provider] = make(chan struct{}, 1)
+	}
+	return st.slots[provider]
+}
+
+// finish releases authID and schedules its next read: the interval with
+// jitter after a success, an exponential backoff (at least Retry-After) after
+// a failure. forget drops its schedule.
+func (st *accountModelsState) finish(authID string, errRead error, forget bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	delete(st.inFlight, authID)
+	if forget {
+		delete(st.next, authID)
+		delete(st.failures, authID)
+		return
+	}
+	if st.next == nil {
+		st.next = make(map[string]time.Time)
+	}
+	if st.failures == nil {
+		st.failures = make(map[string]int)
+	}
+	random := st.random
+	if random == nil {
+		random = rand.Int64N
+	}
+	var wait time.Duration
+	if errRead == nil {
+		delete(st.failures, authID)
+		spread := int64(accountModelsInterval * 2 / 5)
+		wait = accountModelsInterval*4/5 + time.Duration(random(spread+1))
+	} else {
+		st.failures[authID]++
+		wait = min(accountModelsRetryBase<<min(st.failures[authID]-1, 4), accountModelsRetryMax)
+		var httpErr *accountModelsHTTPError
+		if errors.As(errRead, &httpErr) && httpErr.retryAfter > wait {
+			wait = httpErr.retryAfter
+		}
+	}
+	st.next[authID] = st.clock().Add(wait)
+}
+
+// accountModelsHTTPError reports a non-2xx list response by status only: the
+// body can echo account details.
+type accountModelsHTTPError struct {
+	status     int
+	retryAfter time.Duration
+}
+
+func (e *accountModelsHTTPError) Error() string { return fmt.Sprintf("HTTP %d", e.status) }
+
+func parseRetryAfter(raw string, now time.Time) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if seconds, errAtoi := strconv.Atoi(raw); errAtoi == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second
+	}
+	if at, errParse := http.ParseTime(raw); errParse == nil && at.After(now) {
+		return at.Sub(now)
+	}
+	return 0
+}
+
+var errAccountModelsGone = errors.New("account models: credential no longer eligible")
+
+// refreshAccountModelsAsync reads the credential's model list in the
+// background when a read is due. It does nothing before the service runs.
+func (s *Service) refreshAccountModelsAsync(a *coreauth.Auth) {
+	if s == nil || s.coreManager == nil || !accountModelsEligible(a) || !registry.AccountModelDiscoveryEnabled() {
+		return
+	}
+	lifetime := s.serviceLifetime()
+	if lifetime == nil || lifetime.Err() != nil {
+		return
+	}
+	authID, provider := a.ID, strings.ToLower(strings.TrimSpace(a.Provider))
+	if !s.accountModels.claim(authID) {
+		return
+	}
+	go func() {
+		slot := s.accountModels.slot(provider)
+		select {
+		case slot <- struct{}{}:
+		case <-lifetime.Done():
+			s.accountModels.finish(authID, nil, true)
+			return
+		}
+		errRefresh := s.refreshAccountModels(lifetime, authID)
+		<-slot
+		forget := errors.Is(errRefresh, errAccountModelsGone)
+		if errRefresh != nil && !forget && lifetime.Err() == nil {
+			log.WithError(errRefresh).WithFields(log.Fields{"auth_id": authID, "provider": provider}).Warn("account models: read failed")
+		}
+		s.accountModels.finish(authID, errRefresh, forget)
+	}()
+}
+
+// refreshAccountModels reads one credential's model list, records it, and
+// re-registers the credential when its discovered models changed. A failed
+// read keeps the last good list.
+func (s *Service) refreshAccountModels(ctx context.Context, authID string) error {
+	auth, ok := s.coreManager.GetByID(authID)
+	if !ok || !accountModelsEligible(auth) {
+		registry.ForgetAccountModels(authID)
+		return errAccountModelsGone
+	}
+	source := accountModelSources[strings.ToLower(strings.TrimSpace(auth.Provider))]
+	identity := source.identity(auth)
+	if previous, recorded := registry.AccountModelsIdentity(authID); recorded && previous != identity {
+		// Signed in to another account: the old list is not this account's.
+		// Registration already ignores it (WithAccountModels checks identity).
+		registry.ForgetAccountModels(authID)
+	}
+	body, errRead := s.readAccountModels(ctx, auth, source)
+	if errRead != nil {
+		return errRead
+	}
+	models, errParse := source.parse(body, time.Now())
+	if errParse != nil {
+		return errParse
+	}
+	if registry.SetAccountModels(authID, strings.ToLower(strings.TrimSpace(auth.Provider)), identity, models) {
+		if latest, exists := s.coreManager.GetByID(authID); exists && latest != nil {
+			s.refreshModelRegistrationForAuth(latest)
+		}
+	}
+	return nil
+}
+
+func (s *Service) readAccountModels(ctx context.Context, auth *coreauth.Auth, source accountModelSource) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, accountModelsReadTimeout)
+	defer cancel()
+	req, errReq := source.request(ctx, s.currentConfig(), auth)
+	if errReq != nil {
+		return nil, errReq
+	}
+	resp, errDo := s.coreManager.HttpRequest(ctx, auth, req)
+	if errDo != nil {
+		return nil, errDo
+	}
+	closeBody := func(body io.Closer) {
+		if errClose := body.Close(); errClose != nil {
+			log.WithError(errClose).Debug("account models: close response body")
+		}
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		closeBody(resp.Body)
+		return nil, &accountModelsHTTPError{status: resp.StatusCode, retryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())}
+	}
+	// The decoder owns resp.Body from here and closes it with itself.
+	decoded, errDecode := helps.DecodeResponseBody(resp.Body, resp.Header)
+	if errDecode != nil {
+		return nil, errDecode
+	}
+	defer closeBody(decoded)
+	body, errBody := io.ReadAll(io.LimitReader(decoded, accountModelsMaxBytes+1))
+	if errBody != nil {
+		return nil, errBody
+	}
+	if len(body) > accountModelsMaxBytes {
+		return nil, fmt.Errorf("response exceeds %d bytes", accountModelsMaxBytes)
+	}
+	return body, nil
+}
+
+// startAccountModelsRefresher re-reads due Claude and xAI credentials' model
+// lists until ctx ends.
+func (s *Service) startAccountModelsRefresher(ctx context.Context) {
+	if s == nil || s.coreManager == nil {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(accountModelsSweepInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				for _, auth := range s.coreManager.List() {
+					s.refreshAccountModelsAsync(auth)
+				}
+			}
+		}
+	}()
+}
+
+// withAccountModels appends the models an eligible credential's account listed
+// that models lacks, and schedules a read of its list when one is due.
+func (s *Service) withAccountModels(a *coreauth.Auth, provider string, models []*ModelInfo) []*ModelInfo {
+	if !accountModelsEligible(a) {
+		return models
+	}
+	s.refreshAccountModelsAsync(a)
+	return registry.WithAccountModels(a.ID, provider, accountModelsIdentity(a), models)
+}

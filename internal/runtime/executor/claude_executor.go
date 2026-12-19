@@ -779,3 +779,31 @@ func (e *ClaudeExecutor) HttpRequest(ctx context.Context, auth *cliproxyauth.Aut
 
 // SupportsApplyPatch reports the actual executor contract, independent of its provider name.
 func (e *ClaudeExecutor) SupportsApplyPatch() bool { return e != nil }
+
+// claudeModelListURL lists the models a Claude account can use.
+const claudeModelListURL = "https://api.anthropic.com/v1/models?limit=1000"
+
+// NewClaudeModelListRequest builds GET /v1/models for a Claude OAuth credential
+// with the Claude Code identity headers /v1/messages carries. Send it through
+// the executor's HttpRequest (coreManager.HttpRequest) so the TLS fingerprint
+// and credentials match normal traffic.
+func NewClaudeModelListRequest(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth) (*http.Request, error) {
+	req, errReq := http.NewRequestWithContext(ctx, http.MethodGet, claudeModelListURL, nil)
+	if errReq != nil {
+		return nil, errReq
+	}
+	apiKey, _ := claudeCreds(auth)
+	if errHeaders := applyClaudeHeaders(req, auth, apiKey, false, nil, nil, cfg, http.Header{}, false); errHeaders != nil {
+		return nil, errHeaders
+	}
+	// A body-less GET: no content type, and only the credential's beta instead
+	// of the Messages feature set.
+	req.Header.Del("Content-Type")
+	req.Header.Del("Anthropic-Beta")
+	if resolveClaudeFingerprintPolicy(cfg, auth, apiKey).UseOAuthBetas {
+		req.Header.Set("Anthropic-Beta", claudeOAuthBeta)
+	}
+	// HttpRequest only adds credentials after this, so the casing survives.
+	applyClaudeWireHeaderCasing(req)
+	return req, nil
+}

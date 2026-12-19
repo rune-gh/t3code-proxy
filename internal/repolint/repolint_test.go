@@ -317,7 +317,8 @@ var ratchets = []ratchet{
 		policy: "Timeouts are allowed only while acquiring credentials. Once an upstream connection is " +
 			"established, do not set timeouts or deadlines on any later network behavior. Reviewed " +
 			"exceptions: Codex websocket liveness deadlines, wsrelay session deadlines, the management " +
-			"APICall timeout, the quota-history per-account sample timeout, and cmd/fetch_* utilities. " +
+			"APICall timeout, the quota-history per-account sample timeout, the per-read timeout of " +
+			"background account model list reads (sdk/cliproxy/account_models.go), and cmd/fetch_* utilities. " +
 			"If the new site is credential acquisition or one of those, regenerate the baseline with -update.",
 		count: func(f goFile) int {
 			if f.test || !f.main || strings.HasPrefix(f.rel, "test/") {

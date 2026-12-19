@@ -9,6 +9,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Claude and Grok models now appear as soon as your accounts can use them, before the
+  community catalog lists them. Each Claude and xAI OAuth login reads its account's model list
+  (`api.anthropic.com/v1/models` with the Claude Code identity, `cli-chat-proxy.grok.com/v1/models`)
+  when it registers and about hourly after that, one read per provider at a time, backing off
+  and honoring `Retry-After` on failure. Models the catalog lacks are listed for that login only,
+  with the capabilities of their closest catalog sibling and the upstream's own name, context,
+  output limit, effort levels and (for Claude) thinking type. Catalog entries keep precedence,
+  excluded-models settings still apply, a failed read keeps the last list, a successful read
+  drops models the account lost, and signing a credential in to another account discards its
+  old list. Discovery is off with `--local-model` and in Home mode. The hub logs the first time
+  it lists such a model, and `GET /v8/management/models/discovered` lists them, together with
+  Antigravity models an account is entitled to that the hub leaves unlisted and why.
 - `reserved-for: opencode` on an OpenAI-compatible upstream gives its credentials to OpenCode
   alone, for example to spend Mistral's Vibe Code budget from OpenCode instead of Mistral Vibe.
   Other clients neither list nor reach its models (`403 ... available only through OpenCode`).

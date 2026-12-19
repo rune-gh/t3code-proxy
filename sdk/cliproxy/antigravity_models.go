@@ -620,6 +620,37 @@ func appendUncataloguedAntigravityGroups(models, catalog []*ModelInfo, hints ant
 	return models
 }
 
+// recordUncataloguedAntigravityModels reports the entitled IDs the catalog
+// lacks: the thinking groups listed anyway, and the IDs left unlisted because
+// no thinking group covers them. Google marks internal IDs (tiered, sonar,
+// orchestrator, tab_*) as recommended too, so those stay unlisted.
+func recordUncataloguedAntigravityModels(authID string, catalog []*ModelInfo, hints antigravityModelCapabilityHints, appended []*ModelInfo) {
+	listed := make([]string, 0, len(appended))
+	for _, model := range appended {
+		listed = append(listed, model.ID)
+	}
+	known := make(map[string]struct{}, len(catalog))
+	for _, model := range catalog {
+		if model != nil {
+			known[normalizeAntigravityFetchedModelID(model.ID)] = struct{}{}
+		}
+	}
+	for group, levels := range hints.thinkingGroups {
+		group = normalizeAntigravityFetchedModelID(group)
+		known[group] = struct{}{}
+		for level := range levels {
+			known[group+"-"+level] = struct{}{}
+		}
+	}
+	unlisted := make(map[string]string)
+	for id := range hints.ModelIDs {
+		if _, ok := known[id]; !ok {
+			unlisted[id] = "entitled, but in no thinking group and not in the catalog"
+		}
+	}
+	registry.SetAntigravityAccountModels(authID, listed, unlisted)
+}
+
 // antigravityGroupDisplayName turns "gemini-helium" into "Gemini Helium".
 func antigravityGroupDisplayName(id string) string {
 	words := strings.Split(id, "-")
@@ -644,7 +675,9 @@ func (s *Service) antigravityModelsForHintsWithConfig(auth *coreauth.Auth, hints
 	}
 	catalog := registry.GetAntigravityModels()
 	models := filterAntigravityModels(catalog, hints)
+	catalogued := len(models)
 	models = appendUncataloguedAntigravityGroups(models, catalog, hints)
+	recordUncataloguedAntigravityModels(auth.ID, catalog, hints, models[catalogued:])
 	models = applyAntigravityFetchedModelCapabilities(models, hints)
 	excluded := coreauth.AntigravityExcludedModels(auth, cfg)
 	models = applyExcludedModels(models, excluded)

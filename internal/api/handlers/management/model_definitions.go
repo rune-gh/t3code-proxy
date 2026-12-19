@@ -111,3 +111,10 @@ func (h *Handler) pluginModelDefinitionsByChannel(channel string) []*registry.Mo
 	}
 	return models
 }
+
+// GetDiscoveredModels lists the models accounts report that the catalog lacks:
+// Claude and xAI models discovered per account, Antigravity thinking groups the
+// hub lists anyway, and entitled Antigravity IDs it leaves unlisted with the reason.
+func (h *Handler) GetDiscoveredModels(c *gin.Context) {
+	c.JSON(http.StatusOK, registry.DiscoveredModels())
+}
