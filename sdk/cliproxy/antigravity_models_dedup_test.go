@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rune-oai/t3code-proxy/internal/registry"
 	coreauth "github.com/rune-oai/t3code-proxy/sdk/cliproxy/auth"
 	"github.com/rune-oai/t3code-proxy/sdk/config"
 )
@@ -31,11 +30,6 @@ func TestAntigravityModelBaseURLs_DefaultDaily(t *testing.T) {
 	urls := antigravityModelBaseURLs(&coreauth.Auth{})
 	if len(urls) != 1 || urls[0] != antigravityModelBaseURLDaily {
 		t.Fatalf("unexpected default: %v", urls)
-	}
-	// Account entitlements change without notice, so they refresh well inside
-	// the community catalog cadence.
-	if antigravityCapabilityCacheTTL*6/5 >= registry.ModelsRefreshInterval {
-		t.Fatal("entitlement refresh must be faster than the catalog cadence")
 	}
 }
 

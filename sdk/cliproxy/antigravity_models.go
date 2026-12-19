@@ -624,7 +624,11 @@ func appendUncataloguedAntigravityGroups(models, catalog []*ModelInfo, hints ant
 // lacks: the thinking groups listed anyway, and the IDs left unlisted because
 // no thinking group covers them. Google marks internal IDs (tiered, sonar,
 // orchestrator, tab_*) as recommended too, so those stay unlisted.
-func recordUncataloguedAntigravityModels(authID string, catalog []*ModelInfo, hints antigravityModelCapabilityHints, appended []*ModelInfo) {
+// It runs after a fenced publication of hints, so it reports what was published.
+func recordUncataloguedAntigravityModels(authID string, hints antigravityModelCapabilityHints) {
+	catalog := registry.GetAntigravityModels()
+	catalogued := filterAntigravityModels(catalog, hints)
+	appended := appendUncataloguedAntigravityGroups(catalogued, catalog, hints)[len(catalogued):]
 	listed := make([]string, 0, len(appended))
 	for _, model := range appended {
 		listed = append(listed, model.ID)
@@ -675,9 +679,7 @@ func (s *Service) antigravityModelsForHintsWithConfig(auth *coreauth.Auth, hints
 	}
 	catalog := registry.GetAntigravityModels()
 	models := filterAntigravityModels(catalog, hints)
-	catalogued := len(models)
 	models = appendUncataloguedAntigravityGroups(models, catalog, hints)
-	recordUncataloguedAntigravityModels(auth.ID, catalog, hints, models[catalogued:])
 	models = applyAntigravityFetchedModelCapabilities(models, hints)
 	excluded := coreauth.AntigravityExcludedModels(auth, cfg)
 	models = applyExcludedModels(models, excluded)
@@ -771,6 +773,7 @@ func (s *Service) applyAntigravityModelHints(ctx context.Context, auth *coreauth
 			entry.appliedEpoch = appliedEpoch
 			antigravityCapabilityCache[expectedKey] = entry
 			coreauth.StoreAntigravityThinkingGroups(auth, hints.thinkingGroups, hints.thinkingWebSearch)
+			recordUncataloguedAntigravityModels(auth.ID, hints)
 		}
 		antigravityCapabilityMu.Unlock()
 		s.cfgMu.RUnlock()

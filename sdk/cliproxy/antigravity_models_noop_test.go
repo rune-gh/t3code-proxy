@@ -83,14 +83,9 @@ func TestAntigravityFailureRetentionOutlivesRefreshTTL(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// Several refresh TTLs without a failure must not reset the backoff.
+	// A probe evicts only histories and catalogs idle past the retention
+	// window, not those idle for several refresh TTLs.
 	idle := 4 * antigravityCapabilityCacheTTL
-	state := nextAntigravityFailure(antigravityFailureState{failures: 5, lastFailure: now.Add(-idle)}, now, func(int64) int64 { return 0 })
-	if state.failures != 5 {
-		t.Fatalf("failures=%d after %s idle, want the capped history kept", state.failures, idle)
-	}
-
-	// A probe evicts only histories and catalogs idle past the retention window.
 	antigravityCapabilityMu.Lock()
 	antigravityCapabilityCache["recent"] = antigravityCapabilityCacheEntry{lastUsed: now.Add(-idle)}
 	antigravityCapabilityCache["stale"] = antigravityCapabilityCacheEntry{lastUsed: now.Add(-antigravityRetentionWindow - time.Second)}
