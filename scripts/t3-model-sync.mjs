@@ -5,13 +5,19 @@
 // Antigravity and xAI model lists, compares a digest of their picker fields with the state file,
 // and asks the local T3 server to reload a provider only when its list changed. The run fails
 // closed: a fetch error, a non-2xx response or an empty list counts as no change.
-// New models or efforts reload at once; removals reload after 2 consecutive runs.
+// New models or efforts reload at once; removals reload after 2 consecutive runs. An instance
+// with no saved digest reloads once. State is saved only after T3 confirms the reload.
 //
 // Options:
 //   --codex-config <path>  Codex config.toml holding the hub provider and its access key
 //                          (default: ~/.codex-hub/config.toml, else ~/.codex/config.toml)
 //   --hub <url>            Hub base URL (default: derived from the provider's base_url)
-//   --state-dir <dir>      Where state and log files live (default: this script's directory)
+//   --state-dir <dir>      Where state and log files live (default: this script's directory, or
+//                          ~/.local/state/t3-model-sync (Windows: %LOCALAPPDATA%\T3ModelSync)
+//                          when the script runs from a git checkout's scripts/ directory)
+//
+// Environment:
+//   T3_CLI                 Path to the t3 CLI (default: ~/.t3/bin/t3, ~/.local/bin/t3, then PATH)
 //
 // Dependency-free; needs Node 18+ (global fetch) and a global WebSocket (Node 22+, or
 // --experimental-websocket on Node 20/21, which this script adds itself).
@@ -28,7 +34,9 @@ const win = process.platform === 'win32';
 const REMOVAL_RUNS = 2;
 const RPC_TIMEOUT_MS = 90_000;
 const FETCH_TIMEOUT_MS = 20_000;
+const OPEN_TIMEOUT_MS = 15_000;
 const LOG_LIMIT = 512 * 1024;
+const SESSION_ID = /^[A-Za-z0-9._:-]+$/;
 
 const major = Number(process.versions.node.split('.')[0]);
 if (major < 18) {
@@ -46,28 +54,59 @@ if (typeof globalThis.WebSocket !== 'function') {
   process.exit(1);
 }
 
+// Errors this script raises carry fixed, safe labels. Anything else (JSON.parse, fetch, CLI)
+// may quote hub or CLI output, so only its code or name is ever logged.
+class Fail extends Error {}
+function describe(err) {
+  if (err instanceof Fail) return err.message;
+  return String(err?.cause?.code ?? err?.code ?? err?.name ?? 'error');
+}
+
 function option(name) {
   const i = process.argv.indexOf(name);
   return i > 0 ? process.argv[i + 1] : undefined;
 }
 
-const stateDir = path.resolve(option('--state-dir') ?? path.dirname(scriptPath));
+// A copy inside a git checkout's scripts/ directory keeps its state out of the work tree.
+function defaultStateDir() {
+  const dir = path.dirname(scriptPath);
+  if (path.basename(dir) === 'scripts') {
+    for (let d = path.dirname(dir); ; d = path.dirname(d)) {
+      if (fs.existsSync(path.join(d, '.git'))) {
+        return win ? path.join(process.env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local'), 'T3ModelSync')
+          : path.join(home, '.local', 'state', 't3-model-sync');
+      }
+      if (path.dirname(d) === d) break;
+    }
+  }
+  return dir;
+}
+
+const stateDir = path.resolve(option('--state-dir') ?? defaultStateDir());
 const statePath = path.join(stateDir, 't3-model-sync.state.json');
 const logPath = path.join(stateDir, 't3-model-sync.log');
 const lockPath = path.join(stateDir, 't3-model-sync.lock');
 const t3Data = path.join(home, '.t3', 'userdata');
 
+function readJson(file, label) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); }
+  catch (err) { throw new Fail(`${label} unreadable(${describe(err)})`); }
+}
+
 // ---------- hub access ----------
 
 // Minimal TOML reader for the hub provider table: top-level model_provider, then
-// [model_providers.<name>] base_url and experimental_bearer_token (basic strings).
+// [model_providers.<name>] base_url and experimental_bearer_token or env_key (basic strings).
 function hubAccess() {
   const candidates = option('--codex-config') ? [option('--codex-config')]
     : [path.join(home, '.codex-hub', 'config.toml'), path.join(home, '.codex', 'config.toml')];
   const file = candidates.find(f => fs.existsSync(f));
-  if (!file) throw Error('no Codex hub config found');
+  if (!file) throw new Fail('no Codex hub config found');
   const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
-  const str = raw => raw.startsWith("'") ? raw.slice(1, -1) : JSON.parse(raw);
+  const str = raw => {
+    if (raw.startsWith("'")) return raw.slice(1, -1);
+    try { return JSON.parse(raw); } catch { throw new Fail('Codex config has a malformed string'); }
+  };
   const value = /^\s*([A-Za-z0-9_-]+)\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*(?:#.*)?$/;
   let section = '';
   let selected;
@@ -81,14 +120,20 @@ function hubAccess() {
     (tables[section] ??= {})[m[1]] = str(m[2]);
   }
   const provider = tables['model_providers.' + selected];
-  if (!provider?.experimental_bearer_token) throw Error('hub provider has no access key');
+  if (!provider) throw new Fail('Codex config has no hub provider');
+  let key = provider.experimental_bearer_token;
+  if (!key && provider.env_key) {
+    key = process.env[provider.env_key];
+    if (!key) throw new Fail('hub provider env_key variable is unset');
+  }
+  if (!key) throw new Fail('hub provider has no access key');
   let hub = option('--hub');
   if (!hub) {
     const base = provider.base_url ?? '';
     hub = base.replace(/\/+$/, '').replace(/\/provider\/codex\/v1$/, '').replace(/\/v1$/, '');
-    if (!/^https?:\/\/[^/]+$/.test(hub)) throw Error('unexpected hub base_url');
+    if (!/^https?:\/\/[^/]+$/.test(hub)) throw new Fail('unexpected hub base_url');
   }
-  return { hub: hub.replace(/\/+$/, ''), key: provider.experimental_bearer_token };
+  return { hub: hub.replace(/\/+$/, ''), key };
 }
 
 function agyUserAgent() {
@@ -97,25 +142,36 @@ function agyUserAgent() {
   return `antigravity/cli/1.5.25 (${osName}; ${arch})`;
 }
 
+// The hub answers /provider/xai/v1/models in Grok Shell format (names and reasoning efforts)
+// only when the User-Agent contains "grok-shell", as the Grok CLI's does.
+function grokUserAgent() {
+  const osName = { darwin: 'macos', win32: 'windows' }[process.platform] ?? process.platform;
+  const arch = { x64: 'x86_64', arm64: 'aarch64' }[process.arch] ?? process.arch;
+  return `grok-pager/1.0.116 grok-shell/1.0.116 (${osName}; ${arch})`;
+}
+
 // ---------- normalization ----------
 
 // One entry per picker model: ID -> { name, efforts[] }. Antigravity lists each effort as
-// its own row named "models/<id>(<effort>)" with display name "<Name> (<effort>)".
+// its own row named "models/<id>(<effort>)" with display name "<Name> (<effort>)". Grok rows
+// carry id, name and reasoning_efforts[{value, label}].
 function normalize(rows) {
   const out = {};
+  const effortIds = list => Array.isArray(list)
+    ? list.flatMap(e => (e && typeof e === 'object') ? [e.id, e.value, e.effort] : [e]) : [];
   for (const row of rows) {
     const raw = String(row.id ?? row.name ?? '').replace(/^models\//, '');
     if (!raw) continue;
     const m = raw.match(/^(.+)\(([^()]+)\)$/);
     const id = m ? m[1] : raw;
     const entry = out[id] ??= { name: '', efforts: [] };
-    let name = String(row.displayName ?? row.display_name ?? '').trim();
+    let name = String(row.displayName ?? row.display_name ?? (row.id != null ? row.name : '') ?? '').trim();
     if (m) name = name.replace(new RegExp('\\s*\\(' + m[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\)$', 'i'), '');
     if (name && !entry.name) entry.name = name;
     const efforts = [
       ...(m ? [m[2]] : []),
-      ...(Array.isArray(row.reasoning_efforts) ? row.reasoning_efforts.map(e => e?.id ?? e) : []),
-      ...(Array.isArray(row.supported_reasoning_efforts) ? row.supported_reasoning_efforts.map(e => e?.id ?? e?.effort ?? e) : []),
+      ...effortIds(row.reasoning_efforts),
+      ...effortIds(row.supported_reasoning_efforts),
     ].filter(e => typeof e === 'string' && e);
     for (const e of efforts) if (!entry.efforts.includes(e)) entry.efforts.push(e);
   }
@@ -145,48 +201,68 @@ async function fetchList(watch, access) {
   const res = await fetch(access.hub + watch.path, {
     headers: watch.headers(access.key), redirect: 'error', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
-  if (!res.ok) throw Error('hub ' + res.status);
-  const body = await res.json();
+  if (!res.ok) throw new Fail('hub ' + res.status);
+  let body;
+  try { body = await res.json(); } catch (err) { throw new Fail(`hub list unreadable(${describe(err)})`); }
   const rows = body?.models ?? body?.data;
-  if (!Array.isArray(rows)) throw Error('hub list has no rows');
+  if (!Array.isArray(rows)) throw new Fail('hub list has no rows');
   const models = normalize(rows);
-  if (!Object.keys(models).length) throw Error('hub list is empty');
+  if (!Object.keys(models).length) throw new Fail('hub list is empty');
   return models;
 }
 
 // ---------- T3 ----------
 
-function t3Cli(args) {
-  if (win) {
-    const bin = path.join(home, '.t3', 'bin');
-    return execFileSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', 't3.cmd', ...args],
-      { cwd: bin, encoding: 'utf8', windowsHide: true, timeout: 30_000, stdio: ['ignore', 'pipe', 'ignore'] });
+// T3_CLI, then ~/.t3/bin/t3, then ~/.local/bin/t3 (".cmd" on Windows), then "t3" on PATH.
+function t3CliPath() {
+  if (process.env.T3_CLI) return process.env.T3_CLI;
+  const name = win ? 't3.cmd' : 't3';
+  for (const dir of [path.join(home, '.t3', 'bin'), path.join(home, '.local', 'bin')]) {
+    if (fs.existsSync(path.join(dir, name))) return path.join(dir, name);
   }
-  const cli = path.join(home, process.platform === 'linux' ? '.local/bin/t3' : '.t3/bin/t3');
-  return execFileSync(cli, args, { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'ignore'] });
+  return 't3';
+}
+
+function t3Cli(args) {
+  const opts = { encoding: 'utf8', windowsHide: true, timeout: 30_000, stdio: ['ignore', 'pipe', 'ignore'] };
+  const cli = t3CliPath();
+  if (win && (cli === 't3' || /\.(cmd|bat)$/i.test(cli))) {
+    // cmd.exe parses the whole line, so run the script by bare name from its own directory.
+    const base = path.basename(cli);
+    if (!/^[A-Za-z0-9._-]+$/.test(base)) throw new Fail('unsafe t3 CLI name');
+    return execFileSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', base, ...args],
+      { ...opts, cwd: cli === 't3' ? undefined : path.dirname(cli) });
+  }
+  return execFileSync(cli, args, opts);
+}
+
+function revoke(sessionId) {
+  if (!SESSION_ID.test(sessionId)) { notes.push('revoke-failed'); return; }
+  try { t3Cli(['auth', 'session', 'revoke', sessionId]); } catch { notes.push('revoke-failed'); }
 }
 
 // Opens one T3 session for all refreshes in this run and revokes it afterwards.
 async function withT3(fn) {
-  const { origin } = JSON.parse(fs.readFileSync(path.join(t3Data, 'server-runtime.json'), 'utf8'));
-  if (!/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(origin)) throw Error('expected a local T3 server');
-  let token, sessionId;
+  const { origin } = readJson(path.join(t3Data, 'server-runtime.json'), 'T3 runtime file');
+  if (!/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(origin)) throw new Fail('expected a local T3 server');
+  let token, sessionId, ws;
   try {
-    const out = t3Cli(['auth', 'session', 'issue', '--ttl', '3m', '--scope', 'orchestration:read',
-      '--label', 't3-model-sync', '--json']);
-    ({ token, sessionId } = JSON.parse(out.slice(out.indexOf('{'))));
-  } catch {
-    throw Error('T3 session issue failed'); // never echo CLI output, it holds the token
-  }
-  if (!token) throw Error('T3 session issue returned no token');
-  let ws;
-  try {
+    try {
+      const out = t3Cli(['auth', 'session', 'issue', '--ttl', '3m', '--scope', 'orchestration:read',
+        '--label', 't3-model-sync', '--json']);
+      ({ token, sessionId } = JSON.parse(out.slice(out.indexOf('{'))));
+    } catch {
+      throw new Fail('T3 session issue failed'); // never echo CLI output, it holds the token
+    }
+    if (!token) throw new Fail('T3 session issue returned no token');
     const res = await fetch(origin + '/api/auth/websocket-ticket', {
       method: 'POST', headers: { Authorization: 'Bearer ' + token }, redirect: 'error',
       signal: AbortSignal.timeout(10_000),
     });
-    if (!res.ok) throw Error('T3 ticket ' + res.status);
-    const { ticket } = await res.json();
+    if (!res.ok) throw new Fail('T3 ticket ' + res.status);
+    let ticket;
+    try { ({ ticket } = await res.json()); } catch { throw new Fail('T3 ticket unreadable'); }
+    if (typeof ticket !== 'string' || !ticket) throw new Fail('T3 ticket missing');
     ws = new WebSocket(origin.replace(/^http/, 'ws') + '/ws?orchestrationProtocol=2&wsTicket=' + encodeURIComponent(ticket));
     const pending = new Map();
     let closed;
@@ -199,20 +275,21 @@ async function withT3(fn) {
       const p = pending.get(msg.requestId);
       pending.delete(msg.requestId);
       if (msg.exit?._tag === 'Success') p.resolve(msg.exit.value);
-      else p.reject(Error('T3 RPC failed'));
+      else p.reject(new Fail('T3 RPC failed'));
     };
     await new Promise((resolve, reject) => {
-      ws.onopen = resolve;
-      ws.onerror = () => reject(Error('T3 socket error'));
-      ws.onclose = () => reject(Error('T3 socket closed'));
+      const timer = setTimeout(() => reject(new Fail('T3 socket open timed out')), OPEN_TIMEOUT_MS);
+      ws.onopen = () => { clearTimeout(timer); resolve(); };
+      ws.onerror = () => { clearTimeout(timer); reject(new Fail('T3 socket error')); };
+      ws.onclose = () => { clearTimeout(timer); reject(new Fail('T3 socket closed')); };
     });
-    ws.onclose = () => fail(Error('T3 socket closed'));
-    ws.onerror = () => fail(Error('T3 socket error'));
+    ws.onclose = () => fail(new Fail('T3 socket closed'));
+    ws.onerror = () => fail(new Fail('T3 socket error'));
     let next = 0;
     const rpc = (tag, payload) => new Promise((resolve, reject) => {
       if (closed) return reject(closed);
       const id = String(++next);
-      const timer = setTimeout(() => { pending.delete(id); reject(Error('T3 RPC timed out')); }, RPC_TIMEOUT_MS);
+      const timer = setTimeout(() => { pending.delete(id); reject(new Fail('T3 RPC timed out')); }, RPC_TIMEOUT_MS);
       pending.set(id, {
         resolve: v => { clearTimeout(timer); resolve(v); },
         reject: e => { clearTimeout(timer); reject(e); },
@@ -222,17 +299,25 @@ async function withT3(fn) {
     return await fn(rpc);
   } finally {
     try { ws?.close(); } catch {}
-    if (sessionId) {
-      try { t3Cli(['auth', 'session', 'revoke', sessionId]); } catch {}
-    }
+    if (sessionId) revoke(sessionId);
   }
 }
 
-function refreshInstance(rpc, instanceId) {
-  return rpc('server.refreshProviders', { instanceId, refreshModels: true, omitProviders: true });
+// Reloads one instance and confirms it: the RPC can succeed while T3 keeps serving cached
+// providers, so require the instance to be enabled, ready, and checked after the request.
+async function refreshInstance(rpc, instanceId) {
+  const since = Date.now();
+  const reply = await rpc('server.refreshProviders', { instanceId, refreshModels: true });
+  let provider = reply?.providers?.find?.(p => p?.instanceId === instanceId);
+  if (!provider) provider = (await rpc('server.getConfig', {}))?.providers?.find?.(p => p?.instanceId === instanceId);
+  const checked = Date.parse(provider?.checkedAt ?? '');
+  if (provider?.enabled !== true || provider.status !== 'ready' || !(checked > since)) {
+    throw new Fail('refresh-unconfirmed');
+  }
 }
 
-// Grok keeps its own model cache. Move it aside so the reload asks the hub again.
+// Grok keeps its own model cache. Move it aside so the reload asks the hub again, and return
+// a function that moves it back if the reload fails and Grok wrote no new cache.
 function moveGrokCache(instance) {
   const env = Object.fromEntries((instance.environment ?? []).map(e => [e.name, e.value]));
   let grokHome = env.GROK_HOME;
@@ -240,18 +325,27 @@ function moveGrokCache(instance) {
   if (!grokHome && command && path.basename(path.dirname(command)) === 'bin') grokHome = path.dirname(path.dirname(command));
   grokHome ||= path.join(home, '.grok-hub');
   const cache = path.join(grokHome, 'models_cache.json');
+  const aside = cache + '.t3-model-sync-old';
   try {
-    fs.renameSync(cache, cache + '.t3-model-sync-old');
+    fs.renameSync(cache, aside);
   } catch (err) {
-    if (err.code !== 'ENOENT') throw err;
+    if (err.code === 'ENOENT') return () => {};
+    throw new Fail(`Grok cache move failed(${describe(err)})`);
   }
+  return () => {
+    if (fs.existsSync(cache)) return;
+    try { fs.renameSync(aside, cache); } catch { notes.push('grok-cache-restore-failed'); }
+  };
 }
 
 // ---------- state, lock, log ----------
 
 function readState() {
   try { return JSON.parse(fs.readFileSync(statePath, 'utf8')); }
-  catch (err) { if (err.code === 'ENOENT') return {}; throw err; }
+  catch (err) {
+    if (err.code === 'ENOENT') return {};
+    throw new Fail(`state unreadable(${describe(err)})`);
+  }
 }
 
 function writeState(state) {
@@ -260,17 +354,28 @@ function writeState(state) {
   fs.renameSync(tmp, statePath);
 }
 
+// Takes the run lock. Another run may create or release it between any two steps, so EEXIST
+// and ENOENT are expected outcomes, not errors.
 function lock() {
-  try {
-    fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx', mode: 0o600 });
-  } catch (err) {
-    if (err.code !== 'EEXIST') throw err;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx', mode: 0o600 });
+      return true;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+    }
+    let age;
+    try {
+      age = Date.now() - fs.statSync(lockPath).mtimeMs;
+    } catch (err) {
+      if (err.code === 'ENOENT') continue; // released meanwhile; try again
+      throw err;
+    }
     // A lock older than 10 minutes belongs to a run that died.
-    if (Date.now() - fs.statSync(lockPath).mtimeMs < 600_000) return false;
+    if (age < 600_000) return false;
     fs.rmSync(lockPath, { force: true });
-    fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx', mode: 0o600 });
   }
-  return true;
+  return false;
 }
 
 function log(line) {
@@ -296,18 +401,22 @@ const WATCHES = [
   {
     instanceId: 'grokHub',
     path: '/provider/xai/v1/models',
-    headers: key => ({ Authorization: 'Bearer ' + key }),
+    headers: key => ({ 'User-Agent': grokUserAgent(), Authorization: 'Bearer ' + key }),
     beforeRefresh: moveGrokCache,
   },
 ];
 
+const parts = [];
+const notes = [];
+
 async function main() {
-  fs.mkdirSync(stateDir, { recursive: true });
-  if (!lock()) { log('skip: another run holds the lock'); return 0; }
-  const parts = [];
+  let locked = false;
   let failed = false;
   try {
-    const settings = JSON.parse(fs.readFileSync(path.join(t3Data, 'settings.json'), 'utf8'));
+    fs.mkdirSync(stateDir, { recursive: true });
+    locked = lock();
+    if (!locked) { parts.push('skip: another run holds the lock'); return 0; }
+    const settings = readJson(path.join(t3Data, 'settings.json'), 'T3 settings');
     const instances = settings.providerInstances ?? {};
     const access = hubAccess();
     const state = readState();
@@ -320,16 +429,16 @@ async function main() {
       try {
         models = await fetchList(watch, access);
       } catch (err) {
-        parts.push(`${id}=fetch-failed(${err.message})`);
+        // Not an observation: state, including any pending removal count, stays as it was.
+        parts.push(`${id}=fetch-failed(${describe(err)})`);
         continue;
       }
       const d = digest(models);
       const count = Object.keys(models).length;
       const saved = state[id];
       if (!saved) {
-        state[id] = { digest: d, models };
-        writeState(state);
-        parts.push(`${id}=recorded(${count})`);
+        // The hub may already list a model T3 lacks, so the first run reloads too.
+        due.push({ watch, instance, d, models, change: `first-run(${count})` });
         continue;
       }
       if (saved.digest === d) {
@@ -338,6 +447,8 @@ async function main() {
         continue;
       }
       const { added, removed } = compare(saved.models ?? {}, models);
+      // Removal-only changes wait for 2 consecutive runs with the same list. When a list both
+      // adds and removes, reload at once: the additions need it, and the removals ride along.
       if (!added.length) {
         const runs = saved.pendingRemoval?.digest === d ? saved.pendingRemoval.runs + 1 : 1;
         if (runs < REMOVAL_RUNS) {
@@ -347,38 +458,42 @@ async function main() {
           continue;
         }
       }
-      due.push({ watch, instance, d, models, added, removed });
+      const change = [...added.map(m => '+' + m), ...removed.map(m => '-' + m)].join(',');
+      due.push({ watch, instance, d, models, change });
     }
     if (due.length) {
       await withT3(async rpc => {
-        for (const { watch, instance, d, models, added, removed } of due) {
+        for (const { watch, instance, d, models, change } of due) {
           const id = watch.instanceId;
-          const change = [...added.map(m => '+' + m), ...removed.map(m => '-' + m)].join(',');
+          let restore;
           try {
-            watch.beforeRefresh?.(instance);
+            restore = watch.beforeRefresh?.(instance);
             await refreshInstance(rpc, id);
             state[id] = { digest: d, models };
             writeState(state);
             parts.push(`${id}=refreshed(${change})`);
           } catch (err) {
             failed = true;
-            parts.push(`${id}=refresh-failed(${change}; ${err.message})`);
+            restore?.();
+            const label = describe(err);
+            parts.push(label === 'refresh-unconfirmed' ? `${id}=refresh-unconfirmed(${change})`
+              : `${id}=refresh-failed(${change}; ${label})`);
           }
         }
       }).catch(err => {
         failed = true;
         for (const { watch } of due) {
-          if (!parts.some(p => p.startsWith(watch.instanceId + '='))) parts.push(`${watch.instanceId}=refresh-failed(${err.message})`);
+          if (!parts.some(p => p.startsWith(watch.instanceId + '='))) parts.push(`${watch.instanceId}=refresh-failed(${describe(err)})`);
         }
       });
     }
   } catch (err) {
     failed = true;
-    parts.push(`error(${err.message})`);
+    parts.push(`error(${describe(err)})`);
   } finally {
-    fs.rmSync(lockPath, { force: true });
+    if (locked) fs.rmSync(lockPath, { force: true });
+    log([...parts, ...notes].join(' '));
   }
-  log(parts.join(' '));
   return failed ? 1 : 0;
 }
 
