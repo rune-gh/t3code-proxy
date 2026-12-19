@@ -97,6 +97,7 @@ func TestManagementV8IndependentContract(t *testing.T) {
 		"GET /v8/management/routing/plan-weights",
 		"POST /v8/management/routing/model-definitions/refresh",
 		"POST /v8/management/models/refresh",
+		"GET /v8/management/models/discovered",
 		"GET /v8/management/plugins/:id/quota", "POST /v8/management/plugins/:id/quota", "DELETE /v8/management/plugins/:id/quota",
 		"POST /v8/management/plugins/store/:id/install", "DELETE /v8/management/plugins/:id",
 	} {

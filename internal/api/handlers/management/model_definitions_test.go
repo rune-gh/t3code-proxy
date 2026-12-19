@@ -377,3 +377,40 @@ func TestGetStaticModelDefinitions_OAuthPluginCatalogDecoupledFromRegistry(t *te
 		})
 	}
 }
+
+func TestGetDiscoveredModelsShape(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	registry.ResetAccountModels()
+	t.Cleanup(registry.ResetAccountModels)
+	for _, authID := range []string{"claude-a", "claude-b"} {
+		registry.SetAccountModels(authID, "claude", authID, []registry.AccountModel{{ID: "claude-mythos-9"}, {ID: "claude-sonnet-9"}, {ID: "claude-fable-5-2"}})
+	}
+	registry.SetAntigravityAccountModels("ag-a", []string{"gemini-neon-xhigh"}, map[string]string{"tab_flash_lite": "not grouped"})
+	// Listed means served: claude-a serves mythos under its prefix, claude-b
+	// excludes it, and both exclude sonnet.
+	served := registry.GetGlobalRegistry()
+	served.RegisterClient("claude-a", "claude", []*registry.ModelInfo{{ID: "team/claude-mythos-9"}})
+	served.RegisterClient("claude-b", "claude", []*registry.ModelInfo{{ID: "claude-fable-5-2"}})
+	served.RegisterClient("ag-a", "antigravity", []*registry.ModelInfo{{ID: "gemini-neon-xhigh"}})
+	t.Cleanup(func() {
+		for _, id := range []string{"claude-a", "claude-b", "ag-a"} {
+			served.UnregisterClient(id)
+		}
+	})
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/v8/management/models/discovered", nil)
+	(&Handler{}).GetDiscoveredModels(ctx)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	want := `[{"provider":"antigravity","model":"gemini-neon-xhigh","accounts":1,"listed":true},` +
+		`{"provider":"antigravity","model":"tab_flash_lite","accounts":1,"listed":false,"reason":"not grouped"},` +
+		`{"provider":"claude","model":"claude-mythos-9","accounts":2,"listed":true},` +
+		`{"provider":"claude","model":"claude-sonnet-9","accounts":2,"listed":false,"reason":"excluded"}]`
+	if got := strings.TrimSpace(recorder.Body.String()); got != want {
+		t.Fatalf("body = %s\nwant   %s", got, want)
+	}
+}

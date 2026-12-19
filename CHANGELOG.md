@@ -9,6 +9,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Claude and Grok models now appear as soon as your accounts can use them, before the
+  community catalog lists them. Each Claude and xAI OAuth login reads its account's model list
+  (`api.anthropic.com/v1/models` as Claude Code's own model discovery requests it,
+  `cli-chat-proxy.grok.com/v1/models` for logins that chat through it) when it registers and about hourly after that, one read per provider at a time, backing off
+  and honoring `Retry-After` on failure. Models the catalog lacks are listed for that login only,
+  with the capabilities of their closest catalog sibling and the upstream's own name, context,
+  output limit, effort levels and (for Claude) thinking type. Catalog entries keep precedence,
+  excluded-models settings still apply, a failed read keeps the last list, a successful read
+  drops models the account lost, and signing a credential in to another account discards its
+  old list. Discovery is off with `--local-model` and in Home mode. The hub logs the first time
+  it lists such a model, and `GET /v8/management/models/discovered` lists them, together with
+  Antigravity models an account is entitled to that the hub leaves unlisted and why.
 - `reserved-for: opencode` on an OpenAI-compatible upstream gives its credentials to OpenCode
   alone, for example to spend Mistral's Vibe Code budget from OpenCode instead of Mistral Vibe.
   Other clients neither list nor reach its models (`403 ... available only through OpenCode`).
@@ -120,6 +132,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   account's model list declares a thinking group the catalog lacks, such as `gemini-helium` on
   2026-12-18, the hub lists it as `gemini-helium-xhigh` with its effort levels, using the closest
   catalog model's limits. Exclusions still apply, and the catalog's own entry wins once it exists.
+- Antigravity accounts' model lists refresh every 30 minutes (spread by ±20% per account)
+  instead of every 3 hours, so a model Google enables reaches the hub sooner. A read that finds
+  the same models, thinking groups and web search support changes nothing: it is not saved to
+  the credential file and the account's models are not republished. Retry backoff still
+  remembers failures for 6 hours. When the 32-entry `agy` model list leaves out models or effort
+  levels, the hub logs which ones, once per distinct set.
 - Failed or rejected model catalog refreshes log each source and its error instead of a bare
   warning, and failed Codex account model reads log a warning instead of a debug line.
 - A model that every account's upstream rejects as unknown (Anthropic `not_found_error`, for

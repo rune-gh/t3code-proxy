@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rune-oai/t3code-proxy/internal/registry"
 	coreauth "github.com/rune-oai/t3code-proxy/sdk/cliproxy/auth"
 	"github.com/rune-oai/t3code-proxy/sdk/config"
 )
@@ -31,9 +30,6 @@ func TestAntigravityModelBaseURLs_DefaultDaily(t *testing.T) {
 	urls := antigravityModelBaseURLs(&coreauth.Auth{})
 	if len(urls) != 1 || urls[0] != antigravityModelBaseURLDaily {
 		t.Fatalf("unexpected default: %v", urls)
-	}
-	if antigravityCapabilityCacheTTL != registry.ModelsRefreshInterval {
-		t.Fatal("catalog and entitlement cache must share cadence")
 	}
 }
 
@@ -136,12 +132,14 @@ func TestAntigravityCapabilityProbe_TTLAndStaleOnError(t *testing.T) {
 	svc := &Service{cfg: &config.Config{}}
 	auth := antigravityTestAuth("ttl", server.URL)
 	svc.fetchAntigravityModelCapabilityHintsForAuth(t.Context(), auth)
-	now = now.Add(antigravityCapabilityCacheTTL - time.Second)
+	// The TTL is spread by ±20%: fresh before the lower bound, stale after the upper.
+	start := now
+	now = start.Add(antigravityCapabilityCacheTTL*4/5 - time.Second)
 	svc.fetchAntigravityModelCapabilityHintsForAuth(t.Context(), auth)
 	if calls.Load() != 1 {
 		t.Fatal("expired too early")
 	}
-	now = now.Add(time.Second)
+	now = start.Add(antigravityCapabilityCacheTTL * 6 / 5)
 	status.Store(500)
 	hints := svc.fetchAntigravityModelCapabilityHintsForAuth(t.Context(), auth)
 	if _, ok := hints.ModelIDs["allowed"]; !ok {

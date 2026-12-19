@@ -314,6 +314,13 @@ func xaiChatBaseURL(auth *cliproxyauth.Auth) string {
 	return xaiauth.CLIChatProxyBaseURL
 }
 
+// XAIUsesCLIChatProxy reports whether the credential's HTTP chat goes to the
+// Grok CLI chat proxy: an OAuth login without using_api and without a custom
+// base URL.
+func XAIUsesCLIChatProxy(auth *cliproxyauth.Auth) bool {
+	return xaiIsCLIChatProxyBaseURL(xaiChatBaseURL(auth))
+}
+
 // xaiCompactBaseURL returns the base URL for xAI /responses/compact requests.
 // Compact must stay on the official API (or an explicit non-CLI-proxy base_url).
 // Reusing xaiChatBaseURL would pin OAuth traffic to cli-chat-proxy, which returns

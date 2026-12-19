@@ -1729,6 +1729,20 @@ var claudeWireHeaderCasing = map[string]string{
 	"Anthropic-Dangerous-Direct-Browser-Access": "anthropic-dangerous-direct-browser-access",
 }
 
+// hasClaudeWireHeaderCasing reports whether a header is already stored under
+// its wire spelling, which applyClaudeWireHeaderCasing produces.
+func hasClaudeWireHeaderCasing(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	for _, wire := range claudeWireHeaderCasing {
+		if _, ok := r.Header[wire]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // applyClaudeWireHeaderCasing restores the header name casing of the real client.
 //
 // CPA negotiates ALPN http/1.1 with Anthropic, so header names reach the server

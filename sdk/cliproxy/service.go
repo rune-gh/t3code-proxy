@@ -170,6 +170,9 @@ type Service struct {
 	// codexAccountModels schedules Codex credential model list reads; see
 	// codex_account_models.go.
 	codexAccountModels codexAccountModelsState
+	// accountModels schedules Claude and xAI credential model list reads; see
+	// account_models.go.
+	accountModels accountModelsState
 }
 
 // SetResultPolicy sets an execution result policy on the underlying core auth manager.

@@ -133,3 +133,17 @@ func (e *XAIExecutor) HttpRequest(ctx context.Context, auth *cliproxyauth.Auth, 
 
 // SupportsApplyPatch reports the actual executor contract, independent of its provider name.
 func (e *XAIExecutor) SupportsApplyPatch() bool { return e != nil }
+
+// NewXAIModelListRequest builds GET /models on the base URL xAI chat requests
+// use (the Grok CLI chat proxy for OAuth logins) with the chat headers. Send it
+// through the executor's HttpRequest (coreManager.HttpRequest).
+func NewXAIModelListRequest(ctx context.Context, auth *cliproxyauth.Auth) (*http.Request, error) {
+	req, errReq := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(xaiChatBaseURL(auth), "/")+"/models", nil)
+	if errReq != nil {
+		return nil, errReq
+	}
+	token, _ := xaiCreds(auth)
+	applyXAIChatHeaders(req, auth, token, false, "")
+	req.Header.Del("Content-Type")
+	return req, nil
+}

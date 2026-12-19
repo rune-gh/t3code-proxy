@@ -137,6 +137,7 @@ retain the corresponding business operation's fields.
 | `/routing/cooldown/reset` | POST | Clear credential cooldown. |
 | `/routing/plan-weights` | GET | Read plan capacity weights. See [plan weights](#plan-weights). |
 | `/routing/model-definitions/<channel>` | GET | Get model definitions. |
+| `/models/discovered` | GET | List models accounts report that the catalog lacks. See [discovered models](#discovered-models). |
 | `/observability/logs` | GET, DELETE | Read or clear application logs. |
 | `/observability/logs/errors` | GET | List error-log files. |
 | `/observability/logs/errors/<name>` | GET | Download an error-log file. |
@@ -196,6 +197,29 @@ overrides through the configuration paths, for example
 `{"codex": {"pro": 10}}`, or `PUT /v8/management/config/routing/plan-headroom-reserve`
 with `5`. Invalid values (not a number greater than 0 and at most 1000 for a
 weight, or outside 0 to 1000 for the reserve) are rejected with 422.
+
+## Discovered models
+
+`GET /v8/management/models/discovered` lists the models the hub's accounts
+report that the model catalog does not have yet. Claude and xAI OAuth logins
+read their account's model list when they register and about hourly after
+that; Antigravity logins read theirs about every 30 minutes. A model leaves the
+list once the catalog has it or no account reports it.
+
+```json
+[
+  {"provider": "antigravity", "model": "gemini-helium-xhigh", "accounts": 2, "listed": true},
+  {"provider": "antigravity", "model": "tab_flash_lite", "accounts": 2, "listed": false,
+   "reason": "entitled, but in no thinking group and not in the catalog"},
+  {"provider": "claude", "model": "claude-mythos-5-2", "accounts": 1, "listed": true}
+]
+```
+
+`accounts` counts the logins that report the model. `listed` says whether the
+hub currently serves it for at least one of those logins (to those logins only,
+after excluded-models settings apply); `reason` explains a model it does not
+serve, `excluded` when every login's model filters remove it. The list is sorted by provider and
+model and is empty (`[]`) when the catalog covers everything.
 
 ## OAuth
 
