@@ -100,3 +100,38 @@ func TestProviderUnknownUsageIsNotZero(t *testing.T) {
 		}
 	}
 }
+
+// xAI's billing endpoint serializes proto3 JSON, which omits a zero creditUsagePercent.
+const xaiOmittedZeroPayload = `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-12-19T08:58:52.340+00:00","end":"2026-12-26T08:58:52.340+00:00"},"isUnifiedBillingUser":true,"prepaidBalance":{"val":0},"topUpMethod":"TOP_UP_METHOD_SAVED_PAYMENT_METHOD","additionalUsageLimit":{"state":"STATE_NONE","spent":{"val":22},"resetsAt":"2027-01-01T00:00:00+00:00"},"billingPeriodStart":"2026-12-19T08:58:52.340+00:00","billingPeriodEnd":"2026-12-26T08:58:52.340+00:00"}}`
+
+func TestXAIOmittedUsageOnDatedPeriodIsZero(t *testing.T) {
+	windows, err := parseXAIUsage([]byte(xaiOmittedZeroPayload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset := time.Date(2026, 12, 26, 8, 58, 52, 340_000_000, time.UTC).UnixMilli()
+	got, ok := windows["weekly"]
+	if len(windows) != 1 || !ok || got.UsedPercent != 0 || got.PeriodHours != 168 || got.estimated || got.ResetsAt == nil || *got.ResetsAt != reset {
+		t.Fatalf("windows = %+v, want one weekly window at 0%% resetting at %d over 168h", windows, reset)
+	}
+}
+
+func TestXAIUsageWithoutAPercentStaysUnknown(t *testing.T) {
+	period := `"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-12-19T08:58:52.340+00:00","end":"2026-12-26T08:58:52.340+00:00"}`
+	for name, body := range map[string]string{
+		"explicit null":        `{"config":{` + period + `,"creditUsagePercent":null}}`,
+		"snake null":           `{"config":{` + period + `,"credit_usage_percent":null}}`,
+		"NaN":                  `{"config":{` + period + `,"creditUsagePercent":"NaN"}}`,
+		"malformed":            `{"config":{` + period + `,"creditUsagePercent":"not-a-number"}}`,
+		"empty string":         `{"config":{` + period + `,"creditUsagePercent":""}}`,
+		"partial breakdown":    `{"config":{` + period + `,"productUsage":[{"product":"GrokBuild","usagePercent":14}]}}`,
+		"unspecified period":   `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_UNSPECIFIED","start":"2026-12-19T08:58:52.340+00:00","end":"2026-12-26T08:58:52.340+00:00"}}}`,
+		"undated period":       `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY"}}}`,
+		"monthly billing only": `{"config":{"monthlyLimit":{"val":0},"used":{"val":0},"onDemandCap":{"val":0},"billingPeriodStart":"2026-12-01T00:00:00+00:00","billingPeriodEnd":"2027-01-01T00:00:00+00:00"}}`,
+	} {
+		windows, err := parseXAIUsage([]byte(body))
+		if err != nil || len(windows) != 0 {
+			t.Errorf("%s: windows = %+v, err = %v, want none", name, windows, err)
+		}
+	}
+}

@@ -476,6 +476,31 @@ export function resolveXaiSubscriptionPlan(
   return { label, tier: planTier };
 }
 
+// xAI serializes proto3 JSON, which omits a zero creditUsagePercent. A unified
+// billing user on a dated weekly or monthly period with no product breakdown
+// has therefore used nothing yet; an explicit null or malformed value stays unknown.
+function xaiOmitsZeroUsage(
+  config: XaiBillingConfig,
+  periodType: XaiBillingPeriodType,
+  productUsage: XaiProductUsageSummary[],
+  periodStart: string | undefined,
+  periodEnd: string | undefined
+): boolean {
+  if (
+    Object.prototype.hasOwnProperty.call(config, 'creditUsagePercent') ||
+    Object.prototype.hasOwnProperty.call(config, 'credit_usage_percent')
+  ) {
+    return false;
+  }
+  if (config.isUnifiedBillingUser !== true && config.is_unified_billing_user !== true) return false;
+  if (productUsage.length > 0 || (periodType !== 'weekly' && periodType !== 'monthly'))
+    return false;
+  const { resetAtMs, periodHours } = xaiPeriodInstants(periodStart, periodEnd);
+  return (
+    resetAtMs !== null && Number.isFinite(resetAtMs) && periodHours !== null && periodHours > 0
+  );
+}
+
 export function buildXaiBillingSummary(
   config: XaiBillingConfig | null | undefined
 ): XaiBillingSummary | null {
@@ -548,7 +573,10 @@ export function buildXaiBillingSummary(
       ? 'weekly'
       : periodType
     : 'monthly';
-  summary.usagePercent = hasWeeklyData ? creditUsagePercent : usedPercent;
+  summary.usagePercent = hasWeeklyData
+    ? (creditUsagePercent ??
+      (xaiOmitsZeroUsage(config, periodType, productUsage, periodStart, periodEnd) ? 0 : null))
+    : usedPercent;
   summary.periodStart = hasWeeklyData ? periodStart : billingPeriodStart;
   summary.periodEnd = hasWeeklyData ? periodEnd : billingPeriodEnd;
   summary.productUsage = productUsage;
