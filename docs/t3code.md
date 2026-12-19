@@ -315,8 +315,9 @@ T3 Code reloads Codex and Claude model lists on its own, but not Antigravity's, 
 own cache. Run `scripts/t3-model-sync.mjs` after each machine's 5-minute hub refresh job. It
 compares the hub's Antigravity and xAI lists with the last run and asks T3 Code to reload only the
 provider whose list changed. It reads the hub address and access key from the Codex hub provider
-in `~/.codex-hub/config.toml` (or `~/.codex/config.toml`) and keeps its state and log next to
-itself.
+in `~/.codex-hub/config.toml` (or `~/.codex/config.toml`). It keeps its state and log next to
+itself when installed on its own, or in `~/.local/state/t3-model-sync`
+(Windows: `%LOCALAPPDATA%\T3ModelSync`) when run from a git checkout; `--state-dir` overrides both.
 
 ## How T3 Code talks to the hub
 

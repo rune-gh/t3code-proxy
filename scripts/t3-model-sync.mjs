@@ -6,7 +6,8 @@
 // and asks the local T3 server to reload a provider only when its list changed. The run fails
 // closed: a fetch error, a non-2xx response or an empty list counts as no change.
 // New models or efforts reload at once; removals reload after 2 consecutive runs. An instance
-// with no saved digest reloads once. State is saved only after T3 confirms the reload.
+// with no saved digest reloads once. State is saved only after T3 confirms the reload: for Grok,
+// once T3 lists every hub xAI model ID (polled every 2 s for up to 60 s).
 //
 // Options:
 //   --codex-config <path>  Codex config.toml holding the hub provider and its access key
@@ -22,7 +23,7 @@
 // Dependency-free; needs Node 18+ (global fetch) and a global WebSocket (Node 22+, or
 // --experimental-websocket on Node 20/21, which this script adds itself).
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,6 +36,8 @@ const REMOVAL_RUNS = 2;
 const RPC_TIMEOUT_MS = 90_000;
 const FETCH_TIMEOUT_MS = 20_000;
 const OPEN_TIMEOUT_MS = 15_000;
+const CONFIRM_TIMEOUT_MS = 60_000;
+const CONFIRM_POLL_MS = 2_000;
 const LOG_LIMIT = 512 * 1024;
 const SESSION_ID = /^[A-Za-z0-9._:-]+$/;
 
@@ -303,15 +306,25 @@ async function withT3(fn) {
   }
 }
 
-// Reloads one instance and confirms it: the RPC can succeed while T3 keeps serving cached
+// Reloads one instance and confirms it. The RPC can succeed while T3 keeps serving cached
 // providers, so require the instance to be enabled, ready, and checked after the request.
-async function refreshInstance(rpc, instanceId) {
+// With wantIds (Grok, which loads its list after the RPC returns), instead wait until the
+// instance lists every one of those model IDs.
+async function refreshInstance(rpc, instanceId, wantIds) {
   const since = Date.now();
+  const find = reply => reply?.providers?.find?.(p => p?.instanceId === instanceId);
   const reply = await rpc('server.refreshProviders', { instanceId, refreshModels: true });
-  let provider = reply?.providers?.find?.(p => p?.instanceId === instanceId);
-  if (!provider) provider = (await rpc('server.getConfig', {}))?.providers?.find?.(p => p?.instanceId === instanceId);
+  if (wantIds) {
+    for (const deadline = Date.now() + CONFIRM_TIMEOUT_MS; ;) {
+      const slugs = new Set((find(await rpc('server.getConfig', {}))?.models ?? []).map(m => m?.slug));
+      if (wantIds.every(id => slugs.has(id))) return;
+      if (Date.now() + CONFIRM_POLL_MS > deadline) throw new Fail('refresh-unconfirmed');
+      await new Promise(resolve => setTimeout(resolve, CONFIRM_POLL_MS));
+    }
+  }
+  const provider = find(reply) ?? find(await rpc('server.getConfig', {}));
   const checked = Date.parse(provider?.checkedAt ?? '');
-  if (provider?.enabled !== true || provider.status !== 'ready' || !(checked > since)) {
+  if (provider?.enabled !== true || provider.status !== 'ready' || !(checked >= since)) {
     throw new Fail('refresh-unconfirmed');
   }
 }
@@ -349,7 +362,7 @@ function readState() {
 }
 
 function writeState(state) {
-  const tmp = statePath + '.tmp';
+  const tmp = `${statePath}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(state, null, 1) + '\n', { mode: 0o600 });
   fs.renameSync(tmp, statePath);
 }
@@ -373,7 +386,31 @@ function lock() {
     }
     // A lock older than 10 minutes belongs to a run that died.
     if (age < 600_000) return false;
-    fs.rmSync(lockPath, { force: true });
+    // Move it aside under a name no other run uses: of the runs that found it stale, only the
+    // one whose rename succeeded takes over.
+    const stale = `${lockPath}.${process.pid}.${randomBytes(4).toString('hex')}.stale`;
+    try {
+      fs.renameSync(lockPath, stale);
+    } catch (err) {
+      if (err.code === 'ENOENT') return false; // another run took it over
+      throw err;
+    }
+    // Another run may have replaced the stale lock with its own after the stat: put that back.
+    let fresh = false;
+    try { fresh = Date.now() - fs.statSync(stale).mtimeMs < 600_000; } catch {}
+    if (fresh) {
+      try { fs.linkSync(stale, lockPath); } catch {}
+      fs.rmSync(stale, { force: true });
+      return false;
+    }
+    fs.rmSync(stale, { force: true });
+    try {
+      fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx', mode: 0o600 });
+      return true;
+    } catch (err) {
+      if (err.code === 'EEXIST') return false;
+      throw err;
+    }
   }
   return false;
 }
@@ -403,6 +440,8 @@ const WATCHES = [
     path: '/provider/xai/v1/models',
     headers: key => ({ 'User-Agent': grokUserAgent(), Authorization: 'Bearer ' + key }),
     beforeRefresh: moveGrokCache,
+    // Grok publishes its reloaded list after the RPC returns, so wait for the hub's IDs.
+    confirmIds: true,
   },
 ];
 
@@ -468,7 +507,7 @@ async function main() {
           let restore;
           try {
             restore = watch.beforeRefresh?.(instance);
-            await refreshInstance(rpc, id);
+            await refreshInstance(rpc, id, watch.confirmIds ? Object.keys(models) : undefined);
             state[id] = { digest: d, models };
             writeState(state);
             parts.push(`${id}=refreshed(${change})`);
