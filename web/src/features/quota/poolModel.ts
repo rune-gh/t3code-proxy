@@ -383,20 +383,23 @@ export function defaultPoolWindow(
   return windows[0]?.key ?? null;
 }
 
+/** Named choices without a chart line: 5-hour, and Fable, which only the account details show. */
+const UNCHARTED_CHOICES: readonly PoolWindowChoice[] = ['five_hour', 'fable'];
+
 /** Windows shorter than a day (5-hour) refill too often to plan a pool around. */
 const SHORT_WINDOW_HOURS = 24;
 
 /**
  * Windows a provider's chart draws, one line each: every choice except
- * sub-day windows (kept only when a provider reports nothing longer), with the
- * provider default first so it gets the provider colour.
+ * Claude's Fable weekly and sub-day windows (kept only when a provider reports
+ * nothing longer), with the provider default first so it gets the provider colour.
  */
 export function poolChartWindows(
   provider: PoolProvider,
   history?: QuotaHistory
 ): PoolWindowChoice[] {
   const choices = isLivePoolProvider(provider)
-    ? poolWindowChoices(provider).filter((choice) => choice !== 'five_hour')
+    ? poolWindowChoices(provider).filter((choice) => !UNCHARTED_CHOICES.includes(choice))
     : (() => {
         const windows = history ? providerWindows(history, provider) : [];
         const long = windows.filter(

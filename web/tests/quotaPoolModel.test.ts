@@ -593,10 +593,10 @@ describe('pools for every provider', () => {
     expect(defaultPoolWindow('codex')).toBe('weekly');
   });
 
-  test('chart lines leave out 5-hour windows and lead with the default window', () => {
+  test('chart lines leave out 5-hour and Fable windows and lead with the default window', () => {
     const h = multi();
     expect(poolChartWindows('xai', h)).toEqual(['monthly', 'seven_day']);
-    expect(poolChartWindows('claude', h)).toEqual(['weekly', 'fable']);
+    expect(poolChartWindows('claude', h)).toEqual(['weekly']);
     expect(poolChartWindows('codex')).toEqual(['weekly']);
     expect(poolChartWindows('antigravity', h)).toEqual(['seven_day_gemini_pro', 'image_gen']);
   });

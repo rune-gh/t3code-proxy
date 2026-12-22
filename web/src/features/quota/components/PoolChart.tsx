@@ -1,5 +1,5 @@
 /**
- * Pool chart: one line per window (Weekly, Fable weekly, Gemini Models, ...),
+ * Pool chart: one line per window (Weekly, Gemini Models, ...),
  * each in its own colour, recorded solid and projected dashed, with reset-jump
  * annotations, a Now rule, "Empty" markers, optional per-account lines and a
  * hover crosshair that reads every line at once.
