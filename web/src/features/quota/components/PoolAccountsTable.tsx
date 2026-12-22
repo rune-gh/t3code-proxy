@@ -3,7 +3,7 @@
  * (the heaviest plan is 100%, as on the pool headline), remaining in each
  * window with the next reset of the one routing orders by, one status line
  * under the name, and (Codex) banked resets. Claude and Codex keep
- * their fixed 5-hour / weekly / Fable columns; other providers get one column
+ * their fixed 5-hour / weekly columns; other providers get one column
  * per window they report. Rows arrive sorted by soonest reset (accountRows.ts).
  *
  * Each account name opens the account's full detail in a row beneath it (see
@@ -196,12 +196,10 @@ export function PoolAccountsTable({
       if (!next.delete(authIndex)) next.add(authIndex);
       return next;
     });
-  const showScoped = provider === 'claude' && rows.some((row) => row.scopedWeekly);
   const showCredits = provider === 'codex' && Boolean(credits);
   const labels = {
     fiveHour: t('quota_accounts.col_five_hour'),
     weekly: t('quota_accounts.col_weekly'),
-    scoped: t('quota_accounts.col_scoped_weekly'),
   };
   const generic = windowColumns !== undefined;
   // Capacity in pool percent, against the heaviest enabled account (as the pool headline counts).
@@ -241,7 +239,6 @@ export function PoolAccountsTable({
   const columnCount =
     3 +
     (generic ? windowColumns.length : 2) +
-    (!generic && showScoped ? 1 : 0) +
     (showCredits ? 1 : 0);
 
   /** Everything worth knowing about an account beyond its numbers, on one line under its name. */
@@ -358,7 +355,6 @@ export function PoolAccountsTable({
                 <col className={styles.colReset} />
               </>
             )}
-            {!generic && showScoped && <col className={styles.colWindow} />}
             {showCredits && <col className={styles.colCredits} />}
           </>
         }
@@ -394,7 +390,6 @@ export function PoolAccountsTable({
                 <TableHead>{labels.weekly}</TableHead>
               </>
             )}
-            {!generic && showScoped && <TableHead>{labels.scoped}</TableHead>}
             {showCredits && <TableHead>{t('quota_accounts.col_banked')}</TableHead>}
           </TableRow>
           {grouped && (
@@ -548,16 +543,6 @@ export function PoolAccountsTable({
                         />
                       </TableCell>
                     </>
-                  )}
-                  {!generic && showScoped && (
-                    <TableCell>
-                      <Meter
-                        reading={row.scopedWeekly}
-                        label={labels.scoped}
-                        locale={locale}
-                        reset={resetFor('seven_day_fable', row.scopedWeekly)}
-                      />
-                    </TableCell>
                   )}
                   {showCredits && (
                     <TableCell className={styles.creditsCell}>{renderCredits(row)}</TableCell>

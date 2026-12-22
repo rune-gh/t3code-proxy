@@ -88,8 +88,8 @@ describe('pool account rows', () => {
       NOW
     );
     const byId = Object.fromEntries(rows.map((row) => [row.authIndex, row]));
-    expect(byId.max.scopedWeekly?.remaining).toBe(60);
-    expect(byId.pro.scopedWeekly).toBeNull();
+    expect(byId.max.windows.seven_day_fable?.remaining).toBe(60);
+    expect(byId.pro.windows.seven_day_fable).toBeNull();
     expect(byId.pro.weekly?.remaining).toBe(80);
   });
 

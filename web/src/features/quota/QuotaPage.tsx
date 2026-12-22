@@ -72,7 +72,7 @@ import { formatPlanName, formatWeight } from './poolPrefs';
 import { liveReadFor, type LiveRead } from './liveWindows';
 import { resetColumns, windowColumns } from './poolWindowLabels';
 import { formatMoney } from './poolFormat';
-import { useQuotaHistory } from './hooks/useQuotaHistory';
+import { QUOTA_HISTORY_POLL_MS, useQuotaHistory } from './hooks/useQuotaHistory';
 import { useAccountOrder } from './hooks/useAccountOrder';
 import { usePlanWeights } from './hooks/usePlanWeights';
 import { useSettledQuota } from './hooks/useSettledQuota';
@@ -183,32 +183,45 @@ export function QuotaPage() {
   const sessionGeneration = useQuotaStore((state) => state.cacheGeneration);
   const [filesGeneration, setFilesGeneration] = useState<number | null>(null);
   const listRequestRef = useRef(0);
-  const loadFiles = useCallback(async () => {
-    const requestId = ++listRequestRef.current;
-    if (connectionStatus !== 'connected') {
-      setFiles([]);
-      setFilesGeneration(null);
-      setLoading(false);
-      return;
-    }
-    const isCurrent = () =>
-      requestId === listRequestRef.current &&
-      sessionGeneration === useQuotaStore.getState().cacheGeneration;
-    setLoading(true);
-    setError('');
-    try {
-      const data = await authFilesApi.list();
-      if (!isCurrent()) return;
-      setFiles(data?.files || []);
-      setFilesGeneration(sessionGeneration);
-    } catch (err: unknown) {
-      if (!isCurrent()) return;
-      const message = err instanceof Error ? err.message : t('notification.refresh_failed');
-      setError(message);
-    } finally {
-      if (isCurrent()) setLoading(false);
-    }
-  }, [connectionStatus, sessionGeneration, t]);
+  const foregroundRequestRef = useRef(0);
+  // A background load leaves the loading state and errors alone, and never replaces a visible load.
+  const loadFiles = useCallback(
+    async (background = false) => {
+      if (background && foregroundRequestRef.current === listRequestRef.current) return;
+      const requestId = ++listRequestRef.current;
+      if (!background) foregroundRequestRef.current = requestId;
+      if (connectionStatus !== 'connected') {
+        setFiles([]);
+        setFilesGeneration(null);
+        setLoading(false);
+        return;
+      }
+      const isCurrent = () =>
+        requestId === listRequestRef.current &&
+        sessionGeneration === useQuotaStore.getState().cacheGeneration;
+      if (!background) {
+        setLoading(true);
+        setError('');
+      }
+      try {
+        const data = await authFilesApi.list();
+        if (!isCurrent()) return;
+        setFiles(data?.files || []);
+        setFilesGeneration(sessionGeneration);
+        setError('');
+      } catch (err: unknown) {
+        if (!isCurrent() || background) return;
+        const message = err instanceof Error ? err.message : t('notification.refresh_failed');
+        setError(message);
+      } finally {
+        if (isCurrent() && !background) {
+          foregroundRequestRef.current = -1;
+          setLoading(false);
+        }
+      }
+    },
+    [connectionStatus, sessionGeneration, t]
+  );
 
   useEffect(() => {
     void loadFiles();
@@ -216,6 +229,20 @@ export function QuotaPage() {
       listRequestRef.current += 1;
     };
   }, [loadFiles]);
+
+  // Accounts removed, added or disabled elsewhere show up here on the quota history's schedule.
+  useEffect(() => {
+    if (disableControls) return;
+    const tick = () => {
+      if (document.visibilityState === 'visible') void loadFiles(true);
+    };
+    const timer = window.setInterval(tick, QUOTA_HISTORY_POLL_MS);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [disableControls, loadFiles]);
 
   /* ---------- Quota cache ----------
    * Comes before grouping and sorting: the soonest-reset order reads it for its sort key. */

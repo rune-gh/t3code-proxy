@@ -118,6 +118,41 @@ describe('accounts table rows', () => {
     expect(markup).not.toContain('>detail<');
   });
 
+  test('Claude shows no Fable column but keeps the reading for the account details', () => {
+    const history = normalizeQuotaHistory({
+      accounts: [{ auth_index: 'c1', provider: 'claude', label: 'c', plan: 'max_5x' }],
+      samples: [
+        {
+          t: NOW - 60_000,
+          auth_index: 'c1',
+          windows: {
+            five_hour: { used_percent: 10, period_hours: 5 },
+            seven_day: { used_percent: 20, period_hours: 168 },
+            seven_day_fable: { used_percent: 63, period_hours: 168 },
+          },
+        },
+      ],
+    });
+    const claudeRows = buildPoolAccountRows(
+      history,
+      'claude',
+      [{ authIndex: 'c1', label: 'c', plan: 'max_5x', disabled: false }],
+      NOW
+    );
+    const markup = renderToStaticMarkup(
+      createElement(PoolAccountsTable, {
+        provider: 'claude',
+        providerLabel: 'Claude',
+        rows: claudeRows,
+        now: NOW,
+        locale: 'en',
+      })
+    );
+    expect(markup).toContain('80%');
+    expect(markup).not.toContain('37%');
+    expect(claudeRows[0].windows.seven_day_fable?.remaining).toBe(37);
+  });
+
   test('grouped windows get one heading per group and each reset under its window', () => {
     const geminiReset = NOW + 3 * 86_400_000;
     const claudeReset = NOW + 17 * 60_000;

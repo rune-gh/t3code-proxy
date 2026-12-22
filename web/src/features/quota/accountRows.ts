@@ -50,8 +50,6 @@ export interface PoolAccountRow extends PoolAccountInput {
    * Codex, the provider's longest window for everyone else.
    */
   weekly: WindowReading | null;
-  /** Model-scoped weekly window (Claude Fable), when the account reports one. */
-  scopedWeekly: WindowReading | null;
   /** Latest successful reading of any window. */
   lastReadAt: number | null;
   /** Error of the newest sample when it is newer than the last success, else the live error. */
@@ -62,7 +60,7 @@ export interface PoolAccountRow extends PoolAccountInput {
   primaryExhausted?: boolean;
   /** The account soonest-reset-first would pick for the next new conversation. */
   isNext: boolean;
-  /** Every window column the table shows for this provider, by backend key. */
+  /** Every window the table or the account details show for this provider, by backend key. */
   windows: Record<string, WindowReading | null>;
   /** Plan weight this account counts with in the pool. */
   weight: number;
@@ -251,7 +249,6 @@ export function buildPoolAccountRows(
       plan,
       fiveHour,
       weekly,
-      scopedWeekly,
       lastReadAt,
       error: sampleError || account.liveError || '',
       ...limits,

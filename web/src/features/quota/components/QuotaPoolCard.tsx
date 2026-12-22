@@ -155,7 +155,7 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
         futureUsage,
       }),
     }));
-    // A window no account draws on (Fable on a Pro-only pool) gets no line.
+    // A window no account draws on gets no line.
     const drawn = built.filter((line) => line.view.tracks.length > 0);
     return drawn.length > 0 ? drawn : built.slice(0, 1);
   }, [burnWindowHours, futureUsage, history, now, provider, spanEnd, spanStart, weights, windows]);
