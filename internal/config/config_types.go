@@ -606,6 +606,9 @@ type RoutingConfig struct {
 	// Ignored when SessionAffinity is false.
 	SessionAffinityRebindOn string `yaml:"session-affinity-rebind-on,omitempty" json:"session-affinity-rebind-on,omitempty"`
 
+	// AccountOrder ranks stable auth indices for new conversations in each provider pool.
+	AccountOrder map[string][]string `yaml:"account-order,omitempty" json:"account-order,omitempty"`
+
 	// PlanWeights overrides the built-in plan capacity weights, keyed by provider and then
 	// by plan (for example claude: {max_20x: 20}). A weight is capacity relative to the
 	// provider's base paid plan (1.0). Entries replace the matching built-in value; plans

@@ -143,3 +143,23 @@ test('an expired login cannot be next even when its last reading shows quota', (
   expect(rows.find((row) => row.authIndex === 'expired')?.weekly).toBeNull();
   expect(rows.find((row) => row.authIndex === 'working')?.weekly?.remaining).toBe(50);
 });
+
+test('manual priority wins over reset time, skips spent and disabled accounts, and can be cleared', () => {
+  const pool = history([
+    sample('a', NOW, 20, 10),
+    sample('b', NOW, 30, 90, 99),
+    sample('c', NOW, 100, 12),
+  ]);
+  const compute = (order: string[]) =>
+    buildPoolAccountRows(
+      pool,
+      'codex',
+      [account('a'), account('b'), account('c'), account('d', true)],
+      NOW,
+      { order }
+    );
+  const manual = compute(['gone', 'd', 'c', 'b', 'a']);
+  expect(manual.map((r) => r.authIndex)).toEqual(['d', 'c', 'b', 'a']);
+  expect(manual.filter((r) => r.isNext).map((r) => r.authIndex)).toEqual(['b']);
+  expect(compute([]).find((r) => r.isNext)?.authIndex).toBe('a');
+});

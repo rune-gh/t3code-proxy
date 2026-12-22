@@ -66,6 +66,11 @@ func (s *SoonestResetFirstSelector) Pick(ctx context.Context, provider, model st
 		}
 		return nil, newModelCooldownError(model, provider, wait)
 	}
+	// Apply the manual order only within an eligible provider pool. Session
+	// affinity, credential tiers, model support and spent allowances come first.
+	if preferred := preferredAccount(usable, now); preferred != nil {
+		return preferred, nil
+	}
 	available = withShortWindowHeadroom(available, planHeadroomReserve(), now)
 	type rankedAuth struct {
 		auth  *Auth
@@ -117,6 +122,35 @@ func (s *SoonestResetFirstSelector) Pick(ctx context.Context, provider, model st
 	default:
 		return s.pickWeighted(provider, model, available), nil
 	}
+}
+
+// A manual preference may spend the reserve but never a depleted window.
+// Missing or removed accounts fall through to the usual reset strategy.
+func preferredAccount(usable []*Auth, now time.Time) *Auth {
+	if len(usable) < 2 {
+		return nil
+	}
+	provider := strings.ToLower(usable[0].Provider)
+	ranks := currentPlanRouting().accountRanks[provider]
+	if len(ranks) == 0 {
+		return nil
+	}
+	var best *Auth
+	bestRank := len(ranks) + 1
+	for _, candidate := range usable {
+		if !strings.EqualFold(candidate.Provider, provider) {
+			return nil
+		}
+		rank := ranks[candidate.Index]
+		if rank == 0 || rank >= bestRank {
+			continue
+		}
+		if reading, ok := shortWindowFor(candidate, now); ok && reading.usedPercent >= 100 {
+			continue
+		}
+		best, bestRank = candidate, rank
+	}
+	return best
 }
 
 // coolingCandidate is an account kept out of a pick only until a known time: a

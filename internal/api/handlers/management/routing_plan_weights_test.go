@@ -106,3 +106,44 @@ func TestRoutingPlanWeightsEndpoint(t *testing.T) {
 		t.Fatal("rejected write changed the config file")
 	}
 }
+
+func TestAccountOrderConfigRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("routing:\n  strategy: soonest-reset-first\n  plan-headroom-reserve: 5\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{cfg: cfg, configFilePath: path}
+	r := gin.New()
+	r.GET("/routing/account-order", h.GetRoutingAccountOrder)
+	r.PUT("/config/*path", h.ConfigV8)
+	r.DELETE("/config/*path", h.ConfigV8)
+	call := func(method, url, body string, status int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, url, strings.NewReader(body)))
+		if w.Code != status {
+			t.Fatalf("%s %s: %d %s", method, url, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	const field = "/config/routing/account-order/codex"
+	const endpoint = "/routing/account-order"
+	call("PUT", field, `["later","earlier"]`, 200)
+	call("PUT", field, `["later","later"]`, 422)
+	got := ojson.Parse(call("GET", endpoint, "", 200))
+	if !got.Get("enabled").Bool() || got.Get("orders.codex.0").String() != "later" {
+		t.Fatal(got)
+	}
+	call("DELETE", field, "", 200)
+	if ojson.Parse(call("GET", endpoint, "", 200)).Get("orders.codex").Exists() {
+		t.Fatal("manual order survived deletion")
+	}
+	after, err := config.LoadConfig(path)
+	if err != nil || len(after.Routing.AccountOrder) > 0 || after.Routing.EffectivePlanHeadroomReserve() != 5 {
+		t.Fatal("reset failed or changed unrelated configuration", err)
+	}
+}

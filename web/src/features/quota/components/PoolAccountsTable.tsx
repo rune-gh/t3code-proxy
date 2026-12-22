@@ -14,6 +14,8 @@ import { Fragment, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { AccountGrip } from './AccountGrip';
+import { moveAccount } from '../accountOrder';
 import { IconChevronDown } from '@/components/ui/icons';
 import {
   Table,
@@ -51,6 +53,12 @@ export interface PoolAccountsTableProps {
   /** Display name for the provider (table caption). */
   providerLabel: string;
   rows: readonly PoolAccountRow[];
+  routing?: {
+    manual: boolean;
+    disabled: boolean;
+    saving: boolean;
+    onChange: (order: string[]) => void;
+  };
   /** Window columns for providers other than Claude and Codex, shortest first. */
   windowColumns?: readonly PoolWindowColumn[];
   /**
@@ -135,6 +143,7 @@ export function PoolAccountsTable({
   provider,
   providerLabel,
   rows,
+  routing,
   windowColumns,
   resetColumns,
   now,
@@ -145,6 +154,17 @@ export function PoolAccountsTable({
   renderDetail,
 }: PoolAccountsTableProps) {
   const { t } = useTranslation();
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [target, setTarget] = useState<string | null>(null);
+  const cancelDrag = () => {
+    setDragging(null);
+    setTarget(null);
+  };
+  const move = (from: string, to?: string) => {
+    if (!routing || routing.disabled || !to) return;
+    const order = moveAccount(rows, from, to);
+    if (order) routing.onChange(order);
+  };
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const toggle = (authIndex: string) =>
     setOpen((previous) => {
@@ -232,191 +252,275 @@ export function PoolAccountsTable({
   };
 
   return (
-    <Table
-      className={styles.table}
-      aria-label={t('quota_accounts.table_label', { provider: providerLabel })}
-    >
-      <TableHeader>
-        <TableRow>
-          <TableHead className={styles.colAccount}>{t('quota_accounts.col_account')}</TableHead>
-          <TableHead className={styles.colPlan}>{t('quota_accounts.col_plan')}</TableHead>
-          <TableHead
-            alignRight
-            className={styles.colWeight}
-            title={t('quota_accounts.col_weight_hint')}
+    <>
+      {routing && (
+        <div className={styles.orderBar}>
+          <div>
+            <strong aria-live="polite">
+              {t(
+                routing.saving
+                  ? 'quota_accounts.order_saving'
+                  : routing.manual
+                    ? 'quota_accounts.order_manual'
+                    : 'quota_accounts.order_default'
+              )}
+            </strong>
+            <span>
+              {t(routing.manual ? 'quota_accounts.order_active_hint' : 'quota_accounts.order_hint')}
+            </span>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={routing.disabled || !routing.manual}
+            onClick={() => routing.onChange([])}
           >
-            {t('quota_accounts.col_weight')}
-          </TableHead>
-          {generic ? (
-            windowColumns.map((column) => (
-              <TableHead key={column.key} className={styles.colWindow} title={column.label}>
-                {column.group && column.period ? (
-                  <span className={styles.groupHead}>
-                    <span className={styles.groupName}>{column.group}</span>
-                    <span>{column.period}</span>
-                  </span>
-                ) : (
-                  column.label
-                )}
-              </TableHead>
-            ))
-          ) : (
-            <>
-              <TableHead className={styles.colWindow}>{labels.fiveHour}</TableHead>
-              <TableHead className={styles.colWindow}>{labels.weekly}</TableHead>
-            </>
-          )}
-          {!generic && showScoped && (
-            <TableHead className={styles.colWindow}>{labels.scoped}</TableHead>
-          )}
-          {resets.map((column) => (
-            <TableHead key={column.key} className={styles.colReset}>
-              {column.label}
+            {t('quota_accounts.order_restore')}
+          </Button>
+        </div>
+      )}
+      <Table
+        className={styles.table}
+        aria-label={t('quota_accounts.table_label', { provider: providerLabel })}
+      >
+        <TableHeader>
+          <TableRow>
+            <TableHead className={routing ? styles.colOrderedAccount : styles.colAccount}>
+              {t('quota_accounts.col_account')}
             </TableHead>
-          ))}
-          {showCredits && (
-            <TableHead className={styles.colCredits}>{t('quota_accounts.col_banked')}</TableHead>
-          )}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {rows.map((row) => {
-          const expanded = open.has(row.authIndex);
-          const detailId = `pool-account-${provider}-${row.authIndex}`;
-          return (
-            <Fragment key={row.authIndex}>
-              <TableRow
-                className={
-                  [row.disabled ? styles.disabledRow : '', expanded ? styles.openRow : '']
-                    .filter(Boolean)
-                    .join(' ') || undefined
-                }
-              >
-                <TableCell className={styles.accountCell}>
-                  <div className={styles.account}>
-                    {renderDetail ? (
-                      <button
-                        type="button"
-                        className={styles.disclosure}
-                        aria-expanded={expanded}
-                        aria-controls={expanded ? detailId : undefined}
-                        title={row.label}
-                        onClick={() => toggle(row.authIndex)}
-                      >
-                        <IconChevronDown
-                          size={14}
-                          aria-hidden="true"
-                          className={expanded ? styles.chevronOpen : styles.chevron}
+            <TableHead className={styles.colPlan}>{t('quota_accounts.col_plan')}</TableHead>
+            <TableHead
+              alignRight
+              className={styles.colWeight}
+              title={t('quota_accounts.col_weight_hint')}
+            >
+              {t('quota_accounts.col_weight')}
+            </TableHead>
+            {generic ? (
+              windowColumns.map((column) => (
+                <TableHead key={column.key} className={styles.colWindow} title={column.label}>
+                  {column.group && column.period ? (
+                    <span className={styles.groupHead}>
+                      <span className={styles.groupName}>{column.group}</span>
+                      <span>{column.period}</span>
+                    </span>
+                  ) : (
+                    column.label
+                  )}
+                </TableHead>
+              ))
+            ) : (
+              <>
+                <TableHead className={styles.colWindow}>{labels.fiveHour}</TableHead>
+                <TableHead className={styles.colWindow}>{labels.weekly}</TableHead>
+              </>
+            )}
+            {!generic && showScoped && (
+              <TableHead className={styles.colWindow}>{labels.scoped}</TableHead>
+            )}
+            {resets.map((column) => (
+              <TableHead key={column.key} className={styles.colReset}>
+                {column.label}
+              </TableHead>
+            ))}
+            {showCredits && (
+              <TableHead className={styles.colCredits}>{t('quota_accounts.col_banked')}</TableHead>
+            )}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map((row, index) => {
+            const expanded = open.has(row.authIndex);
+            const detailId = `pool-account-${provider}-${row.authIndex}`;
+            return (
+              <Fragment key={row.authIndex}>
+                <TableRow
+                  onDragOver={(event) => {
+                    if (!dragging || routing?.disabled) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'move';
+                    setTarget(row.authIndex);
+                  }}
+                  onDragLeave={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                      setTarget(null);
+                  }}
+                  onDrop={(event) => {
+                    if (!dragging) return;
+                    event.preventDefault();
+                    move(dragging, row.authIndex);
+                    cancelDrag();
+                  }}
+                  className={
+                    [
+                      row.disabled ? styles.disabledRow : '',
+                      expanded ? styles.openRow : '',
+                      dragging === row.authIndex ? styles.dragging : '',
+                      target === row.authIndex && dragging !== target
+                        ? rows.findIndex((item) => item.authIndex === dragging) > index
+                          ? styles.dropBefore
+                          : styles.dropAfter
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ') || undefined
+                  }
+                >
+                  <TableCell className={styles.accountCell}>
+                    <div className={styles.account}>
+                      {routing && (
+                        <AccountGrip
+                          label={row.label}
+                          position={index}
+                          count={rows.length}
+                          disabled={routing.disabled || rows.length < 2}
+                          onStart={() => setDragging(row.authIndex)}
+                          onEnd={cancelDrag}
+                          onStep={(delta) => move(row.authIndex, rows[index + delta]?.authIndex)}
                         />
-                        <span className={styles.label} data-sensitive>
+                      )}
+                      {renderDetail ? (
+                        <button
+                          type="button"
+                          className={styles.disclosure}
+                          aria-expanded={expanded}
+                          aria-controls={expanded ? detailId : undefined}
+                          title={row.label}
+                          onClick={() => toggle(row.authIndex)}
+                        >
+                          <IconChevronDown
+                            size={14}
+                            aria-hidden="true"
+                            className={expanded ? styles.chevronOpen : styles.chevron}
+                          />
+                          <span className={styles.label} data-sensitive>
+                            {row.label}
+                          </span>
+                        </button>
+                      ) : (
+                        <span className={styles.label} data-sensitive title={row.label}>
                           {row.label}
                         </span>
-                      </button>
-                    ) : (
-                      <span className={styles.label} data-sensitive title={row.label}>
-                        {row.label}
-                      </span>
-                    )}
-                    {row.isNext && showNext && (
-                      <Badge tone="primary" title={t('quota_accounts.next_hint')}>
-                        {t('quota_accounts.badge_next')}
-                      </Badge>
-                    )}
-                    {row.disabled ? (
-                      <Badge tone="neutral" outline>
-                        {t('quota_accounts.badge_disabled')}
-                      </Badge>
-                    ) : row.signIn ? (
-                      <Badge tone={row.signIn === 'required' ? 'destructive' : 'warning'}>
-                        {t(
-                          row.signIn === 'required'
-                            ? 'quota_accounts.sign_in'
-                            : 'quota_accounts.sign_in_soon'
-                        )}
-                      </Badge>
-                    ) : row.exhausted ? (
-                      <Badge tone="warning">{t('quota_accounts.badge_exhausted')}</Badge>
-                    ) : null}
-                    {row.signIn !== 'required' &&
-                      row.error &&
-                      (needsVerification(row.error) ? (
-                        <Badge tone="destructive" title={t('quota_accounts.verify_hint')}>
-                          {t('quota_accounts.badge_verify')}
-                        </Badge>
-                      ) : (
-                        <Badge tone="destructive" title={row.error}>
-                          {t('quota_accounts.badge_read_failed')}
-                        </Badge>
-                      ))}
-                  </div>
-                </TableCell>
-                <TableCell className={styles.plan}>{formatPlanName(row.plan)}</TableCell>
-                <TableCell
-                  alignRight
-                  className={styles.weight}
-                  title={t('quota_accounts.capacity_weight', { weight: formatWeight(row.weight) })}
-                >
-                  {row.disabled || row.signIn === 'required'
-                    ? '—'
-                    : formatCapacity(capacityOf(row))}
-                </TableCell>
-                {generic ? (
-                  windowColumns.map((column) => (
-                    <TableCell key={column.key}>
-                      <Meter
-                        reading={row.windows[column.key] ?? null}
-                        label={column.label}
-                        locale={locale}
-                      />
-                    </TableCell>
-                  ))
-                ) : (
-                  <>
-                    <TableCell>
-                      <Meter reading={row.fiveHour} label={labels.fiveHour} locale={locale} />
-                    </TableCell>
-                    <TableCell>
-                      <Meter reading={row.weekly} label={labels.weekly} locale={locale} />
-                    </TableCell>
-                  </>
-                )}
-                {!generic && showScoped && (
-                  <TableCell>
-                    <Meter reading={row.scopedWeekly} label={labels.scoped} locale={locale} />
-                  </TableCell>
-                )}
-                {resets.map((column) => {
-                  const reset = column.of(row);
-                  return (
-                    <TableCell key={column.key} className={styles.reset}>
-                      {reset === null ? (
-                        <span className={styles.muted}>—</span>
-                      ) : (
-                        <>
-                          <span>
-                            {t('quota_pool.in_duration', {
-                              duration: formatDuration(reset - now),
-                            })}
-                          </span>
-                          <span className={styles.muted}>
-                            {formatResetInstant(reset, now, locale)}
-                          </span>
-                        </>
                       )}
+                      {row.isNext && showNext && (
+                        <Badge
+                          tone="primary"
+                          title={t(
+                            routing?.manual
+                              ? 'quota_accounts.order_next_hint'
+                              : 'quota_accounts.next_hint'
+                          )}
+                        >
+                          {t('quota_accounts.badge_next')}
+                        </Badge>
+                      )}
+                      {row.disabled ? (
+                        <Badge tone="neutral" outline>
+                          {t('quota_accounts.badge_disabled')}
+                        </Badge>
+                      ) : row.signIn ? (
+                        <Badge tone={row.signIn === 'required' ? 'destructive' : 'warning'}>
+                          {t(
+                            row.signIn === 'required'
+                              ? 'quota_accounts.sign_in'
+                              : 'quota_accounts.sign_in_soon'
+                          )}
+                        </Badge>
+                      ) : row.exhausted ? (
+                        <Badge tone="warning">{t('quota_accounts.badge_exhausted')}</Badge>
+                      ) : null}
+                      {row.signIn !== 'required' &&
+                        row.error &&
+                        (needsVerification(row.error) ? (
+                          <Badge tone="destructive" title={t('quota_accounts.verify_hint')}>
+                            {t('quota_accounts.badge_verify')}
+                          </Badge>
+                        ) : (
+                          <Badge tone="destructive" title={row.error}>
+                            {t('quota_accounts.badge_read_failed')}
+                          </Badge>
+                        ))}
+                    </div>
+                    {!row.disabled &&
+                      !row.exhausted &&
+                      row.exhaustedGroups?.map((group) => (
+                        <div className={styles.groupWarning} key={group}>
+                          <Badge tone="warning">
+                            {t('quota_accounts.group_exhausted', { group })}
+                          </Badge>
+                        </div>
+                      ))}
+                  </TableCell>
+                  <TableCell className={styles.plan}>{formatPlanName(row.plan)}</TableCell>
+                  <TableCell
+                    alignRight
+                    className={styles.weight}
+                    title={t('quota_accounts.capacity_weight', {
+                      weight: formatWeight(row.weight),
+                    })}
+                  >
+                    {row.disabled || row.signIn === 'required'
+                      ? '—'
+                      : formatCapacity(capacityOf(row))}
+                  </TableCell>
+                  {generic ? (
+                    windowColumns.map((column) => (
+                      <TableCell key={column.key}>
+                        <Meter
+                          reading={row.windows[column.key] ?? null}
+                          label={column.label}
+                          locale={locale}
+                        />
+                      </TableCell>
+                    ))
+                  ) : (
+                    <>
+                      <TableCell>
+                        <Meter reading={row.fiveHour} label={labels.fiveHour} locale={locale} />
+                      </TableCell>
+                      <TableCell>
+                        <Meter reading={row.weekly} label={labels.weekly} locale={locale} />
+                      </TableCell>
+                    </>
+                  )}
+                  {!generic && showScoped && (
+                    <TableCell>
+                      <Meter reading={row.scopedWeekly} label={labels.scoped} locale={locale} />
                     </TableCell>
-                  );
-                })}
-                {showCredits && <TableCell>{renderCredits(row)}</TableCell>}
-              </TableRow>
-              {expanded && renderDetail && (
-                <tr className={styles.detailRow} id={detailId}>
-                  <td colSpan={columnCount}>{renderDetail(row)}</td>
-                </tr>
-              )}
-            </Fragment>
-          );
-        })}
-      </TableBody>
-    </Table>
+                  )}
+                  {resets.map((column) => {
+                    const reset = column.of(row);
+                    return (
+                      <TableCell key={column.key} className={styles.reset}>
+                        {reset === null ? (
+                          <span className={styles.muted}>—</span>
+                        ) : (
+                          <>
+                            <span>
+                              {t('quota_pool.in_duration', {
+                                duration: formatDuration(reset - now),
+                              })}
+                            </span>
+                            <span className={styles.muted}>
+                              {formatResetInstant(reset, now, locale)}
+                            </span>
+                          </>
+                        )}
+                      </TableCell>
+                    );
+                  })}
+                  {showCredits && <TableCell>{renderCredits(row)}</TableCell>}
+                </TableRow>
+                {expanded && renderDetail && (
+                  <tr className={styles.detailRow} id={detailId}>
+                    <td colSpan={columnCount}>{renderDetail(row)}</td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </>
   );
 }

@@ -55,6 +55,19 @@
   min-width: 0;
 }
 
+.groupWarning {
+  margin-top: var(--space-1);
+
+  span {
+    max-width: 100%;
+    height: auto;
+    min-height: 20px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
+  }
+}
+
 .label {
   min-width: 0;
   overflow: hidden;
@@ -265,4 +278,70 @@
 
 .failed {
   color: var(--destructive-foreground);
+}
+
+.orderBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+
+  strong {
+    font-weight: 500;
+    margin-right: var(--space-2);
+  }
+  > div > span {
+    color: var(--muted-foreground);
+  }
+  button {
+    flex: none;
+  }
+}
+
+.colOrderedAccount {
+  width: 282px;
+}
+
+.handle {
+  @include button-reset;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: -6px;
+  color: var(--muted-foreground);
+  border-radius: var(--radius-sm);
+  cursor: grab;
+  &:hover,
+  &:focus-visible {
+    color: var(--foreground);
+    background: var(--muted);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--ring);
+  }
+  &:active {
+    cursor: grabbing;
+  }
+  &:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+}
+
+.dragging {
+  opacity: 0.5;
+}
+
+.table .dropBefore td,
+.table .dropAfter td {
+  background: var(--primary-surface);
+}
+.table .dropBefore td {
+  box-shadow: inset 0 2px var(--primary);
+}
+.table .dropAfter td {
+  box-shadow: inset 0 -2px var(--primary);
 }

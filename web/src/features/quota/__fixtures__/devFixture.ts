@@ -85,6 +85,7 @@ export function installQuotaHistoryFixture(): void {
     fixture.credentials.files.push(...extra.files.filter((file) => !known.has(file.auth_index)));
   }
   enrichAccountsFixture(fixture.credentials.files);
+  const orders: Record<string, string[]> = {};
   const planWeights = {
     defaults: PLAN_WEIGHTS_FIXTURE.defaults as Record<string, Record<string, number>>,
     configured: structuredClone(PLAN_WEIGHTS_FIXTURE.configured),
@@ -127,6 +128,16 @@ export function installQuotaHistoryFixture(): void {
     const delay = latency <= 120 ? latency : latency * (0.5 + ((calls * 37) % 10) / 10);
     await new Promise((resolve) => setTimeout(resolve, delay));
 
+    if (method === 'get' && path.endsWith('/routing/account-order')) {
+      return respond({ enabled: true, orders: structuredClone(orders) });
+    }
+    const orderPath = /\/config\/routing\/account-order\/([^/]+)$/.exec(path);
+    if (orderPath && (method === 'put' || method === 'delete')) {
+      if (params.get('order') === 'error') throw new Error('Fixture write failed');
+      if (method === 'put') orders[orderPath[1]] = JSON.parse(config.data);
+      else delete orders[orderPath[1]];
+      return respond({ status: 'ok' });
+    }
     if (!historyOff && method === 'get' && /\/quota-history$/.test(path)) {
       const since = Number(config.params?.since ?? 0);
       const until = Number(config.params?.until ?? Number.MAX_SAFE_INTEGER);

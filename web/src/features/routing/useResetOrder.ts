@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { readAccountOrder } from '@/services/api/accountOrder';
 import { quotaHistoryApi } from '@/services/api/quotaHistory';
 import { getErrorMessage } from '@/utils/helpers';
 import { buildResetOrder, type ResetOrderGroup } from './resetOrder';
@@ -21,11 +22,16 @@ export function useResetOrder(enabled: boolean): { data: ResetOrderData; reload:
     setData({ status: 'loading' });
     try {
       const now = Date.now();
-      const history = await quotaHistoryApi.get(now - LOOKBACK_MS, now);
+      const [history, priority] = await Promise.all([
+        quotaHistoryApi.get(now - LOOKBACK_MS, now),
+        readAccountOrder().catch(() => null),
+      ]);
       if (requestId !== requestRef.current) return;
       setData({
         status: 'ready',
-        groups: history.enabled ? buildResetOrder(history, history.now) : [],
+        groups: history.enabled
+          ? buildResetOrder(history, history.now, priority?.enabled ? priority.orders : undefined)
+          : [],
         now: history.now,
       });
     } catch (err) {

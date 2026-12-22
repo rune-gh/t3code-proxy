@@ -38,10 +38,22 @@ func (r RoutingConfig) EffectivePlanHeadroomReserve() float64 {
 	return *r.PlanHeadroomReserve
 }
 
-// ValidatePlanRouting validates routing.plan-weights and routing.plan-headroom-reserve.
+// ValidatePlanRouting checks account ordering, plan weights and headroom.
 func (cfg *Config) ValidatePlanRouting() error {
 	if cfg == nil {
 		return nil
+	}
+	for provider, order := range cfg.Routing.AccountOrder {
+		if provider == "" || provider != strings.ToLower(strings.TrimSpace(provider)) || strings.ContainsAny(provider, "/\\") {
+			return fmt.Errorf("routing.account-order: invalid provider key")
+		}
+		seen := make(map[string]bool, len(order))
+		for _, index := range order {
+			if index == "" || strings.TrimSpace(index) != index || seen[index] {
+				return fmt.Errorf("routing.account-order.%s: expected distinct non-empty auth indices", provider)
+			}
+			seen[index] = true
+		}
 	}
 	seenProviders := make(map[string]string, len(cfg.Routing.PlanWeights))
 	for provider, plans := range cfg.Routing.PlanWeights {

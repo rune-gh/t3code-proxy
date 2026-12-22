@@ -292,3 +292,68 @@ describe('emails preference', () => {
     expect(readShowEmails()).toBe(true);
   });
 });
+
+describe('Antigravity model group limits', () => {
+  const render = (gemini5h: number, geminiWeek: number, other5h: number, otherWeek: number) => {
+    const windows = [
+      ['group_gemini_models_gemini_5h', 'Gemini Models 5h', gemini5h],
+      ['group_gemini_models_gemini_weekly', 'Gemini Models weekly', geminiWeek],
+      ['group_claude_and_gpt_models_3p_5h', 'Claude and GPT models 5h', other5h],
+      ['group_claude_and_gpt_models_3p_weekly', 'Claude and GPT models weekly', otherWeek],
+    ] as const;
+    const history = normalizeQuotaHistory({
+      samples: [
+        {
+          t: NOW,
+          auth_index: 'ag',
+          windows: Object.fromEntries(
+            windows.map(([key, label, left]) => [
+              key,
+              { label, used_percent: 100 - left, resets_at: NOW + 3600000 },
+            ])
+          ),
+        },
+      ],
+    });
+    const rows = buildPoolAccountRows(
+      history,
+      'antigravity',
+      [{ authIndex: 'ag', label: 'Pro account', plan: 'pro', disabled: false }],
+      NOW,
+      { windowKeys: windows.map(([key]) => key), primary: windows[1][0] }
+    );
+    const markup = renderToStaticMarkup(
+      createElement(PoolAccountsTable, {
+        provider: 'antigravity',
+        providerLabel: 'Antigravity',
+        rows,
+        windowColumns: windows.map(([key, label]) => ({ key, label })),
+        now: NOW,
+        locale: 'en',
+      })
+    );
+    return { row: rows[0], markup };
+  };
+
+  test('names the exhausted group while Gemini remains available', () => {
+    const { row, markup } = render(82, 32, 100, 0);
+    expect(row.exhausted).toBe(false);
+    expect(row.isNext).toBe(true);
+    expect(markup).toContain('Claude and GPT models exhausted');
+    expect(markup).not.toContain('>Exhausted<');
+  });
+
+  test('a blocked primary group cannot be next, and two empty periods give one warning', () => {
+    const { row, markup } = render(0, 0, 100, 50);
+    expect(row.exhausted).toBe(false);
+    expect(row.isNext).toBe(false);
+    expect(markup.match(/Gemini Models exhausted/g)).toHaveLength(1);
+  });
+
+  test('an empty period in each group exhausts the whole account', () => {
+    const { row, markup } = render(0, 32, 100, 0);
+    expect(row.exhausted).toBe(true);
+    expect(markup).toContain('>Exhausted<');
+    expect(render(82, 32, 100, 1).markup).not.toMatch(/exhausted/i);
+  });
+});
