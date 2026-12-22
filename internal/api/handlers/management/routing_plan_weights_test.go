@@ -1,6 +1,7 @@
 package management
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -118,6 +119,21 @@ func TestAccountOrderConfigRoundTrip(t *testing.T) {
 	}
 	h := &Handler{cfg: cfg, configFilePath: path}
 	r := gin.New()
+	applied := make(chan int, 2)
+	h.SetConfigReloadHook(func(_ context.Context, cfg *config.Config) {
+		applied <- len(cfg.Routing.AccountOrder["codex"])
+	})
+	checkApplied := func(want int) {
+		t.Helper()
+		select {
+		case n := <-applied:
+			if n != want {
+				t.Fatalf("applied %d priorities, want %d", n, want)
+			}
+		default:
+			t.Fatal("order write returned before the router reloaded")
+		}
+	}
 	r.GET("/routing/account-order", h.GetRoutingAccountOrder)
 	r.PUT("/config/*path", h.ConfigV8)
 	r.DELETE("/config/*path", h.ConfigV8)
@@ -133,12 +149,14 @@ func TestAccountOrderConfigRoundTrip(t *testing.T) {
 	const field = "/config/routing/account-order/codex"
 	const endpoint = "/routing/account-order"
 	call("PUT", field, `["later","earlier"]`, 200)
+	checkApplied(2)
 	call("PUT", field, `["later","later"]`, 422)
 	got := ojson.Parse(call("GET", endpoint, "", 200))
 	if !got.Get("enabled").Bool() || got.Get("orders.codex.0").String() != "later" {
 		t.Fatal(got)
 	}
 	call("DELETE", field, "", 200)
+	checkApplied(0)
 	if ojson.Parse(call("GET", endpoint, "", 200)).Get("orders.codex").Exists() {
 		t.Fatal("manual order survived deletion")
 	}

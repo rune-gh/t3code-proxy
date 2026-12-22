@@ -1,6 +1,7 @@
 package management
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -38,6 +39,24 @@ func (h *Handler) TraceArchiveSettings(c *gin.Context) {
 // detect that another writer saved after its read (412) instead of silently
 // overwriting the change. Without If-Match, writes stay unconditional.
 func (h *Handler) ConfigV8(c *gin.Context) {
+	snapshot := h.persistConfigV8(c)
+	if snapshot.cfg == nil {
+		return
+	}
+	// A conversation started immediately after a drop must see the new order.
+	// The reload hook takes h.mu itself, so run it outside the config lock.
+	path := strings.Trim(c.Param("path"), "/")
+	if path == "routing/account-order" || strings.HasPrefix(path, "routing/account-order/") {
+		h.reloadConfigAfterManagementSave(context.WithoutCancel(c.Request.Context()), snapshot)
+	} else {
+		h.reloadConfigAfterManagementSaveAsync(c.Request.Context(), snapshot)
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok", "config-version": 8})
+}
+
+// persistConfigV8 handles reads and rejected writes directly. A successful write
+// returns a snapshot for the caller to publish before sending the response.
+func (h *Handler) persistConfigV8(c *gin.Context) (savedConfig configReloadSnapshot) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	raw, err := os.ReadFile(h.configFilePath)
@@ -236,9 +255,7 @@ func (h *Handler) ConfigV8(c *gin.Context) {
 	if prevSecretHash != nextSecretHash {
 		h.authCache.invalidate()
 	}
-	snapshot := h.reloadSnapshotConfigLocked()
-	h.reloadConfigAfterManagementSaveAsync(c.Request.Context(), snapshot)
-	c.JSON(http.StatusOK, gin.H{"status": "ok", "config-version": 8})
+	return h.reloadSnapshotConfigLocked()
 }
 
 // configV8ETag renders a config source hash as a strong ETag.
