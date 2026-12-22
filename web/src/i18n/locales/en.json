@@ -1862,8 +1862,6 @@
     "col_five_hour": "5-hour",
     "col_weekly": "Weekly",
     "col_scoped_weekly": "Fable weekly",
-    "col_next_reset": "Weekly reset",
-    "col_window_reset": "{{window}} reset",
     "col_banked": "Banked resets",
     "percent_left": "{{value}} left",
     "no_reading": "No reading",
@@ -1871,7 +1869,6 @@
     "next_hint": "Soonest-reset-first is expected to send the next new conversation to this account.",
     "badge_disabled": "Disabled",
     "badge_exhausted": "Exhausted",
-    "group_exhausted": "{{group}} exhausted",
     "badge_read_failed": "Read failed",
     "sign_in": "Sign in required",
     "sign_in_soon": "Sign in soon",
@@ -1907,6 +1904,8 @@
     "other_status_error": "Read failed",
     "money_spent": "{{spent}} of {{budget}} spent",
     "resets_at": "Resets {{time}} · in {{duration}}",
+    "resets_in": "resets in {{duration}}",
+    "resets_exact": "resets {{time}} · {{duration}}",
     "read_failed_message": "Last read failed: {{message}}"
   },
   "routing": {

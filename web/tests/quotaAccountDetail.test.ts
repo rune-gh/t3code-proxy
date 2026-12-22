@@ -118,7 +118,7 @@ describe('accounts table rows', () => {
     expect(markup).not.toContain('>detail<');
   });
 
-  test('grouped windows get a reset column per group', () => {
+  test('grouped windows get one heading per group and each reset under its window', () => {
     const geminiReset = NOW + 3 * 86_400_000;
     const claudeReset = NOW + 17 * 60_000;
     const history = normalizeQuotaHistory({
@@ -155,7 +155,10 @@ describe('accounts table rows', () => {
         provider: 'antigravity',
         providerLabel: 'Antigravity',
         rows: agRows,
-        windowColumns: keys.map((key) => ({ key, label: key })),
+        windowColumns: [
+          { key: keys[0], label: 'c', group: 'Claude and GPT models', period: 'Weekly' },
+          { key: keys[1], label: 'g', group: 'Gemini Models', period: 'Weekly' },
+        ],
         resetColumns: [
           { key: keys[0], label: 'Claude and GPT models weekly' },
           { key: keys[1], label: 'Gemini Models weekly' },
@@ -164,10 +167,10 @@ describe('accounts table rows', () => {
         locale: 'en',
       })
     );
-    expect(markup).toContain('Claude and GPT models weekly reset');
-    expect(markup).toContain('Gemini Models weekly reset');
-    expect(markup).toContain('in 17m');
-    expect(markup).toContain('in 3d');
+    expect(markup.match(/scope="colgroup"[^>]*>Claude and GPT models</g)).toHaveLength(1);
+    expect(markup.match(/scope="colgroup"[^>]*>Gemini Models</g)).toHaveLength(1);
+    expect(markup).toContain('resets in 17m');
+    expect(markup).toContain('resets in 3d');
   });
 
   test('a history-only account lists its recorded windows', () => {
@@ -335,25 +338,60 @@ describe('Antigravity model group limits', () => {
     return { row: rows[0], markup };
   };
 
-  test('names the exhausted group while Gemini remains available', () => {
+  test('an empty group shows in its own column while Gemini remains available', () => {
     const { row, markup } = render(82, 32, 100, 0);
     expect(row.exhausted).toBe(false);
     expect(row.isNext).toBe(true);
-    expect(markup).toContain('Claude and GPT models exhausted');
-    expect(markup).not.toContain('>Exhausted<');
+    expect(markup).toMatch(/data-level="empty"[^>]*aria-label="Claude and GPT models weekly"/);
+    expect(markup).not.toContain('Exhausted');
   });
 
-  test('a blocked primary group cannot be next, and two empty periods give one warning', () => {
+  test('a blocked primary group cannot be next, and the account is not called exhausted', () => {
     const { row, markup } = render(0, 0, 100, 50);
     expect(row.exhausted).toBe(false);
     expect(row.isNext).toBe(false);
-    expect(markup.match(/Gemini Models exhausted/g)).toHaveLength(1);
+    expect(markup.match(/data-level="empty" role="meter"/g)).toHaveLength(2);
+    expect(markup).not.toContain('Exhausted');
   });
 
   test('an empty period in each group exhausts the whole account', () => {
     const { row, markup } = render(0, 32, 100, 0);
     expect(row.exhausted).toBe(true);
-    expect(markup).toContain('>Exhausted<');
+    expect(markup).toContain('Exhausted</span>');
     expect(render(82, 32, 100, 1).markup).not.toMatch(/exhausted/i);
   });
+});
+
+test('every account state reads on one status line, in the same place', () => {
+  const base = { plan: 'max_5x', disabled: false };
+  const rows = buildPoolAccountRows(
+    normalizeQuotaHistory({ accounts: [], samples: [] }),
+    'claude',
+    [
+      { ...base, authIndex: 'a', label: 'off', disabled: true, signIn: 'soon' },
+      { ...base, authIndex: 'b', label: 'expired', signIn: 'required', liveError: 'HTTP 401' },
+      { ...base, authIndex: 'c', label: 'soon', signIn: 'soon', liveError: 'HTTP 502' },
+      { ...base, authIndex: 'd', label: 'plain' },
+    ],
+    NOW
+  );
+  const markup = renderToStaticMarkup(
+    createElement(PoolAccountsTable, {
+      provider: 'claude',
+      providerLabel: 'Claude',
+      rows,
+      now: NOW,
+      locale: 'en',
+    })
+  );
+  const statusOf = (label: string) => {
+    const row = markup.split('<tr').find((part) => part.includes(`>${label}</span>`)) ?? '';
+    return ['Disabled', 'Sign in required', 'Sign in soon', 'Read failed'].filter((text) =>
+      row.includes(`${text}</span>`)
+    );
+  };
+  expect(statusOf('off')).toEqual(['Disabled']);
+  expect(statusOf('expired')).toEqual(['Sign in required']);
+  expect(statusOf('soon')).toEqual(['Sign in soon', 'Read failed']);
+  expect(statusOf('plain')).toEqual([]);
 });
