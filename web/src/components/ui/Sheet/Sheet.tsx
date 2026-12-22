@@ -10,6 +10,7 @@ import {
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { IconX } from '../icons';
+import { useDialogStack } from '../dialogStack';
 import { FOCUSABLE_SELECTOR, lockScroll, unlockScroll } from '../scrollLock';
 import styles from './Sheet.module.scss';
 
@@ -66,6 +67,13 @@ export function Sheet({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+  const isTopDialog = useDialogStack(open);
+  // Callers pass inline handlers. Reading the latest one from a ref keeps a parent re-render
+  // during the exit animation from cancelling the close that is already under way.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   const getFocusableElements = useCallback(() => {
     if (!sheetRef.current) return [] as HTMLElement[];
@@ -74,21 +82,18 @@ export function Sheet({
     );
   }, []);
 
-  const startClose = useCallback(
-    (notifyParent: boolean) => {
-      if (closeTimerRef.current !== null) return;
-      setIsClosing(true);
-      closeTimerRef.current = window.setTimeout(() => {
-        setIsVisible(false);
-        setIsClosing(false);
-        closeTimerRef.current = null;
-        if (notifyParent) {
-          onClose();
-        }
-      }, CLOSE_ANIMATION_DURATION);
-    },
-    [onClose]
-  );
+  const startClose = useCallback((notifyParent: boolean) => {
+    if (closeTimerRef.current !== null) return;
+    setIsClosing(true);
+    closeTimerRef.current = window.setTimeout(() => {
+      setIsVisible(false);
+      setIsClosing(false);
+      closeTimerRef.current = null;
+      if (notifyParent) {
+        onCloseRef.current();
+      }
+    }, CLOSE_ANIMATION_DURATION);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -164,6 +169,8 @@ export function Sheet({
   useEffect(() => {
     if (!open) return;
     const handleKey = (event: KeyboardEvent) => {
+      // A menu or list inside the sheet may already have used the key.
+      if (event.defaultPrevented || !isTopDialog()) return;
       if (event.key === 'Escape') {
         if (closeDisabled) return;
         event.preventDefault();
@@ -194,7 +201,7 @@ export function Sheet({
     };
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
-  }, [closeDisabled, getFocusableElements, handleClose, open]);
+  }, [closeDisabled, getFocusableElements, handleClose, isTopDialog, open]);
 
   if (!open && !isVisible) return null;
 

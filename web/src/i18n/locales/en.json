@@ -1,5 +1,6 @@
 {
   "common": {
+    "retry": "Retry",
     "login": "Login",
     "logout": "Logout",
     "back": "Back",
@@ -321,6 +322,7 @@
     "weight_label": "Scheduling weight (weight)",
     "weight_tooltip": "Defaults to 1. Values at or below 0 exclude this account from weighted scheduling; maximum 1,000,000. After entering a value, enable weighted round robin for it to take effect.",
     "weight_hint": "Defaults to 1. Values at or below 0 exclude this account from weighted scheduling; maximum 1,000,000. After entering a value, enable <settingsLink>weighted round robin</settingsLink> for it to take effect.",
+    "priority_invalid_integer": "Priority must be a whole number.",
     "weight_invalid_integer": "Weight must be an integer.",
     "weight_invalid_max": "Weight cannot exceed 1,000,000.",
     "disable_cooling_label": "Disable exponential cooldown (disable_cooling)",
@@ -1094,6 +1096,7 @@
     "clear_confirm_title": "Clear logs?"
   },
   "config_management": {
+    "yaml_invalid": "This YAML is not valid. {{message}}",
     "title": "Settings",
     "meta_fields": "{{count}} settings",
     "meta_dirty": "{{count}} unsaved changes",
@@ -1620,6 +1623,8 @@
         "payload_invalid_number": "Enter a valid number",
         "payload_invalid_boolean": "Choose true or false",
         "payload_invalid_json": "Enter valid JSON",
+        "payload_model_required": "Add a model name, or * for every model. Without one this rule cannot be saved.",
+        "payload_path_required": "Enter a JSON path for every parameter value.",
         "invalid_quota_duration": "Enter a duration such as 10m, 840h or 35d"
       },
       "common": {
@@ -1836,6 +1841,18 @@
     "migration_done": "Plan weights moved to the hub"
   },
   "quota_accounts": {
+    "order_default": "Default routing",
+    "order_manual": "Manual priority",
+    "order_saving": "Saving priority…",
+    "order_hint": "Drag accounts to set priority for new conversations.",
+    "order_active_hint": "New conversations use the first available account.",
+    "order_restore": "Use default",
+    "order_handle": "Reorder {{label}}, position {{position}} of {{count}}. Drag, click or use the up and down arrows.",
+    "order_up": "Move up",
+    "order_down": "Move down",
+    "order_next_hint": "First available account in your priority order for new conversations.",
+    "order_failed": "Could not confirm the routing change. Refresh and try again.",
+    "order_conflict": "Routing changed on the hub. Check the latest order and try again.",
     "table_label": "{{provider}} accounts",
     "col_account": "Account",
     "col_plan": "Plan",
@@ -1845,8 +1862,6 @@
     "col_five_hour": "5-hour",
     "col_weekly": "Weekly",
     "col_scoped_weekly": "Fable weekly",
-    "col_next_reset": "Weekly reset",
-    "col_window_reset": "{{window}} reset",
     "col_banked": "Banked resets",
     "percent_left": "{{value}} left",
     "no_reading": "No reading",
@@ -1889,6 +1904,8 @@
     "other_status_error": "Read failed",
     "money_spent": "{{spent}} of {{budget}} spent",
     "resets_at": "Resets {{time}} · in {{duration}}",
+    "resets_in": "resets in {{duration}}",
+    "resets_exact": "resets {{time}} · {{duration}}",
     "read_failed_message": "Last read failed: {{message}}"
   },
   "routing": {
@@ -1995,7 +2012,7 @@
     "srf_rule_ties": "Accounts with the same reset time take turns.",
     "srf_rule_tiers": "Priority tiers still apply: the order is used inside the highest tier that can serve.",
     "srf_order_title": "Current order",
-    "srf_order_desc": "From the latest recorded quota. Disabled accounts are left out.",
+    "srf_order_desc": "Based on recorded quota and any manual priority set in Quota. Disabled accounts are left out.",
     "srf_order_loading": "Loading recorded quota",
     "srf_order_failed": "Could not load recorded quota: {{message}}",
     "srf_order_unavailable": "The hub has not recorded any quota yet, so the order is not known here.",
@@ -2243,6 +2260,7 @@
     "clear_login_confirm": "This browser forgets the hub address and management key and signs out. Accounts and settings on the hub are not changed."
   },
   "notification": {
+    "save_failed": "Save failed",
     "trusted_proxies_restart_required": "Trusted proxy settings saved. Restart the backend to apply them.",
     "region_label": "Notifications",
     "type_success": "Success",

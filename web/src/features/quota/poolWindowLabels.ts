@@ -68,6 +68,20 @@ export interface WindowChoiceGroups {
   items: GroupedWindowChoice[];
 }
 
+/** Keep the provider's casing when separating a model group from its period. */
+export function reportedWindowParts(label: string) {
+  const words = label.trim().split(/\s+/).filter(Boolean);
+  const spanIndex = words.findIndex((word) => {
+    const parsed = parseWindowKey(word);
+    return parsed.span !== null && parsed.scope === null;
+  });
+  if (spanIndex < 0) return null;
+  return {
+    group: words.filter((_, index) => index !== spanIndex).join(' ') || null,
+    span: parseWindowKey(words[spanIndex]).span!,
+  };
+}
+
 /**
  * Split window choices into model groups and periods when that reads better
  * than one long list: Antigravity's "Gemini Models 5h", "Gemini Models weekly",
@@ -92,19 +106,9 @@ export function groupWindowChoices(
       items.push({ choice, group, period: spanLabel(t, span) });
       continue;
     }
-    // A reported name: keep the provider's casing for the group ("Claude and GPT models").
-    const words = reportedName.trim().split(/\s+/).filter(Boolean);
-    const spanIndex = words.findIndex((word) => {
-      const parsed = parseWindowKey(word);
-      return parsed.span !== null && parsed.scope === null;
-    });
-    if (spanIndex < 0) return null;
-    const rest = words.filter((_, index) => index !== spanIndex);
-    items.push({
-      choice,
-      group: rest.length ? rest.join(' ') : null,
-      period: spanLabel(t, parseWindowKey(words[spanIndex]).span!),
-    });
+    const parts = reportedWindowParts(reportedName);
+    if (!parts) return null;
+    items.push({ choice, group: parts.group, period: spanLabel(t, parts.span) });
   }
   const groups = [...new Set(items.map((item) => item.group ?? ''))];
   const multiPeriod = groups.some(

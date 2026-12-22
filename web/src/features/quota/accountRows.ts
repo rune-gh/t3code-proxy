@@ -5,6 +5,7 @@
  * history the pool chart uses.
  */
 
+import { orderedAccounts } from './accountOrder';
 import type { QuotaBudget, QuotaHistory, QuotaHistorySample } from '@/services/api';
 import { claudePlanIncludesFable } from '@/utils/quota/claudePlans';
 import {
@@ -12,11 +13,13 @@ import {
   MINUTE_MS,
   isLivePoolProvider,
   nextResetAfter,
+  parseWindowKey,
   samplesByAccount,
   weightForAccount,
   type PlanWeights,
   type PoolProvider,
 } from './poolModel';
+import { reportedWindowParts } from './poolWindowLabels';
 
 export interface WindowReading {
   /** 0–100, % of the window left now. */
@@ -27,6 +30,7 @@ export interface WindowReading {
   readAt: number;
   /** Money the window allows (API-key providers with a budget). */
   budget?: QuotaBudget;
+  label?: string;
 }
 
 export interface PoolAccountInput {
@@ -52,8 +56,10 @@ export interface PoolAccountRow extends PoolAccountInput {
   lastReadAt: number | null;
   /** Error of the newest sample when it is newer than the last success, else the live error. */
   error: string;
-  /** Out of 5-hour or weekly allowance right now. */
+  /** All model groups are blocked, or an account-wide limit is empty. */
   exhausted: boolean;
+  exhaustedGroups?: string[];
+  primaryExhausted?: boolean;
   /** The account soonest-reset-first would pick for the next new conversation. */
   isNext: boolean;
   /** Every window column the table shows for this provider, by backend key. */
@@ -63,6 +69,7 @@ export interface PoolAccountRow extends PoolAccountInput {
 }
 
 export interface PoolRowOptions {
+  order?: readonly string[];
   /**
    * Window columns for providers other than Claude and Codex, by backend key;
    * `primary` is the window that orders accounts (usually the longest).
@@ -107,6 +114,7 @@ export function readWindow(
       remaining: passed ? 100 : Math.min(100, Math.max(0, 100 - window.usedPercent)),
       resetsAt: nextResetAfter(window.resetsAt, window.periodHours, now),
       readAt: sample.t,
+      ...(window.label ? { label: window.label } : {}),
       ...(window.budget ? { budget: window.budget } : {}),
     };
   }
@@ -129,7 +137,12 @@ const isTight = (row: PoolAccountRow): boolean =>
  */
 export function pickNextAccount(rows: readonly PoolAccountRow[]): string | null {
   const usable = rows.filter(
-    (row) => !row.disabled && row.signIn !== 'required' && !row.exhausted && row.weekly?.resetsAt
+    (row) =>
+      !row.disabled &&
+      row.signIn !== 'required' &&
+      !row.exhausted &&
+      !row.primaryExhausted &&
+      row.weekly?.resetsAt
   );
   const roomy = usable.filter((row) => !isTight(row));
   let best: PoolAccountRow | null = null;
@@ -153,6 +166,29 @@ export function compareAccountRows(a: PoolAccountRow, b: PoolAccountRow): number
   const br = b.weekly?.resetsAt ?? Infinity;
   if (ar !== br) return ar - br;
   return a.authIndex < b.authIndex ? -1 : a.authIndex > b.authIndex ? 1 : 0;
+}
+
+// Antigravity limits apply within a model group. Either period can block that
+// group, while another group on the same account can still accept requests.
+function modelGroupLimits(windows: PoolAccountRow['windows'], primary: string | null) {
+  const groups = new Set<string>();
+  const empty = new Set<string>();
+  let primaryGroup: string | undefined;
+  for (const [key, reading] of Object.entries(windows)) {
+    if (!reading) continue;
+    const group =
+      (reading.label && reportedWindowParts(reading.label)?.group) ||
+      parseWindowKey(key).scope?.replace(/^Group /, '') ||
+      key;
+    groups.add(group);
+    if (key === primary) primaryGroup = group;
+    if (reading.remaining <= EPSILON) empty.add(group);
+  }
+  return {
+    exhausted: groups.size > 0 && empty.size === groups.size,
+    exhaustedGroups: [...empty],
+    primaryExhausted: primaryGroup !== undefined && empty.has(primaryGroup),
+  };
 }
 
 export function buildPoolAccountRows(
@@ -201,11 +237,15 @@ export function buildPoolAccountRows(
     const newest = [...samples].reverse().find((sample) => sample.t <= now);
     const sampleError =
       newest?.error && (lastReadAt === null || newest.t > lastReadAt) ? newest.error : '';
-    // Claude and Codex: out of the 5-hour or weekly allowance. Others: any window.
-    const exhausted = named
-      ? (weekly !== null && weekly.remaining <= EPSILON) ||
-        (fiveHour !== null && fiveHour.remaining <= EPSILON)
-      : readings.some((reading) => reading.remaining <= EPSILON);
+    const limits =
+      provider === 'antigravity'
+        ? modelGroupLimits(windows, primary)
+        : {
+            exhausted: named
+              ? (weekly !== null && weekly.remaining <= EPSILON) ||
+                (fiveHour !== null && fiveHour.remaining <= EPSILON)
+              : readings.some((reading) => reading.remaining <= EPSILON),
+          };
     return {
       ...account,
       plan,
@@ -214,18 +254,28 @@ export function buildPoolAccountRows(
       scopedWeekly,
       lastReadAt,
       error: sampleError || account.liveError || '',
-      exhausted,
+      ...limits,
       isNext: false,
       windows,
       weight: weightForAccount({ plan, weight: recorded?.weight ?? null }, options.weights),
     };
   });
 
-  const next = pickNextAccount(rows);
+  const order = options.order ?? [];
+  const sorted = orderedAccounts(rows.sort(compareAccountRows), order);
+  const preferred = sorted.find(
+    (row) =>
+      !row.disabled &&
+      row.signIn !== 'required' &&
+      !row.exhausted &&
+      !row.primaryExhausted &&
+      order.includes(row.authIndex)
+  );
+  const next = preferred?.authIndex ?? pickNextAccount(rows);
   rows.forEach((row) => {
     row.isNext = row.authIndex === next;
   });
-  return rows.sort(compareAccountRows);
+  return sorted;
 }
 
 /** Newest reading across rows. */

@@ -1,5 +1,7 @@
 @use '../../../styles/mixins' as *;
 
+$line: 28px;
+
 /* Accounts table under a pool. Meters are neutral; status shows as text too. */
 
 // Fixed layout: column widths come from the header, never from cell text, so a
@@ -13,9 +15,23 @@
   }
 
   // Data cells clip at their column; the expanded detail row spans the table.
-  tr:not(.detailRow) > td {
+  tr:not(.detailRow, .detailRowOrdered) > td {
     overflow: hidden;
     text-overflow: ellipsis;
+    // Cells stack a second line (status, reset). Every first line is one 28px band, the grip's
+    // height, so name, plan and percent share a baseline whatever sits under them.
+    vertical-align: top;
+  }
+
+  .account,
+  .meter {
+    min-height: $line;
+  }
+
+  .plan,
+  .weight,
+  .none {
+    line-height: $line;
   }
 }
 
@@ -24,19 +40,19 @@
 }
 
 .colPlan {
-  width: 96px;
+  width: 80px;
 }
 
 .colWeight {
-  width: 84px;
+  width: 76px;
 }
 
 .colWindow {
-  width: 132px;
+  width: 122px;
 }
 
 .colReset {
-  width: 168px;
+  width: 192px;
 }
 
 // Fits the count over its expiry date plus the "Use reset" button.
@@ -53,6 +69,39 @@
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+}
+
+/*
+ * Status: one quiet line under the name for every provider. The dot carries the colour and the
+ * words the meaning; the numbers beside it already show how much is left.
+ */
+.statusLine,
+.statusLineOrdered {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  // Under the first letter of the name: past the chevron and its gap.
+  padding-left: 18px;
+  font-size: var(--text-sm);
+  line-height: 1.35;
+  color: var(--muted-foreground);
+}
+
+// Past the grip too.
+.statusLineOrdered {
+  padding-left: 48px;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.statusMark {
+  width: 6px;
+  height: 6px;
 }
 
 .label {
@@ -97,6 +146,11 @@
   }
 }
 
+// Nothing left: the empty track alone is easy to miss, so the number says it too.
+.meter[data-level='empty'] .meterValue {
+  color: var(--warning-foreground);
+}
+
 .meterValue {
   min-width: 34px;
   font-size: var(--text-sm);
@@ -110,21 +164,17 @@
   font-size: var(--text-sm);
 }
 
-.reset {
-  span {
-    display: block;
-    line-height: 1.35;
-  }
-}
-
 .credits {
   display: inline-flex;
   align-items: center;
   gap: var(--space-3);
 }
 
-// Count over the soonest expiry, as the reset column stacks its two lines.
+// Count over the soonest expiry.
 .creditInfo {
+  // Holds the longest expiry, so the buttons line up from row to row.
+  min-width: 112px;
+
   span {
     display: block;
     line-height: 1.35;
@@ -134,6 +184,10 @@
 .creditCount {
   min-width: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+.table .creditsCell {
+  vertical-align: middle;
 }
 
 /* Disabled rows fade; exhausted rows keep full contrast and carry a badge. */
@@ -155,19 +209,45 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Grouped window columns: the group name above a short period name. */
-.groupHead {
-  display: inline-flex;
-  flex-direction: column;
-  gap: 1px;
-  line-height: 1.25;
+/* Model groups: a heading over each group's periods, and a hairline where a group starts. */
+.groupedTable {
+  .colWindow {
+    width: 134px;
+  }
+
+  thead th {
+    height: 28px;
+  }
+
+  thead th[rowspan] {
+    vertical-align: bottom;
+    padding-bottom: 6px;
+  }
+
+  .groupHead {
+    border-bottom: none;
+    border-left: 1px solid var(--border);
+    color: var(--foreground);
+  }
+
+  .period,
+  .periodFirst {
+    height: 24px;
+    padding-bottom: 6px;
+    font-weight: 400;
+  }
+
+  .periodFirst,
+  .groupStart {
+    border-left: 1px solid var(--border);
+  }
 }
 
-.groupName {
-  font-size: var(--text-xs);
-  font-weight: 400;
+.cellReset {
+  display: block;
+  font-size: var(--text-sm);
+  line-height: 1.35;
   color: var(--muted-foreground);
-  white-space: nowrap;
 }
 
 /* Budget windows (API keys): money under the percent. */
@@ -224,13 +304,19 @@
   border-bottom-color: transparent;
 }
 
-.detailRow td {
-  padding: var(--space-1) var(--space-3) var(--space-4) calc(var(--space-3) + 22px);
+.detailRow td,
+.detailRowOrdered td {
+  padding: var(--space-1) var(--space-3) var(--space-4) calc(var(--space-3) + 18px);
   border-bottom: 1px solid var(--border);
   white-space: normal;
 }
 
-.detailRow:last-child td {
+.detailRowOrdered td {
+  padding-left: calc(var(--space-3) + 48px);
+}
+
+.detailRow:last-child td,
+.detailRowOrdered:last-child td {
   border-bottom: none;
 }
 
@@ -265,4 +351,70 @@
 
 .failed {
   color: var(--destructive-foreground);
+}
+
+.orderBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+
+  strong {
+    font-weight: 500;
+    margin-right: var(--space-2);
+  }
+  > div > span {
+    color: var(--muted-foreground);
+  }
+  button {
+    flex: none;
+  }
+}
+
+.colOrderedAccount {
+  width: 250px;
+}
+
+.handle {
+  @include button-reset;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: -6px;
+  color: var(--muted-foreground);
+  border-radius: var(--radius-sm);
+  cursor: grab;
+  &:hover,
+  &:focus-visible {
+    color: var(--foreground);
+    background: var(--muted);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--ring);
+  }
+  &:active {
+    cursor: grabbing;
+  }
+  &:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+}
+
+.dragging {
+  opacity: 0.5;
+}
+
+.table .dropBefore td,
+.table .dropAfter td {
+  background: var(--primary-surface);
+}
+.table .dropBefore td {
+  box-shadow: inset 0 2px var(--primary);
+}
+.table .dropAfter td {
+  box-shadow: inset 0 -2px var(--primary);
 }

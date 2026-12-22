@@ -72,11 +72,11 @@ var defaultPlanWeights = map[string]map[string]float64{
 // multiple of the base plan, such as "max_20x" or "default_claude_max_20x".
 var planMultiplierPattern = regexp.MustCompile(`(?:^|_)(max_)?([0-9]+(?:\.[0-9]+)?)x$`)
 
-// planRoutingSettings is the hot-reloaded routing.plan-weights and
-// routing.plan-headroom-reserve state.
+// planRoutingSettings holds the hot-reloaded settings for soonest-reset-first.
 type planRoutingSettings struct {
-	weights map[string]map[string]float64
-	reserve float64
+	accountRanks map[string]map[string]int
+	weights      map[string]map[string]float64
+	reserve      float64
 }
 
 var planRouting atomic.Pointer[planRoutingSettings]
@@ -86,6 +86,14 @@ var planRouting atomic.Pointer[planRoutingSettings]
 func applyPlanRoutingConfig(cfg *internalconfig.Config) {
 	settings := &planRoutingSettings{reserve: internalconfig.DefaultPlanHeadroomReserve}
 	if cfg != nil {
+		settings.accountRanks = make(map[string]map[string]int, len(cfg.Routing.AccountOrder))
+		for provider, indices := range cfg.Routing.AccountOrder {
+			ranks := make(map[string]int, len(indices))
+			for i, index := range indices {
+				ranks[index] = i + 1
+			}
+			settings.accountRanks[provider] = ranks
+		}
 		settings.weights = NormalizePlanWeights(cfg.Routing.PlanWeights)
 		settings.reserve = cfg.Routing.EffectivePlanHeadroomReserve()
 	}

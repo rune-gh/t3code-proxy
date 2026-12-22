@@ -12,6 +12,7 @@ import type {
 import { makeClientId } from '@/types/visualConfig';
 import {
   getPayloadParamValidationError,
+  getPayloadRuleValidationError,
   VISUAL_CONFIG_PAYLOAD_VALUE_TYPE_OPTIONS,
 } from '@/hooks/useVisualConfig';
 import { FieldShell } from '../fields/FieldPrimitives';
@@ -759,6 +760,11 @@ export const PayloadRulesEditor = memo(function PayloadRulesEditor({
               </Button>
             </div>
           </div>
+          {getPayloadRuleValidationError(rule) && (
+            <div className="error-box" role="alert">
+              {getValidationMessage(t, getPayloadRuleValidationError(rule))}
+            </div>
+          )}
         </div>
       ))}
 

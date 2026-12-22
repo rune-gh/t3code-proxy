@@ -256,6 +256,12 @@ routing:
   # Ignored when routing.session-affinity is false.
   session-affinity-rebind-on: "any"
 
+  # Optional per-provider account order for new conversations with soonest-reset-first.
+  # Drag rows in Quota to save stable auth indices. Unavailable accounts are skipped.
+  # Remove the provider entry to return to automatic routing. Existing sessions stay bound.
+  # account-order:
+  #   codex: ["0123456789abcdef", "fedcba9876543210"]
+
   # Plan capacity weights relative to each provider's base paid plan (1.0), used by
   # soonest-reset-first. Built-in: claude pro/team 1, max 5, max_5x 5, max_20x 20 (any max_<N>x
   # tier weighs N); codex plus/team/business/enterprise/edu 1, prolite 5, pro 20, promax 50;

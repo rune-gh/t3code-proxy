@@ -61,6 +61,16 @@ export function draftFromBoard(board: RoutingBoard): RoutingDraft {
   return { tiers: tiersFromMembers(board.members), weights, settings: { ...board.settings } };
 }
 
+/** Whether a draft made on one board still points at the same members on another. */
+export function sameRoutingMembers(left: RoutingBoard, right: RoutingBoard): boolean {
+  const identity = (board: RoutingBoard) =>
+    board.members
+      .map((member) => JSON.stringify([member.key, member.location, member.weights.length]))
+      .sort()
+      .join('\n');
+  return identity(left) === identity(right);
+}
+
 let tierSequence = 0;
 const newTierId = (): string => {
   tierSequence += 1;

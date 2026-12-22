@@ -1,14 +1,15 @@
 export type PayloadParamValueType = 'string' | 'number' | 'boolean' | 'json';
 export type DisableImageGenerationMode = 'false' | 'true' | 'chat' | 'passthrough';
 export type RoutingStrategy =
-  | 'soonest-reset-first'
-  | 'round-robin'
-  | 'weighted-round-robin'
-  | 'fill-first';
+  'soonest-reset-first' | 'round-robin' | 'weighted-round-robin' | 'fill-first';
 export type PluginStoreAuthType = 'none' | 'bearer' | 'basic' | 'header' | 'github-token';
 export type PluginStoreAuthApplyTo = 'registry' | 'metadata' | 'artifact';
 export type PayloadParamValidationErrorCode =
-  'payload_invalid_number' | 'payload_invalid_boolean' | 'payload_invalid_json';
+  | 'payload_invalid_number'
+  | 'payload_invalid_boolean'
+  | 'payload_invalid_json'
+  | 'payload_model_required'
+  | 'payload_path_required';
 
 export type CodexLiveICEServerDraft = {
   id: string;

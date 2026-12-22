@@ -30,6 +30,12 @@
   animation: bar-in var(--duration) var(--ease-out);
 }
 
+/* The bar floats over the last drop zone: a card must be visible and droppable beneath it. */
+.dock[data-dragging] .bar {
+  pointer-events: none;
+  opacity: 0.25;
+}
+
 .status,
 .statusBlocked {
   min-width: 0;

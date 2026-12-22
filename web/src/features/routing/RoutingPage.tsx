@@ -44,6 +44,7 @@ import {
   neededChannels,
   neededCredentialModels,
   resolveRoute,
+  sameRoutingMembers,
   settingsErrors,
   stepMember,
 } from './logic';
@@ -96,6 +97,7 @@ export function RoutingPage() {
   const [saving, setSaving] = useState(false);
   const [weightEdit, setWeightEdit] = useState<{ key: string; session: number } | null>(null);
   const [weightOpen, setWeightOpen] = useState(false);
+  const [dragKey, setDragKey] = useState<string | null>(null);
   const requestRef = useRef(0);
   const catalogRef = useRef<RoutingModelCatalog>(EMPTY_CATALOG);
 
@@ -129,29 +131,39 @@ export function RoutingPage() {
     );
   }, []);
 
-  const load = useCallback(async () => {
-    const requestId = ++requestRef.current;
-    const isCurrent = () => requestId === requestRef.current;
-    if (!connected) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const [config, files] = await Promise.all([fetchConfig(true), routingApi.listCredentials()]);
-      if (!isCurrent()) return;
-      const next = buildRoutingBoard(config.raw ?? {}, files);
-      setBoard(next);
-      setDraft(draftFromBoard(next));
-      loadModels(next, requestId);
-    } catch (err) {
-      if (!isCurrent()) return;
-      setError(getErrorMessage(err));
-    } finally {
-      if (isCurrent()) setLoading(false);
-    }
-  }, [connected, fetchConfig, loadModels]);
+  const load = useCallback(
+    async (keepFrom?: { board: RoutingBoard; draft: RoutingDraft }) => {
+      const requestId = ++requestRef.current;
+      const isCurrent = () => requestId === requestRef.current;
+      if (!connected) {
+        setLoading(false);
+        return;
+      }
+      setLoading(true);
+      setError(null);
+      try {
+        const [config, files] = await Promise.all([
+          fetchConfig(true),
+          routingApi.listCredentials(),
+        ]);
+        if (!isCurrent()) return;
+        const next = buildRoutingBoard(config.raw ?? {}, files);
+        setBoard(next);
+        setDraft(
+          keepFrom && sameRoutingMembers(keepFrom.board, next)
+            ? keepFrom.draft
+            : draftFromBoard(next)
+        );
+        loadModels(next, requestId);
+      } catch (err) {
+        if (!isCurrent()) return;
+        setError(getErrorMessage(err));
+      } finally {
+        if (isCurrent()) setLoading(false);
+      }
+    },
+    [connected, fetchConfig, loadModels]
+  );
 
   useEffect(() => {
     void load();
@@ -286,18 +298,21 @@ export function RoutingPage() {
   };
 
   const save = async () => {
-    if (!board || !plan || saving || invalid) return;
+    if (!board || !draft || !plan || saving || invalid) return;
     setSaving(true);
+    let saved = false;
     try {
       const result = await routingApi.applyPlan(board, plan);
+      saved = !result.failed;
       reportResult(result);
     } catch (err) {
       setSaveError(getErrorMessage(err, t('common.unknown_error')));
     } finally {
       setSaving(false);
       setReviewOpen(false);
-      allowNextNavigation();
-      await load();
+      if (saved) allowNextNavigation();
+      // After a failure the arrangement stays: only what is still unsaved shows as a change.
+      await load(saved ? undefined : { board, draft });
     }
   };
 
@@ -354,6 +369,8 @@ export function RoutingPage() {
               nowMs={nowMs}
               theme={resolvedTheme}
               entryControl={entryControl}
+              dragKey={dragKey}
+              onDragKeyChange={setDragKey}
               onMove={handleMove}
               onStep={handleStep}
               onEditWeights={handleEditWeights}
@@ -430,6 +447,19 @@ export function RoutingPage() {
         </div>
       ) : null}
 
+      {error !== null && board ? (
+        <div className={`error-box ${styles.inlineError}`} role="alert">
+          <span>{t('routing.load_failed', { message: error || t('common.unknown_error') })}</span>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void load(draft ? { board, draft } : undefined)}
+          >
+            {t('routing.retry')}
+          </Button>
+        </div>
+      ) : null}
+
       {renderBody()}
 
       <RoutingSaveBar
@@ -437,6 +467,7 @@ export function RoutingPage() {
         count={plan?.changes.length ?? 0}
         saving={saving}
         saveDisabled={!connected || invalid}
+        dragging={dragKey !== null}
         blockedMessage={invalid ? t('routing.save_blocked') : null}
         onSave={() => setReviewOpen(true)}
         onDiscard={discard}

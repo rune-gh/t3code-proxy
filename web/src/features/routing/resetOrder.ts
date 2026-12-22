@@ -8,6 +8,7 @@
  * scoped caps and cooldowns are not visible here.
  */
 
+import { orderedAccounts } from '../quota/accountOrder';
 import type { QuotaHistory } from '@/services/api/quotaHistory';
 
 /** Providers whose weekly windows the selector reads. */
@@ -37,7 +38,11 @@ export interface ResetOrderGroup {
   entries: ResetOrderEntry[];
 }
 
-export function buildResetOrder(history: QuotaHistory, now: number): ResetOrderGroup[] {
+export function buildResetOrder(
+  history: QuotaHistory,
+  now: number,
+  orders: Record<string, string[]> = {}
+): ResetOrderGroup[] {
   const latest = new Map<string, { t: number; resetsAt: number | null; used: number | null }>();
   for (const sample of history.samples) {
     const weekly = sample.windows[WEEKLY_WINDOW];
@@ -81,6 +86,15 @@ export function buildResetOrder(history: QuotaHistory, now: number): ResetOrderG
     const spent = entries
       .filter((entry) => entry.state === 'spent')
       .sort((a, b) => (a.resetsAt ?? 0) - (b.resetsAt ?? 0) || byLabel(a, b));
+
+    const order = orders[provider];
+    if (order?.length) {
+      const active = orderedAccounts([...probes, ...ranked], order);
+      active.forEach((entry, index) => {
+        entry.rank = index + 1;
+      });
+      return [{ provider, entries: [...active, ...spent] }];
+    }
 
     // Probes share the first rank; ranked accounts tie only on the exact same reset.
     let rank = 0;

@@ -64,6 +64,15 @@ export function useUnsavedChangesGuard(options: UseUnsavedChangesGuardOptions) {
 
   const blocker = useBlocker(shouldBlockFunction);
 
+  // The router cannot see a reload or a closed tab; only the browser's own prompt can.
+  const warnOnUnload = enabled && Boolean(shouldBlock);
+  useEffect(() => {
+    if (!warnOnUnload) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [warnOnUnload]);
+
   useEffect(() => {
     if (allowNextNavigationUntilRef.current === 0) return;
     allowNextNavigationUntilRef.current = 0;

@@ -73,6 +73,7 @@ import { liveReadFor, type LiveRead } from './liveWindows';
 import { resetColumns, windowColumns } from './poolWindowLabels';
 import { formatMoney } from './poolFormat';
 import { useQuotaHistory } from './hooks/useQuotaHistory';
+import { useAccountOrder } from './hooks/useAccountOrder';
 import { usePlanWeights } from './hooks/usePlanWeights';
 import { useSettledQuota } from './hooks/useSettledQuota';
 import { totalBankedCredits, useCodexResetCredits } from './hooks/useCodexResetCredits';
@@ -284,6 +285,12 @@ export function QuotaPage() {
   const [futureUsage, setFutureUsage] = useState<FutureUsage>('same');
   const [showAccounts, setShowAccounts] = useState(false);
   const planWeights = usePlanWeights(!disableControls);
+  const {
+    orders,
+    saving: savingOrder,
+    save: saveOrder,
+    reload: reloadOrder,
+  } = useAccountOrder(!disableControls, sessionGeneration);
 
   // Also without credential files: the hub may record API-key upstreams (Mistral) only.
   const historyActive = !disableControls && (entries.length > 0 || !loading);
@@ -573,13 +580,21 @@ export function QuotaPage() {
   const handleRefreshAll = useCallback(() => {
     if (disableControls) return;
     pendingRefreshRef.current = sessionGeneration;
+    void reloadOrder();
     void refreshCodexCredits();
     void quotaHistoryApi
       .refresh()
       .catch(() => undefined)
       .then(() => refetchHistory());
     void loadFiles();
-  }, [disableControls, loadFiles, refetchHistory, refreshCodexCredits, sessionGeneration]);
+  }, [
+    disableControls,
+    loadFiles,
+    refetchHistory,
+    refreshCodexCredits,
+    reloadOrder,
+    sessionGeneration,
+  ]);
 
   useEffect(() => {
     const wasLoading = prevLoadingRef.current;
@@ -671,6 +686,7 @@ export function QuotaPage() {
         windowKeys: [...windows].reverse().map((window) => window.key),
         primary: orderingWindowKey(poolHistory, provider, windows),
         weights: effectiveWeightsFor(provider),
+        order: orders?.[provider],
       });
     });
     return out;
@@ -683,6 +699,7 @@ export function QuotaPage() {
     pooledProviders,
     quotaByType,
     signIns,
+    orders,
   ]);
 
   const [resetTarget, setResetTarget] = useState<UseResetTarget | null>(null);
@@ -1155,12 +1172,30 @@ export function QuotaPage() {
                 }
                 table={
                   poolLoading ? (
-                    <Skeleton height={44 + 41 * Math.min(rows.length, 6)} rounded={8} />
+                    <Skeleton
+                      height={
+                        44 + 41 * Math.min(rows.length, 6) + (orders && rows.length > 1 ? 44 : 0)
+                      }
+                      rounded={8}
+                    />
                   ) : (
                     <PoolAccountsTable
                       provider={provider}
                       providerLabel={providerLabel}
                       rows={rows}
+                      routing={
+                        orders &&
+                        (rows.length > 1 || orders[provider]?.length) &&
+                        providerEntries.length &&
+                        providerEntries.every((entry) => entry.file.authIndex)
+                          ? {
+                              manual: Boolean(orders[provider]?.length),
+                              disabled: !canUseActions,
+                              saving: savingOrder === provider,
+                              onChange: (order) => void saveOrder(provider, order),
+                            }
+                          : undefined
+                      }
                       windowColumns={columns}
                       resetColumns={
                         columns ? resetColumns(t, windows, windowLabels, orderingKey) : undefined

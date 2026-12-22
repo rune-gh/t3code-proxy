@@ -6,6 +6,8 @@ interface CollapsibleProps extends HTMLAttributes<HTMLDetailsElement> {
   label: ReactNode;
   hint?: ReactNode;
   defaultOpen?: boolean;
+  /** Opens the section when it turns true (an error inside). Turning false never closes it. */
+  forceOpen?: boolean;
   open?: boolean;
   onToggle?: (event: React.SyntheticEvent<HTMLDetailsElement>) => void;
   flush?: boolean;
@@ -15,6 +17,7 @@ export function Collapsible({
   label,
   hint,
   defaultOpen = false,
+  forceOpen = false,
   open,
   onToggle,
   flush,
@@ -22,7 +25,12 @@ export function Collapsible({
   className,
   ...rest
 }: PropsWithChildren<CollapsibleProps>) {
-  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen || forceOpen);
+  const [wasForcedOpen, setWasForcedOpen] = useState(forceOpen);
+  if (forceOpen !== wasForcedOpen) {
+    setWasForcedOpen(forceOpen);
+    if (forceOpen) setUncontrolledOpen(true);
+  }
   const resolvedOpen = open ?? uncontrolledOpen;
   const cls = [styles.root, className].filter(Boolean).join(' ');
   const contentCls = flush ? styles.contentFlush : styles.content;
