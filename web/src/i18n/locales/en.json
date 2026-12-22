@@ -1,5 +1,6 @@
 {
   "common": {
+    "retry": "Retry",
     "login": "Login",
     "logout": "Logout",
     "back": "Back",
@@ -321,6 +322,7 @@
     "weight_label": "Scheduling weight (weight)",
     "weight_tooltip": "Defaults to 1. Values at or below 0 exclude this account from weighted scheduling; maximum 1,000,000. After entering a value, enable weighted round robin for it to take effect.",
     "weight_hint": "Defaults to 1. Values at or below 0 exclude this account from weighted scheduling; maximum 1,000,000. After entering a value, enable <settingsLink>weighted round robin</settingsLink> for it to take effect.",
+    "priority_invalid_integer": "Priority must be a whole number.",
     "weight_invalid_integer": "Weight must be an integer.",
     "weight_invalid_max": "Weight cannot exceed 1,000,000.",
     "disable_cooling_label": "Disable exponential cooldown (disable_cooling)",
@@ -1094,6 +1096,7 @@
     "clear_confirm_title": "Clear logs?"
   },
   "config_management": {
+    "yaml_invalid": "This YAML is not valid. {{message}}",
     "title": "Settings",
     "meta_fields": "{{count}} settings",
     "meta_dirty": "{{count}} unsaved changes",
@@ -1620,6 +1623,8 @@
         "payload_invalid_number": "Enter a valid number",
         "payload_invalid_boolean": "Choose true or false",
         "payload_invalid_json": "Enter valid JSON",
+        "payload_model_required": "Add a model name, or * for every model. Without one this rule cannot be saved.",
+        "payload_path_required": "Enter a JSON path for every parameter value.",
         "invalid_quota_duration": "Enter a duration such as 10m, 840h or 35d"
       },
       "common": {
@@ -2256,6 +2261,7 @@
     "clear_login_confirm": "This browser forgets the hub address and management key and signs out. Accounts and settings on the hub are not changed."
   },
   "notification": {
+    "save_failed": "Save failed",
     "trusted_proxies_restart_required": "Trusted proxy settings saved. Restart the backend to apply them.",
     "region_label": "Notifications",
     "type_success": "Success",

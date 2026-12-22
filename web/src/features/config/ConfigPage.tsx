@@ -58,7 +58,7 @@ import { SectionStreaming } from './components/sections/SectionStreaming';
 import styles from './ConfigPage.module.scss';
 
 const SECTION_COMPONENTS: Record<
-  Exclude<ConfigSectionId, 'payload'>,
+  ConfigSectionId,
   (props: ConfigSectionProps) => React.ReactElement
 > = {
   access: SectionAccess,
@@ -71,6 +71,7 @@ const SECTION_COMPONENTS: Record<
   streaming: SectionStreaming,
   providers: SectionProviders,
   plugins: SectionPlugins,
+  payload: SectionPayload,
   discovery: SectionDiscovery,
 };
 
@@ -315,15 +316,6 @@ export function ConfigPage() {
   };
 
   const renderSection = (id: ConfigSectionId) => {
-    if (id === 'payload') {
-      return (
-        <SectionPayload
-          key={id}
-          {...sectionProps}
-          hasPayloadValidationErrors={visualHasPayloadValidationErrors}
-        />
-      );
-    }
     const Section = SECTION_COMPONENTS[id];
     return <Section key={id} {...sectionProps} />;
   };

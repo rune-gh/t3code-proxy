@@ -14,6 +14,8 @@ export interface RoutingSaveBarProps {
   count: number;
   saving: boolean;
   saveDisabled: boolean;
+  /** A card is being dragged: the bar lets drops through to the zones it covers. */
+  dragging: boolean;
   /** Shown instead of the count when saving is blocked by an invalid field. */
   blockedMessage?: string | null;
   onSave: () => void;
@@ -32,6 +34,7 @@ export function RoutingSaveBar({
   count,
   saving,
   saveDisabled,
+  dragging,
   blockedMessage,
   onSave,
   onDiscard,
@@ -66,7 +69,7 @@ export function RoutingSaveBar({
   if (!visible || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div ref={dockRef} className={styles.dock}>
+    <div ref={dockRef} className={styles.dock} data-dragging={dragging || undefined}>
       <div className={styles.bar} role="region" aria-label={t('routing.dirty_region')}>
         <span className={blockedMessage ? styles.statusBlocked : styles.status} aria-live="polite">
           {blockedMessage ?? t('routing.dirty_count', { count })}

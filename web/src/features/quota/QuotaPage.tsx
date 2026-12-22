@@ -1190,7 +1190,7 @@ export function QuotaPage() {
                         providerEntries.every((entry) => entry.file.authIndex)
                           ? {
                               manual: Boolean(orders[provider]?.length),
-                              disabled: !canUseActions || savingOrder !== null,
+                              disabled: !canUseActions,
                               saving: savingOrder === provider,
                               onChange: (order) => void saveOrder(provider, order),
                             }

@@ -172,9 +172,10 @@ const buildOpenAIConfig = (
   const models = buildModelAliases(input.models, true);
   const apiKeyEntries =
     input.apiKeyEntries
-      ?.map((entry, index) => {
-        const fallbackApiKey =
-          entry.existingApiKey?.trim() || existing?.apiKeyEntries?.[index]?.apiKey?.trim() || '';
+      ?.map((entry) => {
+        // Never fall back by position: a removed key would return through the blank row that took
+        // its place.
+        const fallbackApiKey = entry.existingApiKey?.trim() || '';
         return {
           apiKey: entry.apiKey.trim() || fallbackApiKey,
           sourceIndex: entry.sourceIndex,

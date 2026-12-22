@@ -4,9 +4,10 @@ import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import type { PayloadFilterRule, PayloadModelEntry } from '@/types/visualConfig';
 import { makeClientId } from '@/types/visualConfig';
+import { getPayloadRuleValidationError } from '@/hooks/useVisualConfig';
 import { ExpandableInput } from './ExpandableInput';
 import { StringListEditor } from './StringListEditor';
-import { buildProtocolOptions } from './shared';
+import { buildProtocolOptions, getValidationMessage } from './shared';
 import styles from './Blocks.module.scss';
 
 export const PayloadFilterRulesEditor = memo(function PayloadFilterRulesEditor({
@@ -127,6 +128,11 @@ export const PayloadFilterRulesEditor = memo(function PayloadFilterRulesEditor({
               onChange={(params) => updateRule(ruleIndex, { params })}
             />
           </div>
+          {getPayloadRuleValidationError(rule) && (
+            <div className="error-box" role="alert">
+              {getValidationMessage(t, getPayloadRuleValidationError(rule))}
+            </div>
+          )}
         </div>
       ))}
 

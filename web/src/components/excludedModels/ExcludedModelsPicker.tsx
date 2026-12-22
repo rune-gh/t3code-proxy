@@ -74,6 +74,10 @@ export function ExcludedModelsPicker({
   const listboxId = `${baseId}-listbox`;
   const [open, setOpen] = useState(false);
   const [reservedHit, setReservedHit] = useState(false);
+  // While the rule editor has focus it shows the text as typed: the parsed list has no blank last
+  // line, so rendering it back would swallow Enter. `exact` holds the ticked models from before
+  // typing began, so "gpt-5" on the way to "gpt-5-*" is not kept as a rule of its own.
+  const [ruleDraft, setRuleDraft] = useState<{ text: string; exact: string[] } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   const reservedKeys = useMemo(
@@ -157,7 +161,9 @@ export function ExcludedModelsPicker({
       .split(/\r?\n/)
       .some((line) => reservedKeys.has(line.trim().toLowerCase()));
     setReservedHit(typedReserved);
-    commit(replaceCustomExcludedRules(rules, candidateIds, text));
+    const exact = ruleDraft?.exact ?? exactRules;
+    setRuleDraft({ text, exact });
+    commit(replaceCustomExcludedRules(exact, candidateIds, text));
   };
 
   const dismissPanel = useCallback(() => {
@@ -315,11 +321,13 @@ export function ExcludedModelsPicker({
           <textarea
             id={`${baseId}-rules`}
             className="input"
-            value={formatExcludedRulesText(customRules)}
+            value={ruleDraft?.text ?? formatExcludedRulesText(customRules)}
             placeholder={t('excluded_models.rules_placeholder')}
             rows={3}
             disabled={disabled}
             spellCheck={false}
+            onFocus={() => setRuleDraft(null)}
+            onBlur={() => setRuleDraft(null)}
             onChange={(event) => handleRuleEditorChange(event.target.value)}
           />
 

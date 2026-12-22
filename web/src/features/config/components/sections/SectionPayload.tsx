@@ -1,6 +1,10 @@
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Collapsible } from '@/components/ui/Collapsible';
+import {
+  getPayloadRuleValidationError,
+  hasPayloadParamValidationErrors,
+} from '@/hooks/useVisualConfig';
 import type { PayloadFilterRule, PayloadRule } from '@/types/visualConfig';
 import type { ConfigSectionProps } from '../../types';
 import { SettingsSection } from '../SettingsSection';
@@ -8,20 +12,13 @@ import { FieldAnchor, FieldStack } from '../fields/FieldPrimitives';
 import { PayloadFilterRulesEditor } from '../blocks/PayloadFilterRulesEditor';
 import { PayloadRulesEditor } from '../blocks/PayloadRulesEditor';
 
-export type SectionPayloadProps = ConfigSectionProps & {
-  /** With payload validation errors the groups remount open so the errors are visible. */
-  hasPayloadValidationErrors: boolean;
-};
+const hasRuleErrors = (rules: PayloadRule[]) =>
+  hasPayloadParamValidationErrors(rules) ||
+  rules.some((rule) => getPayloadRuleValidationError(rule) !== undefined);
 
 /** Payload rules: default, raw default, override, raw override and filter rule groups. */
-export function SectionPayload({
-  values,
-  disabled,
-  hasPayloadValidationErrors,
-  onChange,
-}: SectionPayloadProps) {
+export function SectionPayload({ values, disabled, onChange }: ConfigSectionProps) {
   const { t } = useTranslation();
-  const payloadValidationKey = hasPayloadValidationErrors ? 'payload-errors' : 'payload-ok';
 
   const handlePayloadDefaultRulesChange = useCallback(
     (payloadDefaultRules: PayloadRule[]) => onChange({ payloadDefaultRules }),
@@ -49,10 +46,9 @@ export function SectionPayload({
       <FieldStack>
         <FieldAnchor fieldId="payloadDefaultRules">
           <Collapsible
-            key={`payloadDefaultRules-${payloadValidationKey}`}
             label={t('config_management.visual.sections.payload.default_rules')}
             hint={t('config_management.visual.sections.payload.default_rules_desc')}
-            defaultOpen={hasPayloadValidationErrors}
+            forceOpen={hasRuleErrors(values.payloadDefaultRules)}
           >
             <PayloadRulesEditor
               value={values.payloadDefaultRules}
@@ -64,10 +60,9 @@ export function SectionPayload({
 
         <FieldAnchor fieldId="payloadDefaultRawRules">
           <Collapsible
-            key={`payloadDefaultRawRules-${payloadValidationKey}`}
             label={t('config_management.visual.sections.payload.default_raw_rules')}
             hint={t('config_management.visual.sections.payload.default_raw_rules_desc')}
-            defaultOpen={hasPayloadValidationErrors}
+            forceOpen={hasRuleErrors(values.payloadDefaultRawRules)}
           >
             <PayloadRulesEditor
               value={values.payloadDefaultRawRules}
@@ -80,10 +75,9 @@ export function SectionPayload({
 
         <FieldAnchor fieldId="payloadOverrideRules">
           <Collapsible
-            key={`payloadOverrideRules-${payloadValidationKey}`}
             label={t('config_management.visual.sections.payload.override_rules')}
             hint={t('config_management.visual.sections.payload.override_rules_desc')}
-            defaultOpen={hasPayloadValidationErrors}
+            forceOpen={hasRuleErrors(values.payloadOverrideRules)}
           >
             <PayloadRulesEditor
               value={values.payloadOverrideRules}
@@ -96,10 +90,9 @@ export function SectionPayload({
 
         <FieldAnchor fieldId="payloadOverrideRawRules">
           <Collapsible
-            key={`payloadOverrideRawRules-${payloadValidationKey}`}
             label={t('config_management.visual.sections.payload.override_raw_rules')}
             hint={t('config_management.visual.sections.payload.override_raw_rules_desc')}
-            defaultOpen={hasPayloadValidationErrors}
+            forceOpen={hasRuleErrors(values.payloadOverrideRawRules)}
           >
             <PayloadRulesEditor
               value={values.payloadOverrideRawRules}
@@ -113,10 +106,11 @@ export function SectionPayload({
 
         <FieldAnchor fieldId="payloadFilterRules">
           <Collapsible
-            key={`payloadFilterRules-${payloadValidationKey}`}
             label={t('config_management.visual.sections.payload.filter_rules')}
             hint={t('config_management.visual.sections.payload.filter_rules_desc')}
-            defaultOpen={hasPayloadValidationErrors}
+            forceOpen={values.payloadFilterRules.some((rule) =>
+              getPayloadRuleValidationError(rule)
+            )}
           >
             <PayloadFilterRulesEditor
               value={values.payloadFilterRules}

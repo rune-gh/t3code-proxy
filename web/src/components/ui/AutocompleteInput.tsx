@@ -141,6 +141,8 @@ export function AutocompleteInput({
         setIsOpen(false);
       }
     } else if (e.key === 'Escape') {
+      // Close only the list, not the dialog around it.
+      if (isOpen) e.preventDefault();
       setIsOpen(false);
     } else if (e.key === 'Tab') {
       setIsOpen(false);

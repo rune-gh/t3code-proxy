@@ -9,7 +9,7 @@ import type {
   RoutingMember,
 } from '@/types/routing';
 import { activeCooldownSeconds, canStepMember, tierIndexOf } from '../logic';
-import { useDragAutoScroll } from '../useDragAutoScroll';
+import { useDragAutoScroll } from '@/hooks/useDragAutoScroll';
 import { MemberCard } from './MemberCard';
 import styles from '../RoutingPage.module.scss';
 
@@ -30,6 +30,8 @@ export interface TierLadderProps {
   nowMs: number;
   theme: ResolvedTheme;
   entryControl: ReactNode;
+  dragKey: string | null;
+  onDragKeyChange: (key: string | null) => void;
   onMove: (key: string, target: RoutingDropTarget) => void;
   onStep: (key: string, direction: 'up' | 'down') => void;
   onEditWeights: (key: string) => void;
@@ -51,12 +53,13 @@ export function TierLadder({
   nowMs,
   theme,
   entryControl,
+  dragKey,
+  onDragKeyChange,
   onMove,
   onStep,
   onEditWeights,
 }: TierLadderProps) {
   const { t } = useTranslation();
-  const [dragKey, setDragKey] = useState<string | null>(null);
   const [hover, setHover] = useState<RoutingDropTarget | null>(null);
   const ladderRef = useRef<HTMLOListElement>(null);
   useDragAutoScroll(dragKey !== null, ladderRef);
@@ -70,6 +73,11 @@ export function TierLadder({
     if (target.kind === 'tier') return tiers[from].id !== target.tierId;
     const alone = tiers[from].memberKeys.length === 1;
     return !(alone && (target.index === from || target.index === from + 1));
+  };
+
+  const endDrag = () => {
+    onDragKeyChange(null);
+    setHover(null);
   };
 
   const dropHandlers = (target: RoutingDropTarget) => ({
@@ -86,15 +94,9 @@ export function TierLadder({
     onDrop: (event: DragEvent<HTMLElement>) => {
       event.preventDefault();
       if (dragKey && isValidTarget(target)) onMove(dragKey, target);
-      setDragKey(null);
-      setHover(null);
+      endDrag();
     },
   });
-
-  const endDrag = () => {
-    setDragKey(null);
-    setHover(null);
-  };
 
   const tierStateText = (state: RouteTierState | undefined): string => {
     switch (state) {
@@ -189,7 +191,7 @@ export function TierLadder({
                     canMoveUp={!member.locked && canStepMember(tiers, member.key, 'up')}
                     canMoveDown={!member.locked && canStepMember(tiers, member.key, 'down')}
                     dragging={dragKey === member.key}
-                    onDragStart={setDragKey}
+                    onDragStart={onDragKeyChange}
                     onDragEnd={endDrag}
                     onStep={onStep}
                     onEditWeights={onEditWeights}

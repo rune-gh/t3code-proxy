@@ -76,6 +76,7 @@ export type PrefixProxyEditorState = {
   priority: string;
   weight: string;
   weightError: string | null;
+  priorityError?: string | null;
   disableCooling: boolean;
   disableCoolingTouched: boolean;
   websockets: boolean;
@@ -95,7 +96,7 @@ export type PrefixProxyEditorState = {
 
 export type UseAuthFilesPrefixProxyEditorOptions = {
   disableControls: boolean;
-  loadFiles: () => Promise<void>;
+  loadFiles: (options?: { background?: boolean }) => Promise<void>;
   onFilesMutated?: (names: string[]) => void;
 };
 
@@ -495,6 +496,7 @@ export function useAuthFilesPrefixProxyEditor(
   const hasBlockingValidationError = Boolean(
     (prefixProxyEditor?.headersTouched && prefixProxyEditor.headersError) ||
     prefixProxyEditor?.weightError ||
+    prefixProxyEditor?.priorityError ||
     credentialPolicyError(prefixProxyEditor?.policy)
   );
   const prefixProxyUpdatedText =
@@ -507,8 +509,8 @@ export function useAuthFilesPrefixProxyEditor(
       ? buildAuthFileFieldsPatch(prefixProxyEditor, (key) => t(key))
       : null;
 
-  const prefixProxyDirty =
-    hasKeys(prefixProxyPatch) || Boolean(credentialPolicyError(prefixProxyEditor?.policy));
+  // An invalid entry is an edit too: closing must still ask before dropping it.
+  const prefixProxyDirty = hasKeys(prefixProxyPatch) || hasBlockingValidationError;
 
   const closePrefixProxyEditor = () => {
     editorRequestRef.current += 1;
@@ -682,7 +684,15 @@ export function useAuthFilesPrefixProxyEditor(
       }
       if (field === 'prefix') return { ...prev, prefix: String(value) };
       if (field === 'proxyUrl') return { ...prev, proxyUrl: String(value) };
-      if (field === 'priority') return { ...prev, priority: String(value) };
+      if (field === 'priority') {
+        const priority = String(value);
+        const invalid = Boolean(priority.trim()) && parsePriorityValue(priority) === undefined;
+        return {
+          ...prev,
+          priority,
+          priorityError: invalid ? t('auth_files.priority_invalid_integer') : null,
+        };
+      }
       if (field === 'weight') {
         const weight = String(value);
         const error = validateCredentialWeightText(weight);
@@ -761,7 +771,7 @@ export function useAuthFilesPrefixProxyEditor(
       onFilesMutated?.([name]);
       notifyAuthFilesChanged();
       showNotification(t('auth_files.prefix_proxy_saved_success', { name }), 'success');
-      await loadFiles();
+      await loadFiles({ background: true });
       if (isCurrentEditor()) closePrefixProxyEditor();
     } catch (err: unknown) {
       if (!isCurrentEditor()) return;

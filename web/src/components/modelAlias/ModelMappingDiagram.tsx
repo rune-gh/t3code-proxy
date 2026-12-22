@@ -11,6 +11,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useDragAutoScroll } from '@/hooks/useDragAutoScroll';
 import type { OAuthModelAliasEntry } from '@/types';
 import { AliasColumn, ProviderColumn, SourceColumn } from './ModelMappingDiagramColumns';
 import { DiagramContextMenu } from './ModelMappingDiagramContextMenu';
@@ -306,6 +307,9 @@ export const ModelMappingDiagram = forwardRef<ModelMappingDiagramRef, ModelMappi
       observer.observe(containerRef.current);
       return () => observer.disconnect();
     }, [updateLines]);
+
+    // The model column is often several screens taller than the alias column.
+    useDragAutoScroll(draggedSource !== null || draggedAlias !== null, containerRef);
 
     // Drag and Drop handlers
     // 1. Source -> Alias

@@ -387,7 +387,11 @@ $label-x: $tier-pad + 1px + $index-size + 8px; // where tier names begin
   color: var(--muted-foreground);
 }
 
-/* Gaps carry the rail between tiers and open into drop zones while dragging. */
+/*
+ * Gaps carry the rail between tiers. While dragging, their drop zone overlays the neighbouring
+ * tier edges instead of growing the gap: moving the picked-up card away from the pointer makes
+ * WebKit cancel the drag, and shifts every target in the other browsers.
+ */
 
 .gap {
   position: relative;
@@ -395,7 +399,6 @@ $label-x: $tier-pad + 1px + $index-size + 8px; // where tier names begin
   align-items: center;
   min-height: 16px;
   padding-left: $label-x;
-  transition: min-height var(--duration-fast) var(--ease-out);
 }
 
 .rail {
@@ -409,17 +412,18 @@ $label-x: $tier-pad + 1px + $index-size + 8px; // where tier names begin
 }
 
 .gapOpen {
-  min-height: 52px;
+  z-index: 1;
 }
 
 .gapDrop {
-  flex: 1;
+  position: absolute;
+  inset: -10px 0 -10px $label-x;
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 36px;
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius-md);
+  background: var(--background);
   font-size: var(--text-sm);
   color: var(--muted-foreground);
   transition:

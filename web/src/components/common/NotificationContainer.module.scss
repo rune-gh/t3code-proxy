@@ -1,14 +1,17 @@
 @use '../../styles/mixins' as *;
 
-/* Toast stack: bottom-right on desktop, bottom full-width on phones. */
+/*
+ * Toast stack: bottom-left on desktop, top full-width on phones. Save buttons sit bottom-right in
+ * sheets and in the save bars; a toast there took the next click, and hovering kept it open.
+ */
 .container {
   position: fixed;
   z-index: $z-notification;
-  right: max(16px, env(safe-area-inset-right));
+  left: max(16px, env(safe-area-inset-left));
   bottom: max(16px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 8px;
   width: min(380px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
@@ -117,7 +120,9 @@
 
 @include mobile {
   .container {
+    top: max(12px, env(safe-area-inset-top));
     right: 12px;
+    bottom: auto;
     left: 12px;
     width: auto;
   }

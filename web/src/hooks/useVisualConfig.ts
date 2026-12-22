@@ -237,7 +237,23 @@ export function getPayloadParamValidationError(
   }
 }
 
-function hasPayloadParamValidationErrors(rules: PayloadRule[]): boolean {
+/** A rule with content that saving would drop. An untouched blank rule is not a problem. */
+export function getPayloadRuleValidationError(
+  rule: PayloadRule | PayloadFilterRule
+): PayloadParamValidationErrorCode | undefined {
+  const params = rule.params.map((param) =>
+    typeof param === 'string' ? { path: param, value: '' } : param
+  );
+  if (params.some((param) => !param.path.trim() && param.value.trim())) {
+    return 'payload_path_required';
+  }
+  const hasModel = rule.models.some((model) => model.name.trim());
+  return !hasModel && params.some((param) => param.path.trim())
+    ? 'payload_model_required'
+    : undefined;
+}
+
+export function hasPayloadParamValidationErrors(rules: PayloadRule[]): boolean {
   return rules.some(
     (rule) =>
       rule.params.some((param) => Boolean(getPayloadParamValidationError(param))) ||
@@ -1571,13 +1587,14 @@ export function useVisualConfig() {
       hasPayloadParamValidationErrors(visualValues.payloadDefaultRules) ||
       hasPayloadParamValidationErrors(visualValues.payloadDefaultRawRules) ||
       hasPayloadParamValidationErrors(visualValues.payloadOverrideRules) ||
-      hasPayloadParamValidationErrors(visualValues.payloadOverrideRawRules),
-    [
-      visualValues.payloadDefaultRules,
-      visualValues.payloadDefaultRawRules,
-      visualValues.payloadOverrideRules,
-      visualValues.payloadOverrideRawRules,
-    ]
+      hasPayloadParamValidationErrors(visualValues.payloadOverrideRawRules) ||
+      // Stored rules must not block unrelated edits.
+      PAYLOAD_DIRTY_FIELDS.some(
+        (field) =>
+          dirtyFields.has(field) &&
+          visualValues[field].some((rule) => getPayloadRuleValidationError(rule) !== undefined)
+      ),
+    [dirtyFields, visualValues]
   );
 
   const loadVisualValuesFromYaml = useCallback((yamlContent: string) => {

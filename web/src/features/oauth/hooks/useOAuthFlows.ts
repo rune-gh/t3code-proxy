@@ -46,6 +46,8 @@ interface UseOAuthFlowsOptions {
 
 const SUCCESS_RESET_DELAY_MS = 5000;
 const POLL_INTERVAL_MS = 3000;
+/** Consecutive failed status reads tolerated: a minute, enough for a hub restart. */
+const MAX_POLL_FAILURES = 20;
 
 const getAuthKey = (provider: string, suffix: string) =>
   `auth_login.${provider.replace('-', '_')}_${suffix}`;
@@ -53,6 +55,12 @@ const getAuthKey = (provider: string, suffix: string) =>
 function getErrorStatus(error: unknown): number | undefined {
   if (!isRecord(error)) return undefined;
   return typeof error.status === 'number' ? error.status : undefined;
+}
+
+/** The hub was unreachable or restarting, which says nothing about the sign-in itself. */
+export function isTransientPollError(error: unknown): boolean {
+  const status = getErrorStatus(error);
+  return status === undefined || status === 408 || status === 429 || status >= 500;
 }
 
 /** Enabled plugins that declare OAuth support are appended after the built-in providers. */
@@ -202,20 +210,19 @@ export function useOAuthFlows({ providerCards, isFocused }: UseOAuthFlowsOptions
           completeProviderAuth(provider);
           notify(provider, providerText(provider, 'oauth_status_success'), 'success');
         } else if (res.status === 'error') {
-          if (provider === 'devin' || provider === 'anthropic') {
-            // A terminal provider result consumes the login. Network failures
-            // below leave the active attempt available for manual submission.
-            attempt.invalidate();
-            updateProviderState(provider, {
-              url: undefined,
-              state: undefined,
-              callbackUrl: '',
-              callbackSubmitting: false,
-              callbackStatus: undefined,
-              callbackError: undefined,
-              callbackValidation: undefined,
-            });
-          }
+          // A terminal provider result consumes the login: its link and callback no longer work.
+          // Network failures below leave the active attempt available for manual submission.
+          attempt.invalidate();
+          updateProviderState(provider, {
+            url: undefined,
+            userCode: undefined,
+            state: undefined,
+            callbackUrl: '',
+            callbackSubmitting: false,
+            callbackStatus: undefined,
+            callbackError: undefined,
+            callbackValidation: undefined,
+          });
           const error =
             provider === 'anthropic' && res.target_mismatch
               ? t(
@@ -235,12 +242,14 @@ export function useOAuthFlows({ providerCards, isFocused }: UseOAuthFlowsOptions
         }
         return res.status === 'wait';
       },
-      (err) => {
+      (err, failures) => {
+        if (isTransientPollError(err) && failures < MAX_POLL_FAILURES) return true;
         updateProviderState(provider, {
           status: 'error',
           error: getErrorMessage(err),
           polling: false,
         });
+        return false;
       },
       POLL_INTERVAL_MS
     );

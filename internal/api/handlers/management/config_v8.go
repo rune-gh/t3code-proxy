@@ -177,6 +177,10 @@ func (h *Handler) persistConfigV8(c *gin.Context) (savedConfig configReloadSnaps
 				update.Content[0].FootComment = dst.FootComment
 			}
 			*dst = *update.Content[0]
+			if len(parts) == 0 {
+				// Comments outside the root mapping belong to the document node.
+				doc.HeadComment, doc.FootComment = update.HeadComment, update.FootComment
+			}
 		}
 	}
 	if err = config.NormalizeV8ConfigAliases(root); err != nil {

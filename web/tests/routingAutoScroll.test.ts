@@ -4,7 +4,7 @@ import {
   AUTO_SCROLL_EDGE,
   AUTO_SCROLL_MAX_SPEED,
   edgeScrollVelocity,
-} from '../src/features/routing/useDragAutoScroll';
+} from '../src/hooks/useDragAutoScroll';
 
 describe('routing drag auto-scroll', () => {
   test('rests in the middle and scrolls toward the edge the pointer approaches', () => {

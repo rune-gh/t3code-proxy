@@ -68,7 +68,7 @@ export function useModelRulesRoute(kind: ModelRulesKind, isDirty: boolean) {
     }),
     [t]
   );
-  useUnsavedChangesGuard({ shouldBlock, dialog });
+  useUnsavedChangesGuard({ enabled: isDirty, shouldBlock, dialog });
 
   const mirror = useCallback(
     (nextProvider: string, nextView: ModelRulesView) => {

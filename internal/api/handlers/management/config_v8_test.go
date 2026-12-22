@@ -1073,3 +1073,33 @@ func TestConfigV8_SensitivePatternsReplace(t *testing.T) {
 		t.Fatalf("PUT api-keys/claude: status=%d body=%s", claudePut.Code, claudePut.Body.String())
 	}
 }
+
+func TestConfigV8FullDocumentKeepsOuterComments(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(file, []byte("# OLD HEAD\n\nconfig-version: 8\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadConfig(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{cfg: cfg, configFilePath: file}
+	router := gin.New()
+	router.PUT("/v8/management/config.yaml", h.ConfigV8)
+	request := httptest.NewRequest(http.MethodPut, "/v8/management/config.yaml", strings.NewReader("# NEW HEAD\n\nconfig-version: 8\nserver:\n  port: 8317\n\n# NEW FOOT\n"))
+	request.Header.Set("Content-Type", "application/yaml")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("full document write failed: %s", response.Body.String())
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for marker, want := range map[string]int{"OLD HEAD": 0, "NEW HEAD": 1, "NEW FOOT": 1} {
+		if count := strings.Count(string(data), marker); count != want {
+			t.Fatalf("%s appears %d times, want %d: %s", marker, count, want, data)
+		}
+	}
+}

@@ -8,7 +8,8 @@ export interface OAuthAttempt {
   poll: <T>(
     request: () => Promise<T>,
     onResult: (result: T) => boolean,
-    onError: (error: unknown) => void,
+    /** Return true to keep polling; `failures` counts consecutive failed requests. */
+    onError: (error: unknown, failures: number) => unknown,
     delay: number
   ) => void;
 }
@@ -48,16 +49,19 @@ export function createOAuthAttempts(scheduler: Scheduler) {
       },
       poll: (request, onResult, onError, delay) => {
         polling = true;
+        let failures = 0;
         const tick = async () => {
           try {
             const result = await request();
             if (!attempt.isCurrent()) return;
+            failures = 0;
             if (onResult(result)) attempt.schedule(() => void tick(), delay);
             else polling = false;
           } catch (error: unknown) {
             if (!attempt.isCurrent()) return;
-            polling = false;
-            onError(error);
+            failures += 1;
+            if (onError(error, failures) === true) attempt.schedule(() => void tick(), delay);
+            else polling = false;
           }
         };
         attempt.schedule(() => void tick(), delay);

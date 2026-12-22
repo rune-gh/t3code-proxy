@@ -161,6 +161,7 @@ export function AuthFileDetailsSheet(props: AuthFileDetailsSheetProps) {
               !editor?.json ||
               Boolean(editor?.headersTouched && editor.headersError) ||
               Boolean(editor?.weightError) ||
+              Boolean(editor?.priorityError) ||
               Boolean(credentialPolicyError(editor?.policy))
             }
           >
@@ -215,6 +216,7 @@ export function AuthFileDetailsSheet(props: AuthFileDetailsSheetProps) {
                     value={editor.priority}
                     placeholder={t('auth_files.priority_placeholder')}
                     hint={t('auth_files.priority_hint')}
+                    error={editor.priorityError ?? undefined}
                     disabled={disableControls || editor.saving || !editor.json}
                     onChange={(e) => onChange('priority', e.target.value)}
                   />

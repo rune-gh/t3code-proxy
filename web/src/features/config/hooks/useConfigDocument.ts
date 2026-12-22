@@ -372,6 +372,16 @@ export function useConfigDocument({
       showNotification(t('config_management.visual_mode_save_blocked'), 'error');
       return;
     }
+    if (mode === 'source' && sourceDirty) {
+      // The hub only answers "invalid_body"; the parser knows the line.
+      const problem = parseDocument(content).errors[0];
+      if (problem) {
+        const message = t('config_management.yaml_invalid', { message: problem.message });
+        setSaveError(message);
+        showNotification(message, 'error');
+        return;
+      }
+    }
 
     const operation = beginOperation();
     setSaving(true);
