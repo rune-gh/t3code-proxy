@@ -15,11 +15,14 @@ const isRoot = process.getuid?.() === 0;
 
 // ---------- fake hub ----------
 
-const hub = { catalog: {}, vibe: [] };
+const hub = { catalog: {}, vibe: [], listed: true };
 const hubServer = http.createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.url === '/opencode/test-key/api.json') {
-    res.end(JSON.stringify({ 't3code-proxy-mistral-vibe': { api: hubUrl + '/provider/mistral-vibe/v1', models: hub.catalog } }));
+    res.end(JSON.stringify({
+      other: { api: 'https://other.example/v1', models: {} },
+      ...(hub.listed && { 't3code-proxy-mistral-vibe': { api: hubUrl + '/provider/mistral-vibe/v1', models: hub.catalog } }),
+    }));
   } else if (req.url === '/provider/mistral-vibe/v1/models' && req.headers.authorization === 'Bearer test-key') {
     res.end(JSON.stringify({ object: 'list', data: hub.vibe.map(id => ({ id, object: 'model' })) }));
   } else {
@@ -117,6 +120,7 @@ function setup({ opencode = {}, vibe = '' } = {}) {
   t3.lists = {};
   hub.catalog = {};
   hub.vibe = [];
+  hub.listed = true;
   fs.mkdirSync(path.join(home, '.t3', 'userdata'), { recursive: true });
   fs.writeFileSync(path.join(home, '.t3', 'userdata', 'settings.json'), JSON.stringify({ providerInstances: {
     opencode: { driver: 'opencode', enabled: true, environment: [{ name: 'OPENCODE_CONFIG_DIR', value: path.join(home, 'oc') }] },
@@ -320,4 +324,83 @@ test('OpenCode: an added entry the user deletes is not added again', async () =>
   assert.match(r.out, /opencode=unchanged/);
   assert.equal(ocModels(home)['vibe/b'], undefined);
   assert.deepEqual(state(home).opencode.owned, {});
+});
+
+// Catalog entries for IDs that are all one model, named as the hub names them.
+const sameModel = (name, ...ids) => Object.fromEntries(ids.map(id => [id, { ...catalogModel(id), name: `${name} (${id})` }]));
+const shown = home => Object.entries(ocModels(home)).filter(([, m]) => !m.disabled).map(([id]) => id);
+function editConfig(home, change) {
+  const file = path.join(home, 'oc', 'opencode.json');
+  const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+  change(doc, doc.providers.hub150.models);
+  fs.writeFileSync(file, JSON.stringify(doc, null, 2) + '\n');
+}
+
+test('OpenCode: aliases of a listed model are hidden, and new ones are not added', async () => {
+  const home = setup({ opencode: { 'vibe/glm-5': { name: 'GLM-5' }, 'vibe/glm-5-3': { name: 'GLM-5.3' }, 'vibe/other': { name: 'Other' } } });
+  hub.catalog = { ...sameModel('glm-5-3', 'vibe/glm-5', 'vibe/glm-5-3'), 'vibe/other': catalogModel('vibe/other') };
+  await run(home);
+  let r = await run(home);
+  assert.match(r.out, /opencode=refreshed\(-hub150\/vibe\/glm-5\)/);
+  assert.equal(r.code, 0);
+  assert.deepEqual(shown(home), ['vibe/glm-5-3', 'vibe/other']);
+
+  Object.assign(hub.catalog, sameModel('glm-5-3', 'vibe/glm-latest'));
+  Object.assign(hub.catalog, sameModel('new-1', 'vibe/new-latest', 'vibe/new-1'));
+  r = await run(home);
+  assert.match(r.out, /opencode=refreshed\(\+hub150\/vibe\/new-1\)/);
+  assert.deepEqual(shown(home), ['vibe/glm-5-3', 'vibe/other', 'vibe/new-1']);
+
+  hub.catalog['vibe/glm-latest'] = catalogModel('vibe/glm-latest');
+  hub.catalog['vibe/glm-5'] = catalogModel('vibe/glm-5');
+  await run(home);
+  assert.deepEqual(shown(home), ['vibe/glm-5', 'vibe/glm-5-3', 'vibe/other', 'vibe/new-1', 'vibe/glm-latest'],
+    'an ID that becomes its own model is shown');
+});
+
+test('OpenCode: an alias an earlier run added is taken out again', async () => {
+  const home = setup({ opencode: { 'vibe/glm-5-3': { name: 'GLM-5.3' } } });
+  hub.catalog = { 'vibe/glm-5-3': catalogModel('vibe/glm-5-3') };
+  await run(home);
+  hub.catalog['vibe/glm-latest'] = catalogModel('vibe/glm-latest');
+  await run(home);
+  assert.ok(ocModels(home)['vibe/glm-latest']);
+  hub.catalog = sameModel('glm-5-3', 'vibe/glm-5-3', 'vibe/glm-latest');
+  await run(home);
+  assert.deepEqual(Object.keys(ocModels(home)), ['vibe/glm-5-3']);
+  assert.match((await run(home)).out, /opencode=unchanged/);
+});
+
+test('OpenCode: an alias stays when it is the default model, re-enabled, or its model is hidden by the user', async () => {
+  const home = setup({ opencode: { 'vibe/a-1': { name: 'A' }, 'vibe/a-default': { name: 'A' }, 'vibe/a-kept': { name: 'A' },
+    'vibe/b-1': { name: 'B', disabled: true }, 'vibe/b-latest': { name: 'B' } } });
+  editConfig(home, doc => { doc.model = 'hub150/vibe/a-default'; });
+  hub.catalog = { ...sameModel('a-1', 'vibe/a-1', 'vibe/a-default', 'vibe/a-kept'), ...sameModel('b-1', 'vibe/b-1', 'vibe/b-latest') };
+  await run(home);
+  await run(home);
+  assert.deepEqual(shown(home), ['vibe/a-1', 'vibe/a-default', 'vibe/b-latest']);
+  editConfig(home, (_, models) => { delete models['vibe/a-kept'].disabled; });
+  await run(home);
+  assert.deepEqual(shown(home), ['vibe/a-1', 'vibe/a-default', 'vibe/a-kept', 'vibe/b-latest']);
+});
+
+test('OpenCode: models of a provider the hub stops listing are hidden until it is back', async () => {
+  const home = setup({ opencode: { 'vibe/a': { name: 'A' }, 'vibe/off': { name: 'Off', disabled: true } } });
+  hub.catalog = { 'vibe/a': catalogModel('vibe/a'), 'vibe/off': catalogModel('vibe/off') };
+  await run(home);
+  hub.catalog['vibe/b'] = catalogModel('vibe/b');
+  await run(home);
+  const before = read(home, 'oc', 'opencode.json');
+  hub.listed = false;
+  await run(home);
+  assert.equal(read(home, 'oc', 'opencode.json'), before, 'one run is not enough');
+  let r = await run(home);
+  assert.match(r.out, /opencode=refreshed\(-hub150\/vibe\/a,-hub150\/vibe\/b\)/);
+  assert.deepEqual(shown(home), []);
+  r = await run(home);
+  assert.match(r.out, /opencode=unchanged/);
+  hub.listed = true;
+  await run(home);
+  assert.equal(read(home, 'oc', 'opencode.json'), before);
+  assert.ok(state(home).opencode.owned['hub150/vibe/b'], 'still owned');
 });

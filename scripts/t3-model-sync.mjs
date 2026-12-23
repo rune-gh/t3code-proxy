@@ -13,7 +13,11 @@
 // those too: opencode.json of each enabled OpenCode instance (its hub providers matched to the
 // hub's OpenCode catalog by base URL) and config.toml of the T3 instance "vibe". The first run
 // records the models the hub lists and adds nothing; later runs add each model the hub newly
-// lists. The script removes only entries it added and nobody edited, after 2 runs without them,
+// lists. An OpenCode ID the hub names after another ID of the same provider is an alias of it
+// (zai-glm-latest is named zai-glm-5-3): new aliases are not added, and listed ones are hidden
+// with "disabled": true. The models of a provider the hub stopped listing are hidden the same
+// way after 2 runs, and shown again when it is back. An entry someone re-enables stays shown.
+// The script removes only entries it added and nobody edited, after 2 runs without them,
 // backs a file up once before its first write, and writes atomically. A change counts as done
 // once T3 lists the added models (and no removed ones) after a reload; an unconfirmed reload is
 // retried on the next 2 runs, then given up with a log entry.
@@ -564,12 +568,26 @@ async function fetchCatalog(access) {
   return byApi;
 }
 
-// A local OpenCode model entry in the shape of the hand-written ones. The hub names a model
-// after its ID and adds " (<id>)" when two IDs share a name; the suffix is dropped here.
+// The hub adds " (<id>)" to a model's name when two IDs share it; the suffix is dropped here.
+function openCodeName(id, model) {
+  const name = String(model?.name ?? '').trim() || id;
+  return name !== id && name.endsWith(` (${id})`) ? name.slice(0, -(id.length + 3)) : name;
+}
+
+// Alias ID -> the ID it is named after. Both carry the same route prefix ("vibe/").
+function openCodeAliases(models) {
+  const aliases = new Map();
+  for (const [id, model] of Object.entries(models)) {
+    const name = openCodeName(id, model);
+    const target = id.slice(0, id.lastIndexOf('/') + 1) + name;
+    if (target !== id && Object.hasOwn(models, target) && openCodeName(target, models[target]) === name) aliases.set(id, target);
+  }
+  return aliases;
+}
+
+// A local OpenCode model entry in the shape of the hand-written ones.
 function openCodeEntry(id, model) {
-  let name = String(model?.name ?? '').trim() || id;
-  if (name !== id && name.endsWith(` (${id})`)) name = name.slice(0, -(id.length + 3));
-  const entry = { name };
+  const entry = { name: openCodeName(id, model) };
   const limit = {};
   if (model?.limit?.context > 0) limit.context = model.limit.context;
   if (model?.limit?.output > 0) limit.output = model.limit.output;
@@ -625,13 +643,18 @@ function planOpenCode(id, instance, catalog, hubOrigin, state, due) {
   const saved = structuredClone(state[id]?.config === file ? state[id] : { config: file });
   const knownBy = saved.known ??= {};
   const owned = saved.owned ??= {};
+  const hiddenBy = saved.hidden ??= {};
+  const unlisted = saved.unlisted ??= {};
   const want = new Set(saved.expect?.want ?? []);
   const gone = new Set(saved.expect?.gone ?? []);
   const added = [];
   const removed = [];
   const pending = [];
   const seen = [];
+  const show = slug => { added.push(slug); want.add(slug); gone.delete(slug); };
+  const drop = slug => { removed.push(slug); gone.add(slug); want.delete(slug); };
   const baselined = [];
+  const isDefault = slug => slug === doc.model || slug === doc.small_model;
   const providers = doc.providers ?? doc.provider ?? {};
   for (const [key, provider] of Object.entries(providers)) {
     const base = String(provider?.settings?.baseURL ?? provider?.options?.baseURL ?? '').replace(/\/+$/, '');
@@ -640,20 +663,54 @@ function planOpenCode(id, instance, catalog, hubOrigin, state, due) {
     const models = base ? catalog.get(base) : undefined;
     if (!models && origin !== hubOrigin) continue;
     const local = provider.models ?? {};
+    const hidden = new Set(hiddenBy[key]);
+    // Hides exactly the given models. Only entries this script hid are ever shown again, and
+    // one that someone re-enabled stays in the set, so it is not hidden a second time.
+    const hideOnly = ids => {
+      for (const model of ids) {
+        if (hidden.has(model) || !local[model] || local[model].disabled === true) continue;
+        if (isDefault(`${key}/${model}`)) continue;
+        local[model].disabled = true;
+        hidden.add(model);
+        drop(`${key}/${model}`);
+      }
+      for (const model of hidden) {
+        if (ids.has(model)) continue;
+        hidden.delete(model);
+        if (local[model]?.disabled !== true) continue;
+        delete local[model].disabled;
+        show(`${key}/${model}`);
+      }
+      if (hidden.size) hiddenBy[key] = [...hidden].sort();
+      else delete hiddenBy[key];
+    };
+    const asWritten = model => {
+      if (!hidden.has(model)) return local[model];
+      const { disabled, ...entry } = local[model];
+      return entry;
+    };
     // Entries the script added stay its own only while they are exactly as it wrote them.
     for (const [slug, own] of Object.entries(owned)) {
-      if (own.provider === key && (!local[own.model] || textDigest(local[own.model]) !== own.digest)) delete owned[slug];
+      if (own.provider === key && (!local[own.model] || textDigest(asWritten(own.model)) !== own.digest)) delete owned[slug];
     }
     if (!knownBy[key]) {
       knownBy[key] = [...new Set([...Object.keys(local), ...Object.keys(models ?? {})])].sort();
       baselined.push(`${key}:${knownBy[key].length}`);
       continue;
     }
-    if (!models) { seen.push(`${key}:not-listed`); continue; }
+    if (!models) {
+      seen.push(`${key}:not-listed`);
+      unlisted[key] = Math.min((unlisted[key] ?? 0) + 1, REMOVAL_RUNS);
+      if (unlisted[key] === REMOVAL_RUNS) hideOnly(new Set(Object.keys(local)));
+      continue;
+    }
+    delete unlisted[key];
+    const aliases = openCodeAliases(models);
     seen.push(`${key}:${Object.keys(models).length}`);
     const known = new Set(knownBy[key]);
     for (const [model, meta] of Object.entries(models)) {
-      if (known.has(model) || !MODEL_ID.test(model)) continue;
+      // An alias stays unknown, so it is added if it ever becomes a model of its own.
+      if (known.has(model) || aliases.has(model) || !MODEL_ID.test(model)) continue;
       known.add(model);
       const slug = `${key}/${model}`;
       // Already in the file (the user's, or written by a run that could not save its state).
@@ -666,18 +723,21 @@ function planOpenCode(id, instance, catalog, hubOrigin, state, due) {
       want.add(slug);
       gone.delete(slug);
     }
+    // An alias goes only while the model it stands for is in the picker (or is about to be).
+    const isShown = model => local[model] !== undefined && (local[model].disabled !== true || hidden.has(model));
     for (const [slug, own] of Object.entries(owned)) {
       if (own.provider !== key) continue;
-      if (Object.hasOwn(models, own.model)) { own.missing = 0; continue; }
+      const alias = !isDefault(slug) && isShown(aliases.get(own.model));
+      if (Object.hasOwn(models, own.model) && !alias) { own.missing = 0; continue; }
       own.missing = (own.missing ?? 0) + 1;
-      if (own.missing < REMOVAL_RUNS) { pending.push(`-${slug} ${own.missing}/${REMOVAL_RUNS}`); continue; }
+      if (!alias && own.missing < REMOVAL_RUNS) { pending.push(`-${slug} ${own.missing}/${REMOVAL_RUNS}`); continue; }
       delete provider.models[own.model];
       delete owned[slug];
       known.delete(own.model);
-      removed.push(slug);
-      gone.add(slug);
-      want.delete(slug);
+      hidden.delete(own.model);
+      drop(slug);
     }
+    hideOnly(new Set([...aliases.keys()].filter(model => isShown(aliases.get(model)))));
     knownBy[key] = [...known].sort();
   }
   if (!seen.length && !baselined.length) { parts.push(`${id}=no-hub-provider`); return; }
