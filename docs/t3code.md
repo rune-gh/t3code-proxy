@@ -338,7 +338,8 @@ each model the hub newly lists, reloads the instance and waits until T3 Code lis
   `OPENCODE_CONFIG_DIR` and compares each provider pointing at the hub with the hub's
   [OpenCode catalog](#opencode), matching them by base URL. A provider's first sighting records
   its catalog and local models. New models get the same shape as the hand-written entries: name,
-  limits, and one reasoning variant per effort, with `none` as `off`. Mistral lists several IDs
+  limits, and one reasoning variant per effort, with `none` as `off`. A model the hub lists by
+  its bare ID gets a readable name, so `mistral-5-flash` shows as Mistral 5 Flash. Mistral lists several IDs
   for one model (`zai-glm-5`, `zai-glm-latest` and `glm-5-latest` are all `zai-glm-5-3`), so an ID
   the hub names after another ID of the same provider is not added, and is hidden with
   `"disabled": true` if the file already lists it. If the hub stops listing a provider for 2 runs,
@@ -350,6 +351,14 @@ each model the hub newly lists, reloads the instance and waits until T3 Code lis
   `/provider/mistral-vibe/v1/models` and appends a `[[models]]` block, aliased by the model ID,
   for each new one. A comment marks each block it adds. It adds nothing when a `[[models]]`
   entry already uses the name or alias.
+
+For each enabled Cursor instance (T3 Code's Grok Build), which doesn't go through the hub, the
+script also hides the models your plan doesn't include. Current plans have one weekly pool for Auto,
+Grok and Composer, and every other model is paid from prepaid credit. The script reads the plan's
+pools and models from T3 Code's cache and sets the hidden models in T3 Code's settings, including
+models Cursor adds later. If your plan has an allowance for other models, it hides none and shows
+the ones it hid. To keep a hidden model, show it again in T3 Code's provider settings; the script
+won't hide it again.
 
 Apart from hiding, it never changes or removes entries it did not add, and it does not add a model
 again after you delete it. It removes its own entries after the hub has dropped them for 2 runs,

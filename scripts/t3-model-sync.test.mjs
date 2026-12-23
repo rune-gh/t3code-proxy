@@ -1,4 +1,4 @@
-// Tests for t3-model-sync.mjs's OpenCode and Mistral Vibe sync. Each test runs the script in a
+// Tests for t3-model-sync.mjs's OpenCode, Mistral Vibe and Cursor sync. Each test runs the script in a
 // throwaway HOME against a fake hub and a fake T3 server. Run: node --test scripts/
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -61,8 +61,20 @@ function answer(tag, payload) {
     if (t3.mode === 'fail') return null;
     t3.lists[payload.instanceId] = listModels(payload.instanceId);
   }
-  return { providers: providers() };
+  const settings = readSettings(t3.home);
+  if (tag === 'server.updateSettings') {
+    if (t3.mode === 'fail') return null;
+    for (const { provider, model, hidden } of payload.patch.setModelsHidden) {
+      const prefs = (settings.providerModelPreferences ??= {})[provider] ??= { hiddenModels: [], modelOrder: [] };
+      prefs.hiddenModels = [...prefs.hiddenModels.filter(m => m !== model), ...(hidden ? [model] : [])];
+    }
+    writeSettings(t3.home, settings);
+  }
+  return { providers: providers(), settings };
 }
+const settingsFile = home => path.join(home, '.t3', 'userdata', 'settings.json');
+const readSettings = home => JSON.parse(fs.readFileSync(settingsFile(home), 'utf8'));
+const writeSettings = (home, settings) => fs.writeFileSync(settingsFile(home), JSON.stringify(settings));
 
 function sendFrame(socket, text) {
   const data = Buffer.from(text);
@@ -403,4 +415,96 @@ test('OpenCode: models of a provider the hub stops listing are hidden until it i
   await run(home);
   assert.equal(read(home, 'oc', 'opencode.json'), before);
   assert.ok(state(home).opencode.owned['hub150/vibe/b'], 'still owned');
+});
+
+test('OpenCode: a model the hub lists by its bare ID gets a readable name', async () => {
+  const home = setup();
+  hub.catalog = { 'vibe/a': catalogModel('vibe/a') };
+  await run(home);
+  const names = {
+    'mistral-5-flash': 'Mistral 5 Flash', 'mistral-large-4': 'Mistral Large 4', 'mistral-medium-3-5': 'Mistral Medium 3.5',
+    'mistral-medium-latest': 'Mistral Medium (latest)', 'codestral-2508': 'Codestral 25.08', 'ministral-14b-2512': 'Ministral 14B 25.12',
+    'zai-glm-5-3-flash': 'GLM-5.3 Flash', 'deepseek-v4-1-flash-1017': 'DeepSeek V4.1 Flash 1017',
+  };
+  for (const id of Object.keys(names)) Object.assign(hub.catalog, sameModel(id, `vibe/${id}`));
+  hub.catalog['vibe/named'] = { ...catalogModel('vibe/named'), name: 'Named by the hub' };
+  await run(home);
+  assert.deepEqual(Object.fromEntries(Object.entries(ocModels(home)).map(([id, m]) => [id.slice(5), m.name])),
+    { ...names, named: 'Named by the hub' });
+});
+
+test('OpenCode: an entry an earlier version added under its bare ID is renamed, unless someone edited it', async () => {
+  const home = setup();
+  hub.catalog = { 'vibe/a': catalogModel('vibe/a') };
+  await run(home);
+  Object.assign(hub.catalog, sameModel('new-5-flash', 'vibe/new-5-flash'), sameModel('new-5-nano', 'vibe/new-5-nano'));
+  await run(home);
+  const file = path.join(home, 'state', 't3-model-sync.state.json');
+  const saved = state(home);
+  editConfig(home, (_, models) => {
+    for (const id of ['new-5-flash', 'new-5-nano']) {
+      models[`vibe/${id}`].name = id;
+      const digest = createHash('sha256').update(JSON.stringify(models[`vibe/${id}`])).digest('hex');
+      const own = saved.opencode.owned[`hub150/vibe/${id}`];
+      own.digest = digest.slice(0, own.digest.length);
+    }
+    models['vibe/new-5-nano'].limit.context = 5;
+  });
+  fs.writeFileSync(file, JSON.stringify(saved));
+  const r = await run(home);
+  assert.match(r.out, /opencode=refreshed\(~hub150\/vibe\/new-5-flash\)/);
+  assert.equal(ocModels(home)['vibe/new-5-flash'].name, 'New 5 Flash');
+  assert.equal(ocModels(home)['vibe/new-5-nano'].name, 'new-5-nano');
+  assert.ok(state(home).opencode.owned['hub150/vibe/new-5-flash'], 'still owned');
+  assert.match((await run(home)).out, /opencode=unchanged/);
+});
+
+const week = 7 * 24 * 60;
+function setCursor(home, slugs, windows) {
+  const settings = readSettings(home);
+  settings.providerInstances.cursor = { driver: 'cursor', enabled: true };
+  writeSettings(home, settings);
+  fs.mkdirSync(path.join(home, '.t3', 'caches'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.t3', 'caches', 'cursor.json'), JSON.stringify({
+    models: slugs.map(slug => ({ slug, isCustom: slug.startsWith('my-') })),
+    usageLimits: { windows: Object.entries(windows).map(([id, windowDurationMins]) => ({ id, windowDurationMins })) },
+  }));
+}
+const cursorHidden = home => readSettings(home).providerModelPreferences?.cursor?.hiddenModels ?? [];
+
+test('Cursor: models outside the weekly pool are hidden, and new ones as they appear', async () => {
+  const home = setup();
+  const pool = { autoPercentUsed: week, totalPercentUsed: week };
+  const slugs = ['default', 'grok-4.7', 'composer-2.5', 'my-model', 'claude-x', 'gpt-x'];
+  setCursor(home, slugs, pool);
+  t3.mode = 'fail';
+  assert.equal((await run(home)).code, 1);
+  t3.mode = 'ok';
+  let r = await run(home);
+  assert.match(r.out, /cursor=refreshed\(-claude-x,-gpt-x\)/, 'a failed change is retried');
+  assert.deepEqual(cursorHidden(home), ['claude-x', 'gpt-x']);
+  assert.match((await run(home)).out, /cursor=unchanged\(2 hidden\)/);
+
+  const settings = readSettings(home);
+  settings.providerModelPreferences.cursor.hiddenModels = ['gpt-x'];
+  writeSettings(home, settings);
+  setCursor(home, [...slugs, 'gemini-x', 'grok-5'], pool);
+  r = await run(home);
+  assert.match(r.out, /cursor=refreshed\(-gemini-x\)/);
+  assert.deepEqual(cursorHidden(home), ['gpt-x', 'gemini-x'], 'a model shown again by hand stays shown');
+
+  setCursor(home, slugs, { autoPercentUsed: 30 * 24 * 60, apiPercentUsed: 30 * 24 * 60 });
+  await run(home);
+  assert.deepEqual(cursorHidden(home), [], 'a plan with an allowance for other models shows them');
+});
+
+test('Cursor: an unclear plan changes nothing', async () => {
+  const home = setup();
+  for (const windows of [{}, { totalPercentUsed: week }, { autoPercentUsed: 30 * 24 * 60 }]) {
+    setCursor(home, ['grok-4.7', 'claude-x'], windows);
+    assert.match((await run(home)).out, /cursor=plan-unknown/);
+  }
+  fs.rmSync(path.join(home, '.t3', 'caches', 'cursor.json'));
+  assert.match((await run(home)).out, /cursor=no-model-cache/);
+  assert.deepEqual(cursorHidden(home), []);
 });
