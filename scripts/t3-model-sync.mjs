@@ -17,10 +17,16 @@
 // (zai-glm-latest is named zai-glm-5-3): new aliases are not added, and listed ones are hidden
 // with "disabled": true. The models of a provider the hub stopped listing are hidden the same
 // way after 2 runs, and shown again when it is back. An entry someone re-enables stays shown.
+// A model the hub lists by its bare ID gets a readable name (mistral-5-flash: Mistral 5 Flash).
 // The script removes only entries it added and nobody edited, after 2 runs without them,
 // backs a file up once before its first write, and writes atomically. A change counts as done
 // once T3 lists the added models (and no removed ones) after a reload; an unconfirmed reload is
 // retried on the next 2 runs, then given up with a log entry.
+//
+// Cursor instances (T3's "Grok Build") don't use the hub. While the plan's only allowance is the
+// weekly pool for Auto, Grok and Composer, the script hides every other model in T3's picker,
+// because those are paid from prepaid credit. It shows them again once the plan has an allowance
+// for other models. A model someone shows again in T3 stays shown.
 //
 // Options:
 //   --codex-config <path>  Codex config.toml holding the hub provider and its access key
@@ -263,13 +269,13 @@ function revoke(sessionId) {
 }
 
 // Opens one T3 session for all refreshes in this run and revokes it afterwards.
-async function withT3(fn) {
+async function withT3(scopes, fn) {
   const { origin } = readJson(path.join(t3Data, 'server-runtime.json'), 'T3 runtime file');
   if (!/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(origin)) throw new Fail('expected a local T3 server');
   let token, sessionId, ws;
   try {
     try {
-      const out = t3Cli(['auth', 'session', 'issue', '--ttl', '3m', '--scope', 'orchestration:read',
+      const out = t3Cli(['auth', 'session', 'issue', '--ttl', '3m', ...scopes.flatMap(scope => ['--scope', scope]),
         '--label', 't3-model-sync', '--json']);
       ({ token, sessionId } = JSON.parse(out.slice(out.indexOf('{'))));
     } catch {
@@ -574,6 +580,23 @@ function openCodeName(id, model) {
   return name !== id && name.endsWith(` (${id})`) ? name.slice(0, -(id.length + 3)) : name;
 }
 
+const NAME_WORDS = { cli: 'CLI', deepseek: 'DeepSeek', fim: 'FIM', glm: 'GLM', gpt: 'GPT' };
+
+// A name that is only a model ID, written like the hand-written ones: zai-glm-5-3-flash is
+// GLM-5.3 Flash, codestral-2508 is Codestral 25.08. Any other name is returned as it is.
+function readableName(name) {
+  if (!/^[a-z0-9][a-z0-9._/-]*$/.test(name)) return name;
+  return name.slice(name.lastIndexOf('/') + 1)
+    .replace(/^zai-(?=.)/, '')
+    .replace(/(?<=(?:^|-)v?\d{1,2})-(?=\d{1,2}(?:-|$))/g, '.')
+    .replace(/(?<=-)(2[3-9]|3\d)(0[1-9]|1[0-2])(?=-|$)/g, '$1.$2')
+    .split('-').filter(Boolean)
+    .map(word => NAME_WORDS[word] ?? (word === 'latest' ? '(latest)'
+      : /^\d+b$/.test(word) ? word.toUpperCase() : word[0].toUpperCase() + word.slice(1)))
+    .join(' ')
+    .replace(/^(GLM|GPT) (?=\d)/, '$1-');
+}
+
 // Alias ID -> the ID it is named after. Both carry the same route prefix ("vibe/").
 function openCodeAliases(models) {
   const aliases = new Map();
@@ -587,7 +610,7 @@ function openCodeAliases(models) {
 
 // A local OpenCode model entry in the shape of the hand-written ones.
 function openCodeEntry(id, model) {
-  const entry = { name: openCodeName(id, model) };
+  const entry = { name: readableName(openCodeName(id, model)) };
   const limit = {};
   if (model?.limit?.context > 0) limit.context = model.limit.context;
   if (model?.limit?.output > 0) limit.output = model.limit.output;
@@ -649,6 +672,7 @@ function planOpenCode(id, instance, catalog, hubOrigin, state, due) {
   const gone = new Set(saved.expect?.gone ?? []);
   const added = [];
   const removed = [];
+  const renamed = [];
   const pending = [];
   const seen = [];
   const show = slug => { added.push(slug); want.add(slug); gone.delete(slug); };
@@ -691,7 +715,14 @@ function planOpenCode(id, instance, catalog, hubOrigin, state, due) {
     };
     // Entries the script added stay its own only while they are exactly as it wrote them.
     for (const [slug, own] of Object.entries(owned)) {
-      if (own.provider === key && (!local[own.model] || textDigest(asWritten(own.model)) !== own.digest)) delete owned[slug];
+      if (own.provider !== key) continue;
+      if (!local[own.model] || textDigest(asWritten(own.model)) !== own.digest) { delete owned[slug]; continue; }
+      const name = readableName(local[own.model].name);
+      if (name === local[own.model].name) continue;
+      local[own.model].name = name;
+      own.digest = textDigest(asWritten(own.model));
+      renamed.push(slug);
+      want.add(slug);
     }
     if (!knownBy[key]) {
       knownBy[key] = [...new Set([...Object.keys(local), ...Object.keys(models ?? {})])].sort();
@@ -741,7 +772,7 @@ function planOpenCode(id, instance, catalog, hubOrigin, state, due) {
     knownBy[key] = [...known].sort();
   }
   if (!seen.length && !baselined.length) { parts.push(`${id}=no-hub-provider`); return; }
-  const change = changeLabel(added, removed);
+  const change = [changeLabel(added, removed), ...renamed.map(slug => '~' + slug)].filter(Boolean).join(',');
   if (dryRun) {
     const what = [baselined.length && `would-baseline(${baselined.join(' ')})`, change && `would-write(${change})`];
     parts.push(`${id}=${what.filter(Boolean).join(',') || `unchanged(${seen.join(' ')})`}`);
@@ -961,6 +992,50 @@ async function syncVibe(instances, access, state, due) {
   }
 }
 
+// ---------- Cursor ----------
+
+// The models T3 counts against Cursor's own allowance ("Cursor Models").
+const CURSOR_INCLUDED = /^(auto|default|grok|composer)/;
+const CURSOR_WEEKLY_MINS = 8 * 24 * 60;
+
+// Reads the plan's allowances and models from T3's cache of the provider, so a run with nothing
+// to change opens no T3 session. Current plans have one weekly allowance; legacy plans have
+// monthly ones and one for other models too. Anything unclear changes nothing.
+function syncCursor(settings, instances, state, due) {
+  for (const [id, instance] of Object.entries(instances)) {
+    if (instance?.driver !== 'cursor' || instance.enabled === false) continue;
+    let cache;
+    try { cache = readJson(path.join(path.dirname(t3Data), 'caches', `${id}.json`), 'T3 model cache'); }
+    catch { parts.push(`${id}=no-model-cache`); continue; }
+    const allowance = name => (cache.usageLimits?.windows ?? []).find(w => w?.id === name);
+    const other = allowance('apiPercentUsed');
+    if (!other && !(allowance('autoPercentUsed')?.windowDurationMins <= CURSOR_WEEKLY_MINS)) {
+      parts.push(`${id}=plan-unknown`);
+      continue;
+    }
+    const ours = new Set(state[id]?.hidden);
+    const hidden = new Set(settings.providerModelPreferences?.[id]?.hiddenModels);
+    const hide = other ? [] : (cache.models ?? [])
+      .filter(m => typeof m?.slug === 'string' && !m.isCustom && !CURSOR_INCLUDED.test(m.slug))
+      .map(m => m.slug).filter(slug => !ours.has(slug) && !hidden.has(slug));
+    const show = other ? [...ours].filter(slug => hidden.has(slug)) : [];
+    if (!hide.length && !show.length) { parts.push(`${id}=unchanged(${ours.size} hidden)`); continue; }
+    due.push({
+      id, change: changeLabel(show, hide),
+      apply: async rpc => {
+        await rpc('server.updateSettings', { patch: { setModelsHidden: [
+          ...hide.map(model => ({ provider: id, model, hidden: true })),
+          ...show.map(model => ({ provider: id, model, hidden: false })),
+        ] } });
+        const reply = await rpc('server.getConfig', {});
+        const now = new Set(reply?.settings?.providerModelPreferences?.[id]?.hiddenModels);
+        if (!hide.every(slug => now.has(slug)) || show.some(slug => now.has(slug))) throw new Fail('refresh-unconfirmed');
+      },
+      commit: () => { state[id] = { hidden: other ? [] : [...ours, ...hide].sort() }; },
+    });
+  }
+}
+
 // ---------- main ----------
 
 const WATCHES = [
@@ -1049,15 +1124,17 @@ async function main() {
       failed = true;
       parts.push(`vibe=error(${describe(err)})`);
     }
+    syncCursor(settings, instances, state, due);
     if (dryRun) {
       for (const { id, change } of due) if (!parts.some(p => p.startsWith(id + '='))) parts.push(`${id}=would-refresh(${change})`);
     } else if (due.length) {
-      await withT3(async rpc => {
-        for (const { id, change, before, expect, commit, fail } of due) {
+      const scopes = ['orchestration:read', ...(due.some(item => item.apply) ? ['settings:write'] : [])];
+      await withT3(scopes, async rpc => {
+        for (const { id, change, before, expect, apply, commit, fail } of due) {
           let restore;
           try {
             restore = before?.();
-            await refreshInstance(rpc, id, expect);
+            await (apply ? apply(rpc) : refreshInstance(rpc, id, expect));
             commit();
             writeState(state);
             parts.push(`${id}=refreshed(${change})`);
