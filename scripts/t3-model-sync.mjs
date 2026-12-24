@@ -11,7 +11,9 @@
 //
 // OpenCode and Mistral Vibe list hub models from their own config files, so the script edits
 // those too: opencode.json of each enabled OpenCode instance (its hub providers matched to the
-// hub's OpenCode catalog by base URL) and config.toml of the T3 instance "vibe". The first run
+// hub's OpenCode catalog by base URL), a separate default ~/.config/opencode/opencode.json when it
+// also points at the hub (file-only, no T3 reload, skipped if --opencode-config is set), and
+// config.toml of the T3 instance "vibe". The first run
 // records the models the hub lists and adds nothing; later runs add each model the hub newly
 // lists. An OpenCode ID the hub names after another ID of the same provider is an alias of it
 // (zai-glm-latest is named zai-glm-5-3): new aliases are not added, and listed ones are hidden
@@ -629,11 +631,14 @@ function openCodeEntry(id, model) {
   return entry;
 }
 
+function defaultOpenCodeConfigDir(env = process.env) {
+  return path.join(env.XDG_CONFIG_HOME || process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode');
+}
+
 function openCodeConfigFile(instance) {
   if (option('--opencode-config')) return realConfig(path.resolve(option('--opencode-config')));
   const env = instanceEnv(instance);
-  const dir = env.OPENCODE_CONFIG_DIR
-    || path.join(env.XDG_CONFIG_HOME || process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode');
+  const dir = env.OPENCODE_CONFIG_DIR || defaultOpenCodeConfigDir(env);
   return realConfig(path.join(dir, 'opencode.json'));
 }
 
@@ -648,11 +653,11 @@ function openCodeOffered(providers) {
   return offered;
 }
 
-// Plans one OpenCode instance. A local provider pointing at the hub is matched to a catalog
+// Plans one OpenCode config. A local provider pointing at the hub is matched to a catalog
 // provider by base URL. Its first sighting records the catalog's models and its own as known.
-function planOpenCode(id, instance, catalog, hubOrigin, state, due) {
-  if (String(instance.config?.serverUrl ?? '').trim()) { parts.push(`${id}=skip(external server)`); return; }
-  const file = openCodeConfigFile(instance);
+function planOpenCode({ id, instance, file: fixedFile, reload = true }, catalog, hubOrigin, state, due) {
+  if (reload && String(instance?.config?.serverUrl ?? '').trim()) { parts.push(`${id}=skip(external server)`); return; }
+  const file = fixedFile ?? openCodeConfigFile(instance);
   if (!fs.existsSync(file)) { parts.push(`${id}=no-config`); return; }
   const text = readConfig(file, 'OpenCode config');
   const { body, join } = splitText(text);
@@ -771,7 +776,10 @@ function planOpenCode(id, instance, catalog, hubOrigin, state, due) {
     hideOnly(new Set([...aliases.keys()].filter(model => isShown(aliases.get(model)))));
     knownBy[key] = [...known].sort();
   }
-  if (!seen.length && !baselined.length) { parts.push(`${id}=no-hub-provider`); return; }
+  if (!seen.length && !baselined.length) {
+    if (reload) parts.push(`${id}=no-hub-provider`);
+    return;
+  }
   const change = [changeLabel(added, removed), ...renamed.map(slug => '~' + slug)].filter(Boolean).join(',');
   if (dryRun) {
     const what = [baselined.length && `would-baseline(${baselined.join(' ')})`, change && `would-write(${change})`];
@@ -779,6 +787,14 @@ function planOpenCode(id, instance, catalog, hubOrigin, state, due) {
     return;
   }
   if (change) writeConfig(file, render());
+  if (!reload) {
+    delete saved.expect;
+    saveTarget(state, id, saved);
+    if (baselined.length) parts.push(`${id}=baseline(${baselined.join(' ')})`);
+    else if (change) parts.push(`${id}=updated(${change})`);
+    else parts.push(pending.length ? `${id}=removal-pending(${pending.join(',')})` : `${id}=unchanged(${seen.join(' ')})`);
+    return;
+  }
   // A new change gets its own CONFIRM_RUNS attempts.
   saved.expect = { runs: change ? 0 : saved.expect?.runs ?? 0, want: [...want], gone: [...gone] };
   const queued = queueReload(id, saved, openCodeOffered(providers), change, due);
@@ -790,22 +806,36 @@ function planOpenCode(id, instance, catalog, hubOrigin, state, due) {
 }
 
 async function syncOpenCode(instances, access, state, due) {
-  const targets = Object.entries(instances).filter(([, i]) => i?.driver === 'opencode' && i.enabled !== false);
+  const targets = Object.entries(instances)
+    .filter(([, i]) => i?.driver === 'opencode' && i.enabled !== false)
+    .map(([id, instance]) => ({ id, instance, reload: true }));
+  if (!option('--opencode-config')) {
+    const seenFiles = new Set(targets.map(({ instance }) => openCodeConfigFile(instance)));
+    const fallback = realConfig(path.join(defaultOpenCodeConfigDir(), 'opencode.json'));
+    const id = 'opencode-default';
+    if (fs.existsSync(fallback) && !seenFiles.has(fallback) && !targets.some(t => t.id === id)) {
+      targets.push({ id, file: fallback, reload: false });
+    }
+  }
   if (!targets.length) { parts.push('opencode=not-enabled'); return; }
   let catalog;
   try {
     catalog = await fetchCatalog(access);
   } catch (err) {
-    for (const [id] of targets) parts.push(`${id}=fetch-failed(${describe(err)})`);
+    for (const { id } of targets) parts.push(`${id}=fetch-failed(${describe(err)})`);
     return;
   }
-  for (const [id, instance] of targets) {
+  const hubOrigin = new URL(access.hub).origin;
+  for (const target of targets) {
     try {
-      planOpenCode(id, instance, catalog, new URL(access.hub).origin, state, due);
+      planOpenCode(target, catalog, hubOrigin, state, due);
     } catch (err) {
       failed = true;
-      parts.push(`${id}=error(${describe(err)})`);
+      parts.push(`${target.id}=error(${describe(err)})`);
     }
+  }
+  if (!targets.some(t => t.reload) && !parts.some(p => p.startsWith('opencode-default='))) {
+    parts.push('opencode=not-enabled');
   }
 }
 
