@@ -54,8 +54,9 @@ type OpenAICompatExecutor struct {
 	cfg      *config.Config
 }
 
-// isMistralBaseURL selects the upstreams that reject echoed reasoning fields.
-// Tests replace it to point a local server at the Mistral request path.
+// isMistralBaseURL selects Mistral upstreams for request and response
+// compatibility normalization. Tests replace it to point a local server at
+// the Mistral path.
 var isMistralBaseURL = helps.IsMistralBaseURL
 
 // NewOpenAICompatExecutor creates an executor bound to a provider key (e.g., "openrouter").
@@ -185,8 +186,10 @@ func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth 
 		_ = doc.Delete("stream")
 		sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLDoc(ctx, "openai compat executor", doc, true, resolveResponsesSignatureTargetModel(baseModel, req, opts), baseURL)
 	}
-	if opts.Alt != "responses/compact" && isMistralBaseURL(baseURL) {
+	mistral := isMistralBaseURL(baseURL)
+	if opts.Alt != "responses/compact" && mistral {
 		helps.StripMistralEchoedReasoningDoc(doc)
+		helps.DeduplicateMistralToolCallIDsDoc(doc)
 	}
 	url := strings.TrimSuffix(baseURL, "/") + endpoint
 	helps.ApplyPayloadConfigWithRequestDoc(e.cfg, baseModel, to.String(), from.String(), "", doc, originalTranslated, requestedModel, requestPath, opts.Headers)
@@ -257,6 +260,9 @@ func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth 
 	// Ensure we at least record the request even if upstream doesn't return usage
 	// Translate response back to source format when needed
 	body = helps.NormalizeOpenAIContentParts(body)
+	if mistral {
+		body = helps.NormalizeMistralToolCallIDs(body)
+	}
 	var param any
 	out := sdktranslator.TranslateNonStream(ctx, to, responseFormat, req.Model, helps.ApplyPatchOriginalRequest(req, opts), translated, body, &param)
 	if helps.ApplyPatchTranslationError(param) != nil || len(out) == 0 {
@@ -434,8 +440,10 @@ func (e *OpenAICompatExecutor) executeStreamWithCredentials(ctx context.Context,
 	// are captured even when the upstream is an OpenAI-compatible provider.
 	helps.SetBoolIfDifferentDoc(doc, "stream_options.include_usage", true)
 
-	if isMistralBaseURL(baseURL) {
+	mistral := isMistralBaseURL(baseURL)
+	if mistral {
 		helps.StripMistralEchoedReasoningDoc(doc)
+		helps.DeduplicateMistralToolCallIDsDoc(doc)
 	}
 	url := strings.TrimSuffix(baseURL, "/") + "/chat/completions"
 	helps.ApplyPayloadConfigWithRequestDoc(e.cfg, baseModel, to.String(), from.String(), "", doc, originalTranslated, requestedModel, requestPath, opts.Headers)
@@ -587,6 +595,9 @@ func (e *OpenAICompatExecutor) executeStreamWithCredentials(ctx context.Context,
 					sawFinishReason = true
 				}
 				dataPayload = helps.NormalizeOpenAIContentParts(dataPayload)
+				if mistral {
+					dataPayload = helps.NormalizeMistralToolCallIDs(dataPayload)
+				}
 			}
 
 			// Observe complete upstream frames before translation or downstream backpressure.
