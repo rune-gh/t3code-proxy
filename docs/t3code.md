@@ -345,7 +345,9 @@ each model the hub newly lists, reloads the instance and waits until T3 Code lis
   `"disabled": true` if the file already lists it. If the hub stops listing a provider for 2 runs,
   for example because its upstream is disabled, all its models are hidden until it is back. To
   keep a hidden model, remove its `"disabled": true`; the script won't hide it again. The
-  config's default models are never hidden.
+  config's default models are never hidden. When `--opencode-config` is omitted, a separate
+  default `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME/opencode/opencode.json`) that
+  points at the hub is also synced the same way, without reloading T3 Code.
 - **Mistral Vibe.** If the instance `vibe` is enabled and `config.toml` in its `VIBE_HOME`
   (default `~/.vibe`) has a provider pointing at the hub, it compares the `vibe/` models from
   `/provider/mistral-vibe/v1/models` and appends a `[[models]]` block, aliased by the model ID,

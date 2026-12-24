@@ -154,10 +154,11 @@ function setup({ opencode = {}, vibe = '' } = {}) {
   return home;
 }
 
-function run(home) {
+function run(home, extraArgs = []) {
   return new Promise(resolve => {
     const child = spawn(process.execPath, [script, '--codex-config', path.join(home, 'codex.toml'), '--hub', hubUrl,
-      '--state-dir', path.join(home, 'state')], { env: { ...process.env, HOME: home, T3_CLI: path.join(home, 't3') } });
+      '--state-dir', path.join(home, 'state'), ...extraArgs],
+    { env: { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), T3_CLI: path.join(home, 't3') } });
     let out = '';
     child.stdout.on('data', d => { out += d; });
     child.stderr.on('data', d => { out += d; });
@@ -507,4 +508,82 @@ test('Cursor: an unclear plan changes nothing', async () => {
   fs.rmSync(path.join(home, '.t3', 'caches', 'cursor.json'));
   assert.match((await run(home)).out, /cursor=no-model-cache/);
   assert.deepEqual(cursorHidden(home), []);
+});
+
+function writeDefaultOpenCode(home, baseURL, models = {}) {
+  const dir = path.join(home, '.config', 'opencode');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'opencode.json');
+  fs.writeFileSync(file, JSON.stringify({ providers: {
+    hub150: { package: '@ai-sdk/openai-compatible', settings: { baseURL, apiKey: 'k' }, models },
+  } }, null, 2) + '\n');
+  return file;
+}
+
+test('OpenCode: default profile pointing at the hub is synced without reloading T3', async () => {
+  const home = setup();
+  const defFile = writeDefaultOpenCode(home, hubUrl + '/provider/mistral-vibe/v1', {
+    'vibe/a': { name: 'A' },
+    'vibe/alias-a': { name: 'Alias A' },
+  });
+  hub.catalog = { 'vibe/a': catalogModel('vibe/a') };
+  let r = await run(home);
+  assert.match(r.out, /opencode=baseline\(hub150:1\)/);
+  assert.match(r.out, /opencode-default=baseline\(hub150:2\)/);
+  assert.equal(r.code, 0);
+
+  Object.assign(hub.catalog, sameModel('mistral-5-flash', 'vibe/mistral-5-flash'), sameModel('a', 'vibe/a', 'vibe/alias-a'));
+  r = await run(home);
+  assert.match(r.out, /opencode=refreshed\(\+hub150\/vibe\/mistral-5-flash\)/);
+  assert.match(r.out, /opencode-default=updated\(\+hub150\/vibe\/mistral-5-flash,-hub150\/vibe\/alias-a\)/);
+  assert.equal(r.code, 0);
+  const defModels = JSON.parse(fs.readFileSync(defFile, 'utf8')).providers.hub150.models;
+  assert.equal(defModels['vibe/mistral-5-flash'].name, 'Mistral 5 Flash');
+  assert.equal(defModels['vibe/alias-a'].disabled, true);
+  assert.equal(state(home)['opencode-default'].expect, undefined);
+  assert.match((await run(home)).out, /opencode-default=unchanged\(hub150:3\)/);
+});
+
+test('OpenCode: default profile is skipped when it matches T3, uses another host, or --opencode-config is set', async () => {
+  // Same file via symlink.
+  const homeSame = setup();
+  const defDir = path.join(homeSame, '.config', 'opencode');
+  fs.mkdirSync(defDir, { recursive: true });
+  fs.symlinkSync(path.join(homeSame, 'oc', 'opencode.json'), path.join(defDir, 'opencode.json'));
+  hub.catalog = { 'vibe/a': catalogModel('vibe/a') };
+  let r = await run(homeSame);
+  assert.doesNotMatch(r.out, /opencode-default=/);
+
+  // Separate file pointing elsewhere.
+  const homeOther = setup();
+  const otherFile = writeDefaultOpenCode(homeOther, 'https://unrelated.example/v1', { 'vibe/a': { name: 'A' } });
+  const before = fs.readFileSync(otherFile, 'utf8');
+  r = await run(homeOther);
+  assert.doesNotMatch(r.out, /opencode-default=/);
+  assert.equal(fs.readFileSync(otherFile, 'utf8'), before);
+  assert.equal(state(homeOther)['opencode-default'], undefined);
+
+  // Explicit --opencode-config stays isolated.
+  const homeOpt = setup();
+  writeDefaultOpenCode(homeOpt, hubUrl + '/provider/mistral-vibe/v1', { 'vibe/a': { name: 'A' } });
+  r = await run(homeOpt, ['--opencode-config', path.join(homeOpt, 'oc', 'opencode.json')]);
+  assert.doesNotMatch(r.out, /opencode-default=/);
+  assert.equal(state(homeOpt)['opencode-default'], undefined);
+});
+
+test('OpenCode: default profile syncs even when no T3 OpenCode instance is enabled', async () => {
+  const home = setup();
+  const settings = readSettings(home);
+  settings.providerInstances.opencode.enabled = false;
+  writeSettings(home, settings);
+  const defFile = writeDefaultOpenCode(home, hubUrl + '/provider/mistral-vibe/v1', { 'vibe/a': { name: 'A' } });
+  hub.catalog = { 'vibe/a': catalogModel('vibe/a') };
+  let r = await run(home);
+  assert.match(r.out, /opencode-default=baseline\(hub150:1\)/);
+  assert.doesNotMatch(r.out, /opencode=not-enabled/);
+  hub.catalog['vibe/b'] = catalogModel('vibe/b');
+  r = await run(home);
+  assert.match(r.out, /opencode-default=updated\(\+hub150\/vibe\/b\)/);
+  assert.ok(JSON.parse(fs.readFileSync(defFile, 'utf8')).providers.hub150.models['vibe/b']);
+  assert.deepEqual(t3.lists, {});
 });
