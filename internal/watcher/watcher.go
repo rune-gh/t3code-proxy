@@ -54,7 +54,8 @@ type Watcher struct {
 	lastAuthHashes             map[string]string
 	lastAuthContents           map[string]*coreauth.Auth
 	fileAuthsByPath            map[string]map[string]*coreauth.Auth
-	lastRemoveTimes            map[string]time.Time
+	removalQueue               []pendingRemoval     // In deadline order; used by the event loop only.
+	pendingRemovals            map[string]time.Time // Deadline per path, so scans can leave those files alone; guarded by clientsMutex.
 	lastConfigHash             string
 	authQueue                  chan<- AuthUpdate
 	currentAuths               map[string]*coreauth.Auth
@@ -118,12 +119,12 @@ func (u *AuthUpdate) SetRevision(rev uint64) {
 }
 
 const (
-	// replaceCheckDelay is a short delay to allow atomic replace (rename) to settle
-	// before deciding whether a Remove event indicates a real deletion.
-	replaceCheckDelay        = 50 * time.Millisecond
-	configReloadDebounce     = 150 * time.Millisecond
-	authRemoveDebounceWindow = 1 * time.Second
-	serverUpdateDebounce     = 1 * time.Second
+	// removalGrace is how long a removed auth file may take to come back before its
+	// account is dropped. Editors and atomic replaces remove the old file first, and
+	// on macOS or under disk pressure the new one can take a moment to show up.
+	removalGrace         = 125 * time.Millisecond
+	configReloadDebounce = 150 * time.Millisecond
+	serverUpdateDebounce = 1 * time.Second
 )
 
 // NewWatcher creates a new file watcher instance

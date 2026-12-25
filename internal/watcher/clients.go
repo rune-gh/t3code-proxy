@@ -176,6 +176,16 @@ func (w *Watcher) reloadClients(rescanAuth bool, affectedOAuthProviders []string
 				markDirMemberIncomplete(trackedPath)
 			}
 		}
+		// A removed file that may still come back is not gone yet either.
+		for pendingPath := range w.pendingRemovals {
+			if !w.isPathInCurrentAuthDirLocked(pendingPath) {
+				continue
+			}
+			if incompleteRescanPaths == nil {
+				incompleteRescanPaths = make(map[string]struct{})
+			}
+			incompleteRescanPaths[pendingPath] = struct{}{}
+		}
 		for normalizedPath := range incompleteRescanPaths {
 			if _, ok := w.lastAuthHashes[normalizedPath]; ok {
 				newAuthHashes[normalizedPath] = ""
