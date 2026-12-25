@@ -10,14 +10,28 @@ permissions:
 env:
   IMAGE: ghcr.io/${{ github.repository }}
 
+# Tests, archives and images build at the same time. Only `publish` and `image` create a release or
+# an image tag, and both wait until everything else has passed.
 jobs:
-  binaries:
-    name: binaries
+  test:
+    name: test
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: test
+        run: go test ./...
+
+  archives:
+    name: archive ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        goos: [linux, darwin, windows]
+        goarch: [amd64, arm64]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -27,14 +41,40 @@ jobs:
           go-version-file: go.mod
           cache: true
       - uses: oven-sh/setup-bun@v2
-      - name: test
-        run: go test ./...
-      - name: build archives
-        run: make release
-      - name: check version matches tag
+      - name: build archive
+        run: make release TARGETS="${{ matrix.goos }}/${{ matrix.goarch }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    name: publish
+    needs: [test, archives, image-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+      - name: check archives and write checksums
+        working-directory: dist
         run: |
           version="${GITHUB_REF_NAME#v}"
-          ls "dist/t3code-proxy_${version}_linux_amd64.tar.gz"
+          for target in linux_amd64.tar.gz linux_arm64.tar.gz darwin_amd64.tar.gz darwin_arm64.tar.gz windows_amd64.zip windows_arm64.zip; do
+            ls "t3code-proxy_${version}_${target}"
+          done
+          sha256sum t3code-proxy_"${version}"_* | sort -k2 | tee checksums.txt
       - name: attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
@@ -44,6 +84,7 @@ jobs:
       - name: publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           prerelease=""
           case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
@@ -51,14 +92,21 @@ jobs:
             --title "$GITHUB_REF_NAME" --generate-notes --verify-tag $prerelease \
             dist/*.tar.gz dist/*.zip dist/checksums.txt
 
-  image:
-    name: container image
-    runs-on: ubuntu-latest
+  # Each architecture builds on its own hardware. CGO under QEMU emulation is many times slower.
+  # The images are pushed by digest only; `image` below gives them their tags.
+  image-build:
+    name: image ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -71,7 +119,61 @@ jobs:
             echo "commit=$(git rev-parse --short=8 HEAD)"
             echo "date=$(git log -1 --format=%cI HEAD)"
           } >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: image labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          # The version label comes from the first tag, so these match the `image` job.
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - name: build and push by digest
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.build.outputs.version }}
+            COMMIT=${{ steps.build.outputs.commit }}
+            BUILD_DATE=${{ steps.build.outputs.date }}
+      - name: save digest
+        run: |
+          mkdir -p digests
+          echo "${{ steps.push.outputs.digest }}" > "digests/${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  image:
+    name: container image
+    needs: [test, archives, image-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -86,21 +188,17 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-      - name: build and push
+      - name: tag both architectures as one image
         id: push
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          provenance: mode=max
-          sbom: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            VERSION=${{ steps.build.outputs.version }}
-            COMMIT=${{ steps.build.outputs.commit }}
-            BUILD_DATE=${{ steps.build.outputs.date }}
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set --
+          for tag in $TAGS; do set -- "$@" -t "$tag"; done
+          docker buildx imagetools create "$@" \
+            "$IMAGE@$(cat digests/amd64)" "$IMAGE@$(cat digests/arm64)"
+          first="${TAGS%%$'\n'*}"
+          echo "digest=$(docker buildx imagetools inspect "$first" --format '{{.Manifest.Digest}}')" >> "$GITHUB_OUTPUT"
       - name: attest image provenance
         uses: actions/attest-build-provenance@v2
         with:
