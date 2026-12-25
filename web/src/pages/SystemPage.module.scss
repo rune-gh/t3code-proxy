@@ -37,20 +37,6 @@
   }
 }
 
-.factError {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  color: var(--destructive-foreground);
-
-  // Keeps the row at its normal height.
-  button {
-    margin-block: -4px;
-  }
-}
-
 .link {
   display: inline-flex;
   align-items: center;

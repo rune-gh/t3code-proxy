@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useHubReturn } from '@/hooks/useHubReturn';
 import { apiClient, authFilesApi } from '@/services/api';
 import type { AuthFileItem, OAuthModelAliasEntry } from '@/types';
 import { getErrorMessage } from '@/utils/helpers';
@@ -79,11 +78,6 @@ export function useModelRulesData(kind: ModelRulesKind): ModelRulesData {
     };
   }, [reload]);
 
-  // Drafts reset with each reload; there are none while the page shows its error.
-  useHubReturn(() => {
-    if (status === 'error') void reload();
-  });
-
   return { status, errorMessage, files, excluded, modelAlias, revision, reload };
 }
 
@@ -153,12 +147,6 @@ export function useProviderModelCatalog(providers: readonly string[], enabled = 
     requestedRef.current.delete(normalizeProviderKey(provider));
     setRetryTick((value) => value + 1);
   }, []);
-
-  useHubReturn(() => {
-    Object.entries(catalog).forEach(([provider, { state }]) => {
-      if (state === 'error') retry(provider);
-    });
-  });
 
   return { catalog, retry };
 }

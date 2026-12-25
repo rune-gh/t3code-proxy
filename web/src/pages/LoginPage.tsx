@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
+import { hubLink } from '@/services/api/hubLink';
 import { useAuthStore } from '@/stores';
 import {
   getLoginTransitionTimings,
   useLoginTransitionStore,
 } from '@/stores/useLoginTransitionStore';
-import { useHubReturn } from '@/hooks/useHubReturn';
 import { prefersReducedMotion } from '@/hooks/motion';
 import { detectApiBaseFromLocation, normalizeApiBase } from '@/utils/connection';
 import { BRAND_FOX_URI, BRAND_NAME } from '@/assets/brandLogo';
@@ -187,12 +187,13 @@ export function LoginPage() {
   ]);
 
   // The saved sign-in failed because the hub was away. Edited fields wait for the user.
-  useHubReturn(() => {
+  const signInAgain = useEffectEvent(() => {
     const saved = useAuthStore.getState();
     const untouched =
       managementKey === saved.managementKey && normalizeApiBase(apiBase) === saved.apiBase;
     if (!autoLoading && untouched && saved.hasRestorableSession()) void handleSubmit();
   });
+  useEffect(() => hubLink.onReturn(() => signInAgain()), []);
 
   if (isAuthenticated && !autoLoading && !autoLoginSuccess && phase === 'idle') {
     return <Navigate to={redirectTarget} replace />;

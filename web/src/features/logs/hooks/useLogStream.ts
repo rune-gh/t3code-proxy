@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useHubReturn } from '@/hooks/useHubReturn';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useAuthStore, useConfigStore, useNotificationStore } from '@/stores';
 import { logsApi } from '@/services/api/logs';
@@ -155,10 +154,6 @@ export function useLogStream({ active, isFollowing, onFollow }: LogStreamOptions
       }
     }
   }
-
-  useHubReturn(() => {
-    if (error) void loadLogs(false);
-  });
 
   const clearLogs = async () => {
     if (cpaNeedsFileLogging) {

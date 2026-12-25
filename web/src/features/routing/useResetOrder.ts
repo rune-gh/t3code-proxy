@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useHubReturn } from '@/hooks/useHubReturn';
 import { readAccountOrder } from '@/services/api/accountOrder';
 import { quotaHistoryApi } from '@/services/api/quotaHistory';
 import { getErrorMessage } from '@/utils/helpers';
@@ -48,10 +47,6 @@ export function useResetOrder(enabled: boolean): { data: ResetOrderData; reload:
       requestRef.current += 1;
     };
   }, [enabled, load]);
-
-  useHubReturn(() => {
-    if (enabled && data.status === 'error') void load();
-  });
 
   return { data, reload: () => void load() };
 }

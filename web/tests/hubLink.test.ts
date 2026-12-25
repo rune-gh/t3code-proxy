@@ -1,6 +1,6 @@
 /**
- * What a page can rely on when the hub goes away: failed reads get another try once it is back,
- * waiting reads are sent again, writes never are, and nothing hammers a hub that is struggling.
+ * What happens when the hub goes away and comes back: a page that never got an answer is worth
+ * opening again, any other page is not, and nothing hammers a hub that is struggling.
  */
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { AxiosAdapter } from 'axios';
@@ -9,12 +9,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import '../src/i18n/index';
 import { SidebarFooter } from '../src/components/layout/SidebarFooter';
 import { apiClient } from '../src/services/api/client';
-import {
-  createHubLink,
-  hubLink,
-  type HubLinkEnv,
-  type WatchedRequest,
-} from '../src/services/api/hubLink';
+import { createHubLink, hubLink, type HubLinkEnv } from '../src/services/api/hubLink';
 import { useAuthStore } from '../src/stores';
 
 const BASE = 'https://proxy.invalid/gateway/v8/management';
@@ -70,26 +65,14 @@ function simulate({ random = () => 0.5 }: { random?: () => number } = {}) {
   link.connect(BASE);
   const returns: number[] = [];
   link.onReturn(() => returns.push(now));
-  return { link, hub, probes, returns, advance, show, now: () => now, timers };
+  return { link, hub, probes, returns, advance, show, now: () => now };
 }
-
-/** A GET whose answer the test controls; aborting it rejects, as axios does. */
-function controlledRead() {
-  const sent: { watch: WatchedRequest; answer: (value: string) => void }[] = [];
-  const send = (watch: WatchedRequest) =>
-    new Promise<string>((resolve, reject) => {
-      sent.push({ watch, answer: resolve });
-      (watch.signal as AbortSignal).addEventListener('abort', () => reject(new Error('canceled')));
-    });
-  return { sent, send };
-}
-const progress = {} as Parameters<WatchedRequest['onDownloadProgress']>[0];
 
 describe('after a request got no answer', () => {
-  test('failed reads get another try soon after the hub is back, once', async () => {
+  test('the return is announced soon after the hub is back, once', async () => {
     const { link, hub, returns, advance, now } = simulate();
     hub.link = 'refused';
-    link.noAnswer();
+    link.unanswered(true);
     await advance(20_000);
     expect(link.isReachable()).toBe(false);
     expect(returns).toEqual([]);
@@ -99,36 +82,53 @@ describe('after a request got no answer', () => {
     await advance(60_000);
     expect(link.isReachable()).toBe(true);
     expect(returns).toHaveLength(1);
-    expect(returns[0] - back).toBeLessThanOrEqual(1500);
+    expect(returns[0] - back).toBeLessThanOrEqual(1000);
   });
 
-  test('a blip that is over before the first probe still gets a retry', async () => {
-    const { link, returns, advance } = simulate();
-    link.noAnswer();
-    await advance(3000);
-    expect(link.isReachable()).toBe(true);
-    expect(returns).toHaveLength(1);
+  test('a silent link is noticed as soon as the probe under way has timed out', async () => {
+    const { link, hub, returns, advance, now } = simulate();
+    hub.link = 'silent';
+    link.unanswered(true);
+    await advance(20_000);
+    hub.link = 'up';
+    const back = now();
+    await advance(10_000);
+    expect(returns[0] - back).toBeLessThanOrEqual(PROBE_TIMEOUT_MS + 1000);
   });
 
   test('the probe goes to /healthz beside the API, also behind a path prefix', async () => {
     const { link, probes, advance } = simulate();
-    link.noAnswer();
+    link.unanswered(true);
     await advance(2000);
-    expect(probes[0].url).toBe('https://proxy.invalid/gateway/healthz');
+    expect(probes.map((probe) => probe.url)).toEqual(['https://proxy.invalid/gateway/healthz']);
   });
 
   test('a hub that answers probes but keeps failing reads is retried ever more slowly', async () => {
     const { link, returns, advance, now } = simulate();
-    link.onReturn(() => link.noAnswer());
+    link.onReturn(() => link.unanswered(true));
     const start = now();
-    link.noAnswer();
+    link.unanswered(true);
     await advance(10 * 60_000);
-    // Quick at first, then about twice a minute instead of once a second.
-    expect(returns[0] - start).toBeLessThan(3000);
-    expect(returns.length).toBeLessThan(30);
     const gaps = returns.slice(1).map((at, index) => at - returns[index]);
-    expect(gaps.at(-1)).toBeGreaterThanOrEqual(30_000);
-    expect(link.isReachable()).toBe(true);
+    expect(returns[0] - start).toBeLessThanOrEqual(1000);
+    expect(gaps.slice(0, 5)).toEqual([...gaps.slice(0, 5)].sort((a, b) => a - b));
+    // It never settles into a loop faster than this, and never gives up either.
+    expect(Math.min(...gaps.slice(4))).toBeGreaterThanOrEqual(10_000);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(11_000);
+  });
+
+  test('a hub that keeps going away is not met by a page load every time it blinks', async () => {
+    const { link, hub, returns, advance } = simulate();
+    for (let blink = 0; blink < 100; blink += 1) {
+      hub.link = 'refused';
+      link.unanswered(true);
+      await advance(1500);
+      hub.link = 'up';
+      await advance(1500);
+    }
+    // 100 blinks in five minutes.
+    expect(returns.length).toBeGreaterThan(0);
+    expect(returns.length).toBeLessThan(40);
   });
 
   test('tabs that lost the hub together do not come back together', async () => {
@@ -137,7 +137,7 @@ describe('after a request got no answer', () => {
     const tabs = Array.from({ length: 40 }, () => simulate({ random }));
     for (const tab of tabs) {
       tab.hub.link = 'refused';
-      tab.link.noAnswer();
+      tab.link.unanswered(true);
       await tab.advance(10_000);
       tab.hub.link = 'up';
       await tab.advance(10_000);
@@ -156,7 +156,7 @@ describe('after a request got no answer', () => {
     const { link, hub, probes, returns, advance, show } = simulate();
     hub.hidden = true;
     hub.link = 'refused';
-    link.noAnswer();
+    link.unanswered(true);
     await advance(30 * 60_000);
     expect(probes).toEqual([]);
 
@@ -166,104 +166,56 @@ describe('after a request got no answer', () => {
     expect(returns).toHaveLength(1);
   });
 
-  test('any answer from the hub ends the outage without waiting for a probe', async () => {
-    const { link, hub, returns, advance } = simulate();
-    hub.link = 'silent';
-    link.noAnswer();
-    await advance(5000);
-    expect(link.isReachable()).toBe(false);
-    link.heard();
-    expect(link.isReachable()).toBe(true);
-    expect(returns).toHaveLength(1);
-  });
-});
-
-describe('a read that is still waiting', () => {
-  test('is sent again when the link was dead and works again', async () => {
-    const { link, hub, advance, now } = simulate();
-    hub.link = 'silent';
-    const { sent, send } = controlledRead();
-    const result = link.read(send);
-    await advance(9000);
-    expect(link.isReachable()).toBe(false);
-    expect(sent).toHaveLength(1);
-
-    hub.link = 'up';
-    const back = now();
-    while (sent.length < 2 && now() - back < 10_000) await advance(100);
-    expect(now() - back).toBeLessThanOrEqual(4600);
-    sent[1].answer('fresh');
-    expect(await result).toBe('fresh');
-  });
-
-  test('is left alone however slow it is while the hub answers probes', async () => {
-    const { link, returns, advance, timers } = simulate();
-    const { sent, send } = controlledRead();
-    const result = link.read(send);
-    await advance(29_000);
-    expect(sent).toHaveLength(1);
-    expect(returns).toEqual([]);
-    sent[0].answer('slow');
-    expect(await result).toBe('slow');
-    await advance(5000);
-    expect(timers.size).toBe(0);
-  });
-
-  test('is left alone while its own bytes keep arriving on a link too slow for probes', async () => {
-    const { link, hub, advance } = simulate();
-    hub.link = 'silent';
-    const { sent, send } = controlledRead();
-    const result = link.read(send);
-    for (let i = 0; i < 20; i += 1) {
-      await advance(1000);
-      sent[0].watch.onDownloadProgress(progress);
-    }
-    expect(link.isReachable()).toBe(true);
-    hub.link = 'up';
-    await advance(5000);
-    expect(sent).toHaveLength(1);
-    sent[0].answer('big');
-    expect(await result).toBe('big');
-  });
-
-  test('is left alone when its own bytes arrive again after an outage', async () => {
-    const { link, hub, advance } = simulate();
-    hub.link = 'silent';
-    const { sent, send } = controlledRead();
-    const result = link.read(send);
-    await advance(9000);
-    expect(link.isReachable()).toBe(false);
-    hub.link = 'up';
-    sent[0].watch.onDownloadProgress(progress);
-    expect(link.isReachable()).toBe(true);
-    await advance(10_000);
-    expect(sent).toHaveLength(1);
-    sent[0].answer('resumed');
-    expect(await result).toBe('resumed');
-  });
-
-  test('is not moved to another hub when the connection changes during the outage', async () => {
+  test('a changed connection or sign-out ends it', async () => {
     const { link, hub, probes, returns, advance } = simulate();
     hub.link = 'silent';
-    const { sent, send } = controlledRead();
-    void link.read(send).catch(() => {});
-    link.noAnswer();
-    await advance(9000);
+    link.unanswered(true);
+    await advance(5000);
     expect(link.isReachable()).toBe(false);
 
     link.connect('https://other.invalid/v8/management');
     expect(link.isReachable()).toBe(true);
+    expect(link.pageHasNothing()).toBe(false);
     hub.link = 'up';
     await advance(10_000);
-    expect(sent).toHaveLength(1);
     expect(returns).toEqual([]);
 
     // Signed out: nothing is left to probe.
     link.connect('');
     probes.length = 0;
-    link.noAnswer();
+    link.unanswered(true);
     await advance(60_000);
     expect(probes).toEqual([]);
+  });
+});
+
+describe('a page is worth opening again', () => {
+  test('only when it asked for something and nothing was answered', () => {
+    const { link } = simulate();
+    link.pageOpened();
+    expect(link.pageHasNothing()).toBe(false);
+    link.unanswered(true);
+    expect(link.pageHasNothing()).toBe(true);
+  });
+
+  test('not when any request was answered, before or after the failure', () => {
+    const { link } = simulate();
+    link.pageOpened();
+    link.answered();
+    link.unanswered(true);
+    expect(link.pageHasNothing()).toBe(false);
+
+    link.pageOpened();
+    link.unanswered(true);
+    link.answered();
+    expect(link.pageHasNothing()).toBe(false);
+  });
+
+  test('not because a write failed', () => {
+    const { link } = simulate();
+    link.pageOpened();
+    link.unanswered(false);
+    expect(link.pageHasNothing()).toBe(false);
   });
 });
 
@@ -275,11 +227,10 @@ describe('the panel client', () => {
   });
   const connect = () => {
     apiClient.setConfig({ apiBase: 'https://proxy.invalid', managementKey: 'fixture-only' });
-    const noAnswer = spyOn(hubLink, 'noAnswer').mockImplementation(() => {});
-    const heard = spyOn(hubLink, 'heard').mockImplementation(() => {});
-    const read = spyOn(hubLink, 'read');
-    spies.push(noAnswer, heard, read);
-    return { noAnswer, heard, read };
+    const unanswered = spyOn(hubLink, 'unanswered').mockImplementation(() => {});
+    const answered = spyOn(hubLink, 'answered').mockImplementation(() => {});
+    spies.push(unanswered, answered);
+    return { unanswered, answered };
   };
   const failing =
     (
@@ -291,17 +242,17 @@ describe('the panel client', () => {
     };
 
   test('tells an outage from an error the hub answered with', async () => {
-    const { noAnswer, heard } = connect();
+    const { unanswered, answered } = connect();
     const outages = [
       failing(),
       failing(undefined, 'ECONNABORTED'),
       ...[502, 503, 504].map((status) => failing({ status, headers: {} })),
     ];
     for (const adapter of outages) await apiClient.get('/config', { adapter }).catch(() => {});
-    expect(noAnswer).toHaveBeenCalledTimes(outages.length);
-    expect(heard).not.toHaveBeenCalled();
+    expect(unanswered.mock.calls).toEqual(outages.map(() => [true]));
+    expect(answered).not.toHaveBeenCalled();
 
-    noAnswer.mockClear();
+    unanswered.mockClear();
     const answers = [
       failing({ status: 500 }),
       failing({ status: 404 }),
@@ -309,36 +260,22 @@ describe('the panel client', () => {
       failing({ status: 502, headers: { 'x-cpa-version': 'v8.0.3' } }),
     ];
     for (const adapter of answers) await apiClient.get('/config', { adapter }).catch(() => {});
-    expect(noAnswer).not.toHaveBeenCalled();
-    expect(heard).toHaveBeenCalledTimes(answers.length);
+    expect(unanswered).not.toHaveBeenCalled();
+    expect(answered).toHaveBeenCalledTimes(answers.length);
   });
 
-  test('never sends a write, or a request its caller manages, a second time', async () => {
-    const { read } = connect();
-    const adapter: AxiosAdapter = async (config) => ({
-      data: {},
-      status: 200,
-      statusText: 'OK',
-      config,
-      headers: {},
-    });
-    await apiClient.post('/a', {}, { adapter });
-    await apiClient.put('/a', {}, { adapter });
-    await apiClient.patch('/a', {}, { adapter });
-    await apiClient.delete('/a', { adapter });
-    await apiClient.get('/oauth/auth-url', { adapter, signal: new AbortController().signal });
-    expect(read).not.toHaveBeenCalled();
-    await apiClient.get('/a', { adapter });
-    await apiClient.getRaw('/a', { adapter });
-    expect(read).toHaveBeenCalledTimes(2);
+  test('a failed write counts as an outage, not as a page that failed to load', async () => {
+    const { unanswered } = connect();
+    await apiClient.put('/config.yaml', '', { adapter: failing() }).catch(() => {});
+    expect(unanswered.mock.calls).toEqual([[false]]);
   });
 
   test('an answer to an earlier connection says nothing about the new one', async () => {
-    const { noAnswer } = connect();
+    const { unanswered } = connect();
     const stale = apiClient.captureConnection();
     apiClient.setConfig({ apiBase: 'https://other.invalid', managementKey: 'fixture-only' });
     await stale.get('/config', { adapter: failing() }).catch(() => {});
-    expect(noAnswer).not.toHaveBeenCalled();
+    expect(unanswered).not.toHaveBeenCalled();
   });
 });
 

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useHubReturn } from '@/hooks/useHubReturn';
 import { pluginStoreApi } from '@/services/api';
 import { useAuthStore, useConfigStore, useNotificationStore } from '@/stores';
 import { getErrorMessage, isRecord } from '@/utils/helpers';
@@ -123,10 +122,6 @@ export function usePluginStore({ connected, actionBusy, onInstallSettled }: UseP
       if (loadSeq.current === seq) setLoading(false);
     }
   }, [apiBase, connected, managementKey, t]);
-
-  useHubReturn(() => {
-    if (error) void load();
-  });
 
   const installBlocked = !connected || actionBusy || Boolean(installingKey);
 

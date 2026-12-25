@@ -182,7 +182,7 @@ class ApiClient {
           );
         }
 
-        if (this.emitEvents()) hubLink.heard();
+        if (this.emitEvents()) hubLink.answered();
         return response;
       },
       (error) => {
@@ -190,15 +190,6 @@ class ApiClient {
         return Promise.reject(this.handleError(error));
       }
     );
-  }
-
-  /**
-   * Every GET goes through here. One that brings its own signal is managed by its caller, such as
-   * a sign-in that starts a session on the hub, and is never sent twice.
-   */
-  private read<T>(url: string, config?: AxiosRequestConfig): Promise<AxiosResponse<T>> {
-    if (config?.signal) return this.instance.get<T>(url, config);
-    return hubLink.read((watch) => this.instance.get<T>(url, { ...config, ...watch }));
   }
 
   /**
@@ -239,7 +230,7 @@ class ApiClient {
    * GET request
    */
   async get<T = unknown>(url: string, config?: AxiosRequestConfig): Promise<T> {
-    const response = await this.read<T>(url, config);
+    const response = await this.instance.get<T>(url, config);
     return response.data;
   }
 
@@ -279,7 +270,7 @@ class ApiClient {
    * Get the raw response (for downloads, etc.)
    */
   async getRaw(url: string, config?: AxiosRequestConfig): Promise<AxiosResponse> {
-    return this.read(url, config);
+    return this.instance.get(url, config);
   }
 
   /**

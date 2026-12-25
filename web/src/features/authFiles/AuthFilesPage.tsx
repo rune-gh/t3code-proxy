@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { useHubReturn } from '@/hooks/useHubReturn';
 import { useInterval } from '@/hooks/useInterval';
 import { usePageTransitionLayer } from '@/components/common/PageTransitionLayer';
 import { Button, IconButton } from '@/components/ui/Button';
@@ -251,12 +250,6 @@ export function AuthFilesPage() {
     loadModelAlias();
   }, [isCurrentLayer, loadFiles, loadExcluded, loadModelAlias]);
 
-  useHubReturn(() => {
-    if (error) void loadFiles({ background: files.length > 0 });
-    if (excludedError === 'load') void loadExcluded();
-    if (modelAliasError === 'load') void loadModelAlias();
-  });
-
   useInterval(
     () => {
       void loadFiles({ background: true }).catch(() => {});
@@ -428,8 +421,6 @@ export function AuthFilesPage() {
     pagination: recallLayoutFlag('auth-files.pagination', false),
   }));
   const firstLoad = loading && files.length === 0;
-  // A failed first load keeps the same shape, so a later try does not move the page either.
-  const failedFirstLoad = !loading && Boolean(error) && files.length === 0;
   const hasPagination = sorted.length > PAGE_SIZES[0];
   // Rows can be taller than the skeleton's (a second status line), so the
   // skeleton also starts at the table's last height.
@@ -520,7 +511,7 @@ export function AuthFilesPage() {
           </>
         }
         tabs={
-          showTabs || ((firstLoad || failedFirstLoad) && lastLayout.tabs) ? (
+          showTabs || (firstLoad && lastLayout.tabs) ? (
             <Tabs
               ariaLabel={t('auth_files.provider_tabs_label')}
               items={
@@ -608,10 +599,8 @@ export function AuthFilesPage() {
           />
 
           {error && (
-            <div style={failedFirstLoad ? { minHeight: rememberedTableHeight } : undefined}>
-              <div className="error-box" role="alert">
-                {error}
-              </div>
+            <div className="error-box" role="alert">
+              {error}
             </div>
           )}
 
@@ -669,7 +658,7 @@ export function AuthFilesPage() {
             </div>
           ) : null}
 
-          {(firstLoad || failedFirstLoad) && lastLayout.pagination && (
+          {firstLoad && lastLayout.pagination && (
             <div className={styles.pagination} aria-hidden="true">
               <span className={styles.pageInfo}>{'\u00a0'}</span>
               <Skeleton width={220} height={28} />

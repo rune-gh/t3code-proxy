@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Trans, useTranslation } from 'react-i18next';
-import { useHubReturn } from '@/hooks/useHubReturn';
 import { Button, IconButton } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -73,10 +72,6 @@ export function ConnectPage() {
   useEffect(() => {
     if (connected) void loadConfig();
   }, [connected, loadConfig]);
-
-  useHubReturn(() => {
-    if (configError) void loadConfig(true);
-  });
 
   const keys = useMemo(() => config?.apiKeys ?? [], [config?.apiKeys]);
   const keyNames = useMemo(() => readApiKeyNames(apiBase), [apiBase]);

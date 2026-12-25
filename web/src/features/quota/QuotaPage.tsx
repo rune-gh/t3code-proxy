@@ -25,7 +25,6 @@ import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { IconEye, IconEyeOff, IconRefreshCw, IconSearch, IconX } from '@/components/ui/icons';
 import { PageHeader } from '@/components/ui/PageHeader';
-import { useHubReturn } from '@/hooks/useHubReturn';
 import { layoutBreakpoint, useRememberedSize } from '@/hooks/useRememberedSize';
 import { recallLayoutFlag, rememberLayout } from '@/utils/lastLayout';
 import { Section } from '@/components/ui/Section';
@@ -230,10 +229,6 @@ export function QuotaPage() {
       listRequestRef.current += 1;
     };
   }, [loadFiles]);
-
-  useHubReturn(() => {
-    if (error) void loadFiles(files.length > 0);
-  });
 
   // Accounts removed, added or disabled elsewhere show up here on the quota history's schedule.
   useEffect(() => {

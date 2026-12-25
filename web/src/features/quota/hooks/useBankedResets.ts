@@ -5,7 +5,6 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useHubReturn } from '@/hooks/useHubReturn';
 import { apiClient } from '@/services/api';
 import type { BankedResetsByAccount } from '../bankedResets/model';
 import { hasBankedResets, listBankedResets } from '../bankedResets/sources';
@@ -80,12 +79,6 @@ export function useBankedResets(entries: readonly QuotaFileEntry[], active: bool
     (entry?: QuotaFileEntry) => load(entry ? [entry] : readable(entriesRef.current)),
     [load]
   );
-
-  useHubReturn(() => {
-    void load(
-      readable(entries).filter(({ file }) => byAccount[historyAuthIndex(file)]?.status === 'error')
-    );
-  });
 
   return { byAccount, refresh };
 }

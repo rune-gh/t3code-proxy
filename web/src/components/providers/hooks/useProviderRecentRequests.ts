@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useHubReturn } from '@/hooks/useHubReturn';
 import { useInterval } from '@/hooks/useInterval';
 import { apiKeyUsageApi } from '@/services/api';
 import { useAuthStore } from '@/stores';
@@ -177,10 +176,6 @@ export function useProviderRecentRequests(options: UseProviderRecentRequestsOpti
     },
     enabled ? PROVIDER_RECENT_REQUESTS_STALE_TIME_MS : null
   );
-
-  useHubReturn(() => {
-    if (cache.cachedAt === 0) void loadRecentRequests();
-  });
 
   const usageByProvider =
     usageState.cache === cache ? usageState.value : cache.cachedUsageByProvider;

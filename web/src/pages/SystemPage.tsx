@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useHubReturn } from '@/hooks/useHubReturn';
-import { useConnectionStatus } from '@/hooks/useConnectionStatus';
 import { useTranslation } from 'react-i18next';
 import { parse as parseYaml } from 'yaml';
 import { Badge } from '@/components/ui/Badge';
@@ -11,6 +9,7 @@ import { Input } from '@/components/ui/Input';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Section } from '@/components/ui/Section';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { useConnectionStatus } from '@/hooks/useConnectionStatus';
 import { useRememberedSize } from '@/hooks/useRememberedSize';
 import {
   Table,
@@ -129,11 +128,6 @@ export function SystemPage() {
     }
   };
 
-  useHubReturn(() => {
-    if (!facts && !factsLoading) void loadFacts();
-    if (modelsError) void fetchModels();
-  });
-
   const handleCatalogRefresh = async () => {
     if (syncingCatalog || modelsLoading || !connected) return;
     const requestId = ++catalogRequestId.current;
@@ -216,19 +210,7 @@ export function SystemPage() {
     {
       key: 'commit',
       label: t('system_info.fact_commit'),
-      // In the row it belongs to, so the page keeps its shape when the error comes and goes.
-      value: factsLoading ? (
-        <Skeleton width={96} height={14} />
-      ) : factsError ? (
-        <span className={styles.factError} role="alert">
-          <span>{t('system_info.facts_error', { message: factsError })}</span>
-          <Button variant="secondary" size="sm" onClick={() => void loadFacts()}>
-            {t('system_info.retry')}
-          </Button>
-        </span>
-      ) : (
-        facts?.commit || unknown
-      ),
+      value: factsLoading ? <Skeleton width={96} height={14} /> : facts?.commit || unknown,
       mono: Boolean(facts?.commit),
     },
     { key: 'build', label: t('system_info.fact_build_date'), value: buildDate },
@@ -259,7 +241,7 @@ export function SystemPage() {
       value: factsLoading ? (
         <Skeleton width={140} height={14} />
       ) : (
-        facts?.authDir || (facts ? t('system_info.fact_auth_dir_default') : unknown)
+        facts?.authDir || t('system_info.fact_auth_dir_default')
       ),
       mono: Boolean(facts?.authDir),
     },
@@ -292,6 +274,14 @@ export function SystemPage() {
       <PageHeader title={t('system_info.title')} description={t('system_info.description')} />
 
       <Section title={t('system_info.about_title')}>
+        {factsError ? (
+          <div className={`error-box ${styles.inlineError}`} role="alert">
+            <span>{t('system_info.facts_error', { message: factsError })}</span>
+            <Button variant="secondary" size="sm" onClick={() => void loadFacts()}>
+              {t('system_info.retry')}
+            </Button>
+          </div>
+        ) : null}
         <dl className={styles.facts}>
           {factRows.map((row) => (
             <div key={row.key} className={styles.fact}>

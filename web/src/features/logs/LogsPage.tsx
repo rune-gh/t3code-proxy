@@ -33,7 +33,6 @@ import {
   IconTrash2,
   IconX,
 } from '@/components/ui/icons';
-import { useHubReturn } from '@/hooks/useHubReturn';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useAuthStore, useConfigStore, useNotificationStore } from '@/stores';
 import { logsApi, responseDataToText, type ErrorLogFile } from '@/services/api/logs';
@@ -156,10 +155,6 @@ export function LogsPage() {
       if (requests.errors.isCurrent(request)) setLoadingErrors(false);
     }
   };
-
-  useHubReturn(() => {
-    if (errorLogsError) void loadErrorLogs();
-  });
 
   const downloadErrorLog = async (name: string) => {
     const session = requests.session.capture();
@@ -715,7 +710,7 @@ export function LogsPage() {
             </div>
           </Modal>
 
-          {error && logBuffer.buffer.length > 0 && (
+          {error && (
             <div className={`error-box ${styles.banner}`} role="alert">
               {error}
             </div>
@@ -740,10 +735,6 @@ export function LogsPage() {
                   <Skeleton key={index} height={14} width={`${90 - ((index * 13) % 40)}%`} />
                 ))}
                 <span className="sr-only">{t('logs.loading')}</span>
-              </div>
-            ) : error && logBuffer.buffer.length === 0 ? (
-              <div className={`error-box ${styles.banner}`} role="alert">
-                {error}
               </div>
             ) : logBuffer.buffer.length > 0 && filteredLines.length > 0 ? (
               <div
