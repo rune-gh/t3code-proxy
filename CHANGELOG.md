@@ -150,8 +150,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Removing many account files no longer blocks the auth directory watcher. It waited about 128 ms for
   each removed file in turn, so an account added right after deleting 500 others took a minute to
-  load. The waits now overlap. An account whose file is deleted, re-created and deleted again within
-  a second no longer stays in the pool, and a file that cannot be read is no longer taken for deleted.
+  load. The waits now overlap, and deleting many accounts in the panel is faster too. An account
+  whose file is deleted, re-created and deleted again within a second no longer stays in the pool,
+  and a file that cannot be read is no longer taken for deleted.
 - Antigravity lists a model Google has released before the model catalog includes it. When an
   account's model list declares a thinking group the catalog lacks, such as `gemini-helium` on
   2026-12-18, the hub lists it as `gemini-helium-xhigh` with its effort levels, using the closest
