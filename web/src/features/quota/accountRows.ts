@@ -30,6 +30,8 @@ export interface WindowReading {
   readAt: number;
   /** Money the window allows (API-key providers with a budget). */
   budget?: QuotaBudget;
+  /** What is left of each budget a combined window adds up; only the account details list them. */
+  parts?: { key: string; label: string; remaining: number; budget: QuotaBudget }[];
   label?: string;
 }
 
@@ -114,10 +116,29 @@ export function readWindow(
       readAt: sample.t,
       ...(window.label ? { label: window.label } : {}),
       ...(window.budget ? { budget: window.budget } : {}),
+      ...(window.parts
+        ? {
+            parts: window.parts.map(({ key: partKey, label, usedPercent, budget }) => ({
+              key: partKey,
+              label,
+              remaining: passed ? 100 : 100 - usedPercent,
+              budget,
+            })),
+          }
+        : {}),
     };
   }
   return null;
 }
+
+/** The budgets behind a combined window (Mistral: API usage, Vibe Code), one line each. */
+export const windowPartLines = (reading: WindowReading | null) =>
+  (reading?.parts ?? []).map(({ key, label, remaining, budget }) => ({
+    key,
+    label,
+    // The combined line above them already says when they reset.
+    reading: { remaining, budget, resetsAt: null, readAt: reading!.readAt },
+  }));
 
 /** The hub's default `routing.plan-headroom-reserve`. */
 export const DEFAULT_HEADROOM_RESERVE = 10;

@@ -251,34 +251,12 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
     `quota-pool.${provider}.${layoutBreakpoint()}`,
     !loading && hasData
   );
-  const firstEmptyValue = (view: PoolView): ReactNode =>
-    view.firstEmpty ? (
-      <>
-        <span className={styles.label} data-sensitive title={view.firstEmpty.label}>
-          {view.firstEmpty.label}
-        </span>{' '}
-        {view.firstEmpty.at <= now
-          ? t('quota_pool.empty_now')
-          : t('quota_pool.in_duration', { duration: formatDuration(view.firstEmpty.at - now) })}
-      </>
-    ) : (
-      notBy
-    );
-
-  // The projection leans on the 7-day average further out, so show it when it differs.
-  const burnValue = (view: PoolView): ReactNode => {
-    const recent = units.rate(view.burnRate);
-    const sustained = units.rate(view.burnEstimate.sustainedRate);
-    if (sustained === recent) return recent;
-    return (
-      <>
-        {recent}
-        <span className={styles.burnAverage}>
-          {t('quota_pool.burn_week_average', { rate: sustained })}
-        </span>
-      </>
-    );
-  };
+  /** The measured rate behind the estimate, as its tooltip. */
+  const estimateBasis = ({ burnEstimate }: PoolView): string =>
+    t('quota_pool.estimate_basis', {
+      rate: units.rate(burnEstimate.rate),
+      hours: Number(burnEstimate.windowHours.toFixed(1)),
+    });
 
   // Labels follow the main window; every line uses the same burn window.
   const limited = primary?.view.burnEstimate.confidence === 'limited';
@@ -289,26 +267,17 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
       {
         key: 'pool-empty',
         label: t(limited ? 'quota_pool.stat_pool_empty_limited' : 'quota_pool.stat_pool_empty'),
-        value: !hasTracks
-          ? '—'
-          : collecting
-            ? t('quota_pool.collecting_data')
-            : view.poolEmptyAt !== null
-              ? view.poolEmptyAt <= now
-                ? t('quota_pool.pool_empty_now')
-                : formatResetInstant(view.poolEmptyAt, now, locale)
-              : notBy,
-      },
-      {
-        key: 'first-empty',
-        label: t('quota_pool.stat_first_empty'),
-        // With one account the first account to run dry is the pool itself.
-        value:
-          view.tracks.length < 2
-            ? '—'
-            : collecting
-              ? t('quota_pool.collecting_data')
-              : firstEmptyValue(view),
+        value: !hasTracks ? (
+          '—'
+        ) : collecting ? (
+          t('quota_pool.collecting_data')
+        ) : view.poolEmptyAt !== null && view.poolEmptyAt <= now ? (
+          t('quota_pool.pool_empty_now')
+        ) : (
+          <span title={estimateBasis(view)}>
+            {view.poolEmptyAt !== null ? formatResetInstant(view.poolEmptyAt, now, locale) : notBy}
+          </span>
+        ),
       },
       {
         key: 'next-reset',
@@ -320,23 +289,8 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
             : `${units.signed(view.nextReset.amount)}, ${formatResetInstant(view.nextReset.at, now, locale)}`
           : '—',
       },
-      {
-        key: 'burn',
-        label: t(limited ? 'quota_pool.stat_burn_limited' : 'quota_pool.stat_burn', {
-          hours: Number((primary?.view.burnEstimate.windowHours ?? burnWindowHours).toFixed(1)),
-        }),
-        value: !hasTracks
-          ? '—'
-          : view.burnEstimate.ready
-            ? burnValue(view)
-            : t('quota_pool.collecting_data'),
-      },
     ];
   };
-  // The first-empty stat only means something when a line pools several accounts.
-  const showFirstEmpty = series.some((line) => line.view.tracks.length > 1);
-  const shownStats = (view: PoolView) =>
-    statsFor(view).filter((stat) => stat.key !== 'first-empty' || showFirstEmpty);
   const banked: StatItem | null =
     bankedResets === undefined
       ? null
@@ -395,7 +349,7 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
           hint={headlineHint?.(primary.key)}
         />
         <div className={styles.statRow}>
-          {[...shownStats(primary.view), ...(banked ? [banked] : [])].map((stat) => (
+          {[...statsFor(primary.view), ...(banked ? [banked] : [])].map((stat) => (
             <Stat key={stat.key} label={stat.label} value={stat.value} className={styles.stat} />
           ))}
         </div>
@@ -409,7 +363,7 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
             <tr>
               <th scope="col">{t('quota_pool.series_window')}</th>
               <th scope="col">{t('quota_pool.series_left')}</th>
-              {shownStats(primary.view).map((stat) => (
+              {statsFor(primary.view).map((stat) => (
                 <th key={stat.key} scope="col">
                   {stat.label}
                 </th>
@@ -436,7 +390,7 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
                     )}
                     {hint && <span className={styles.seriesHint}>{hint}</span>}
                   </td>
-                  {shownStats(line.view).map((stat) => (
+                  {statsFor(line.view).map((stat) => (
                     <td key={stat.key}>{stat.value}</td>
                   ))}
                 </tr>

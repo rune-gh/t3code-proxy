@@ -264,8 +264,8 @@ api-keys:
 
 Mistral Vibe can still spend the Vibe budget directly if it signs in to Mistral outside the hub.
 
-The hub reads both budgets and shows them on the Overview page as money spent of the monthly
-amount, with the reset date. Two keys of one Mistral customer are recorded as one account, so
+The hub reads both budgets. The Overview page shows them as one monthly percentage with the reset
+date, and each budget's spending when you open the account. Two keys of one Mistral customer are recorded as one account, so
 neither allowance is counted twice. See [quota history](quota-history.md).
 
 ## Other upstream providers
