@@ -319,7 +319,9 @@ var ratchets = []ratchet{
 			"exceptions: Codex websocket liveness deadlines, wsrelay session deadlines, the management " +
 			"APICall timeout, the quota-history per-account sample timeout, the one-minute per-read " +
 			"timeout of account and discover-models upstream model-list reads (sdk/cliproxy/account_models.go; like the " +
-			"quota-history sample, a background read, not client traffic), and cmd/fetch_* utilities. " +
+			"quota-history sample, a background read, not client traffic), the HTTP/2 liveness PING deadline " +
+			"(cmd/server/http2_liveness.go; it closes a silent connection whose peer does not answer PINGs or " +
+			"refuses them, a cutoff the owner accepted), and cmd/fetch_* utilities. " +
 			"If the new site is credential acquisition or one of those, regenerate the baseline with -update.",
 		count: func(f goFile) int {
 			if f.test || !f.main || strings.HasPrefix(f.rel, "test/") {
