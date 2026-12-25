@@ -109,6 +109,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Web panel Overview: Mistral's API usage and Vibe Code each have their own row, capacity, reset
   and place in the pool, weighted by the money they allow. An empty limit no longer marks the other
   one exhausted. Opening a row shows its spending.
+- The Overview opens, redraws and shows account lines faster with dozens of accounts or more, and
+  needs far less memory. The pool projection used to store a point for every account at every
+  event, and was worked out again for each banked-reset listing that arrived.
 - Web panel Overview: pool cards no longer show **First empty** and **Burn**. The recent burn rate
   is in the tooltip of the pool-empty estimate.
 - The embedded model catalogs (used with `-local-model` and until the first remote refresh) match

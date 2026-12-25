@@ -19,35 +19,50 @@ export const formatBurnRate = (perHour: number): string => {
   return `${rounded}%/h`;
 };
 
-/** "Fri 23" */
-export const formatDayTick = (ms: number, locale: string): string => {
-  const date = new Date(ms);
-  const weekday = date.toLocaleDateString(locale, { weekday: 'short' });
-  return `${weekday} ${date.getDate()}`;
+const DATE_FORMATS = {
+  weekday: { weekday: 'short' },
+  time: { hour: 'numeric', minute: '2-digit' },
+  monthDay: { month: 'short', day: 'numeric' },
+  monthDayTime: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' },
+} as const satisfies Record<string, Intl.DateTimeFormatOptions>;
+
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+let dateFormattersAt = 0;
+
+/**
+ * Building a formatter costs about 40 times what using one does, and a page of accounts prints
+ * hundreds of dates. One keeps the time zone it was built in, so none is kept past a minute.
+ */
+const formatDate = (ms: number, locale: string, format: keyof typeof DATE_FORMATS): string => {
+  const now = Date.now();
+  if (Math.abs(now - dateFormattersAt) > MINUTE_MS) {
+    dateFormatters.clear();
+    dateFormattersAt = now;
+  }
+  const key = `${format} ${locale}`;
+  let formatter = dateFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, DATE_FORMATS[format]);
+    dateFormatters.set(key, formatter);
+  }
+  return formatter.format(ms);
 };
 
+/** "Fri 23" */
+export const formatDayTick = (ms: number, locale: string): string =>
+  `${formatDate(ms, locale, 'weekday')} ${new Date(ms).getDate()}`;
+
 /** "Tue 10:00 AM" */
-export const formatWeekdayTime = (ms: number, locale: string): string => {
-  const date = new Date(ms);
-  const weekday = date.toLocaleDateString(locale, { weekday: 'short' });
-  const time = date.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
-  return `${weekday} ${time}`;
-};
+export const formatWeekdayTime = (ms: number, locale: string): string =>
+  `${formatDate(ms, locale, 'weekday')} ${formatDate(ms, locale, 'time')}`;
 
 /** A reset instant: "Tue 10:00 AM" within six days, "Nov 30, 4:00 PM" beyond (a weekday would be ambiguous). */
 export const formatResetInstant = (ms: number, now: number, locale: string): string =>
-  ms - now < 6 * DAY_MS
-    ? formatWeekdayTime(ms, locale)
-    : new Date(ms).toLocaleString(locale, {
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      });
+  ms - now < 6 * DAY_MS ? formatWeekdayTime(ms, locale) : formatDate(ms, locale, 'monthDayTime');
 
 /** "Nov 9" */
 export const formatMonthDay = (ms: number, locale: string): string =>
-  new Date(ms).toLocaleDateString(locale, { month: 'short', day: 'numeric' });
+  formatDate(ms, locale, 'monthDay');
 
 /** Compact duration: "49m", "15h 49m", "2d 18h". */
 export const formatDuration = (ms: number): string => {

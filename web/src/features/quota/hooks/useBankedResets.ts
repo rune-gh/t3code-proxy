@@ -6,9 +6,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/services/api';
-import type { BankedResetsByAccount } from '../bankedResets/model';
+import type { BankedResetsByAccount, BankedResetsListing } from '../bankedResets/model';
 import { hasBankedResets, listBankedResets } from '../bankedResets/sources';
 import { historyAuthIndex, type QuotaFileEntry } from '../logic';
+
+/** Listings arrive one by one, and each update draws the whole page: show them in groups. */
+const SHOW_EVERY_MS = 100;
 
 const readable = (entries: readonly QuotaFileEntry[]) =>
   entries.filter(
@@ -25,32 +28,51 @@ export function useBankedResets(entries: readonly QuotaFileEntry[], active: bool
   }, [entries]);
 
   const load = useCallback(async (targets: readonly QuotaFileEntry[]) => {
+    if (targets.length === 0) return;
     const revision = apiClient.getConnectionRevision();
-    await Promise.all(
-      targets.map(async ({ type, file }) => {
-        const key = historyAuthIndex(file);
-        const requestId = (requestRef.current[key] ?? 0) + 1;
-        requestRef.current[key] = requestId;
-        setByAccount((previous) => ({
-          ...previous,
-          [key]: {
+    const requests = targets.map(({ type, file }) => {
+      const key = historyAuthIndex(file);
+      const requestId = (requestRef.current[key] ?? 0) + 1;
+      requestRef.current[key] = requestId;
+      return { type, file, key, requestId };
+    });
+    setByAccount((previous) => ({
+      ...previous,
+      ...Object.fromEntries(
+        requests.map(({ key }) => [
+          key,
+          {
             ...previous[key],
-            status: 'loading',
+            status: 'loading' as const,
             resets: previous[key]?.resets ?? [],
             error: '',
           },
-        }));
+        ])
+      ),
+    }));
+
+    let arrived: { key: string; requestId: number; listing: BankedResetsListing }[] = [];
+    const showArrived = () => {
+      const current = arrived.filter(
+        ({ key, requestId }) =>
+          requestRef.current[key] === requestId && revision === apiClient.getConnectionRevision()
+      );
+      arrived = [];
+      if (current.length === 0) return;
+      setByAccount((previous) => ({
+        ...previous,
+        ...Object.fromEntries(
+          current.map(({ key, listing }) => [
+            key,
+            { ...listing, status: listing.error ? ('error' as const) : ('ready' as const) },
+          ])
+        ),
+      }));
+    };
+    await Promise.all(
+      requests.map(async ({ type, file, key, requestId }) => {
         const listing = await listBankedResets(type, file);
-        if (
-          requestRef.current[key] !== requestId ||
-          revision !== apiClient.getConnectionRevision()
-        ) {
-          return;
-        }
-        setByAccount((previous) => ({
-          ...previous,
-          [key]: { ...listing, status: listing.error ? 'error' : 'ready' },
-        }));
+        if (arrived.push({ key, requestId, listing }) === 1) setTimeout(showArrived, SHOW_EVERY_MS);
       })
     );
   }, []);

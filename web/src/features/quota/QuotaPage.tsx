@@ -677,6 +677,28 @@ export function QuotaPage() {
 
   /* ---------- Per-account rows and Codex banked resets ---------- */
 
+  // Each scan reads every sample, and a new array or object here makes a card draw its pool again.
+  const windowsByProvider = useMemo(
+    () =>
+      new Map(
+        pooledProviders.map((provider) => {
+          const windows = isLivePoolProvider(provider)
+            ? []
+            : providerWindows(poolHistory, provider);
+          return [
+            provider,
+            {
+              windows,
+              labels: providerWindowLabels(windows),
+              chart: poolChartWindows(provider, poolHistory),
+              orderingKey: orderingWindowKey(poolHistory, provider, windows),
+            },
+          ];
+        })
+      ),
+    [poolHistory, pooledProviders]
+  );
+
   const effectiveWeightsFor = planWeights.effectiveFor;
   const rowsByProvider = useMemo(() => {
     const out: Record<PoolProvider, PoolAccountRow[]> = {};
@@ -706,7 +728,7 @@ export function QuotaPage() {
               disabled: account.disabled,
               signIn: signIns.get(account.authIndex),
             }));
-      const windows = isLivePoolProvider(provider) ? [] : providerWindows(poolHistory, provider);
+      const { windows, orderingKey } = windowsByProvider.get(provider)!;
       // Separate limits of one login (Mistral): the key a request uses decides which one pays.
       const limits = poolHistory.accounts
         .filter((account) => account.provider === provider && account.budgetOf)
@@ -714,7 +736,7 @@ export function QuotaPage() {
       out[provider] = buildPoolAccountRows(poolHistory, provider, inputs, now, {
         // Columns read shortest first, like 5-hour before weekly.
         windowKeys: [...windows].reverse().map((window) => window.key),
-        primary: orderingWindowKey(poolHistory, provider, windows),
+        primary: orderingKey,
         weights: effectiveWeightsFor(provider),
         order: orders?.[provider]?.length ? orders[provider] : limits,
         routed: limits.length === 0,
@@ -731,6 +753,7 @@ export function QuotaPage() {
     quotaByType,
     signIns,
     orders,
+    windowsByProvider,
   ]);
 
   const [resetTarget, setResetTarget] = useState<UseResetTarget | null>(null);
@@ -1129,12 +1152,13 @@ export function QuotaPage() {
             const rows = rowsByProvider[provider] ?? [];
             const readable = providerEntries.filter(canRead);
             const lastReadAt = historyReady ? latestReadingAt(rows) : null;
-            const windows = isLivePoolProvider(provider)
-              ? []
-              : providerWindows(poolHistory, provider);
-            const orderingKey = orderingWindowKey(poolHistory, provider, windows);
+            const {
+              windows,
+              labels: windowLabels,
+              chart,
+              orderingKey,
+            } = windowsByProvider.get(provider)!;
             const providerLabel = getTypeLabel(t, provider);
-            const windowLabels = providerWindowLabels(windows);
             const columns = isLivePoolProvider(provider)
               ? undefined
               : windowColumns(t, windows, windowLabels);
@@ -1150,7 +1174,7 @@ export function QuotaPage() {
                 key={provider}
                 provider={provider}
                 history={poolHistory}
-                windows={poolChartWindows(provider, poolHistory)}
+                windows={chart}
                 windowLabels={windowLabels}
                 weights={planWeights.effectiveFor(provider)}
                 defaultWeights={planWeights.defaultsFor(provider)}

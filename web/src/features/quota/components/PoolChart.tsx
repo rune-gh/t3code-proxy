@@ -9,6 +9,7 @@
  */
 
 import {
+  memo,
   useId,
   useLayoutEffect,
   useMemo,
@@ -90,6 +91,79 @@ function valueAt(points: readonly SeriesPoint[], t: number, interpolate: boolean
 }
 
 const seriesStyle = (color: string) => ({ '--series-color': color }) as CSSProperties;
+
+interface PoolLinesProps {
+  series: readonly PoolChartSeries[];
+  showAccounts: boolean;
+  spanStart: number;
+  span: number;
+  yMax: number;
+  plotLeft: number;
+  plotRight: number;
+  plotTop: number;
+  plotBottom: number;
+}
+
+/** Areas and lines. Apart from the chart, so that hovering does not write every path again. */
+const PoolLines = memo(function PoolLines({
+  series,
+  showAccounts,
+  spanStart,
+  span,
+  yMax,
+  plotLeft,
+  plotRight,
+  plotTop,
+  plotBottom,
+}: PoolLinesProps) {
+  const x = (time: number) => plotLeft + ((time - spanStart) / span) * (plotRight - plotLeft);
+  const y = (value: number) =>
+    plotBottom - (Math.min(Math.max(value, 0), yMax) / yMax) * (plotBottom - plotTop);
+  return (
+    <>
+      {series.length === 1 &&
+        series.map((line) => {
+          const projectedArea = areaPath(line.view.projected, x, y, plotBottom);
+          const recordedArea = areaPath(line.view.recorded, x, y, plotBottom);
+          return (
+            <g key={line.key} style={seriesStyle(line.color)}>
+              {projectedArea && <path className={styles.areaProjected} d={projectedArea} />}
+              {recordedArea && <path className={styles.areaRecorded} d={recordedArea} />}
+            </g>
+          );
+        })}
+
+      {showAccounts &&
+        series.map((line) => (
+          <g key={line.key} style={seriesStyle(line.color)}>
+            {line.view.accounts.map((account) => (
+              <g key={account.authIndex}>
+                <path className={styles.accountLine} d={linePath(account.recorded, x, y)} />
+                <path
+                  className={`${styles.accountLine} ${styles.dashed}`}
+                  d={linePath(account.projected, x, y)}
+                />
+              </g>
+            ))}
+          </g>
+        ))}
+
+      {/* Later series first so the provider's own line draws on top. */}
+      {[...series].reverse().map((line) => {
+        const projectedLine = linePath(line.view.projected, x, y);
+        const recordedLine = linePath(line.view.recorded, x, y);
+        return (
+          <g key={line.key} style={seriesStyle(line.color)}>
+            {projectedLine && (
+              <path className={`${styles.line} ${styles.dashed}`} d={projectedLine} />
+            )}
+            {recordedLine && <path className={styles.line} d={recordedLine} />}
+          </g>
+        );
+      })}
+    </>
+  );
+});
 
 export function PoolChart({
   series,
@@ -305,46 +379,17 @@ export function PoolChart({
         ))}
 
         <g clipPath={`url(#${clipId})`}>
-          {single &&
-            series.map((line) => {
-              const projectedArea = areaPath(line.view.projected, x, y, plotBottom);
-              const recordedArea = areaPath(line.view.recorded, x, y, plotBottom);
-              return (
-                <g key={line.key} style={seriesStyle(line.color)}>
-                  {projectedArea && <path className={styles.areaProjected} d={projectedArea} />}
-                  {recordedArea && <path className={styles.areaRecorded} d={recordedArea} />}
-                </g>
-              );
-            })}
-
-          {showAccounts &&
-            series.map((line) => (
-              <g key={line.key} style={seriesStyle(line.color)}>
-                {line.view.accounts.map((account) => (
-                  <g key={account.authIndex}>
-                    <path className={styles.accountLine} d={linePath(account.recorded, x, y)} />
-                    <path
-                      className={`${styles.accountLine} ${styles.dashed}`}
-                      d={linePath(account.projected, x, y)}
-                    />
-                  </g>
-                ))}
-              </g>
-            ))}
-
-          {/* Later series first so the provider's own line draws on top. */}
-          {[...series].reverse().map((line) => {
-            const projectedLine = linePath(line.view.projected, x, y);
-            const recordedLine = linePath(line.view.recorded, x, y);
-            return (
-              <g key={line.key} style={seriesStyle(line.color)}>
-                {projectedLine && (
-                  <path className={`${styles.line} ${styles.dashed}`} d={projectedLine} />
-                )}
-                {recordedLine && <path className={styles.line} d={recordedLine} />}
-              </g>
-            );
-          })}
+          <PoolLines
+            series={series}
+            showAccounts={showAccounts}
+            spanStart={spanStart}
+            span={span}
+            yMax={yMax}
+            plotLeft={plotLeft}
+            plotRight={plotRight}
+            plotTop={plotTop}
+            plotBottom={plotBottom}
+          />
         </g>
 
         {jumpLabels.map((label) => (
