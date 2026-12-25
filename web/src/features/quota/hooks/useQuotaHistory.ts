@@ -1,9 +1,9 @@
 /**
  * Recorded quota history for the pool cards.
  *
- * Fetches `[min(spanStart, now − lookback), now]`, refetches every 60 s while
- * the page is visible (and on becoming visible again), and drops responses
- * that belong to an older request or connection.
+ * Fetches `[min(spanStart, now − lookback), now]`, asks for newer samples every
+ * 60 s while the page is visible (and on becoming visible again), and drops
+ * responses that belong to an older request or connection.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -32,6 +32,7 @@ export function useQuotaHistory(spanStart: number, active: boolean) {
     error: '',
   });
   const requestRef = useRef(0);
+  const [read] = useState(() => quotaHistoryApi.createReader());
 
   const refetch = useCallback(async () => {
     if (!active) return;
@@ -41,13 +42,14 @@ export function useQuotaHistory(spanStart: number, active: boolean) {
       requestId === requestRef.current && revision === apiClient.getConnectionRevision();
     const now = Date.now();
     try {
-      const history = await quotaHistoryApi.get(Math.min(spanStart, now - LOOKBACK_MS), now);
+      const history = await read(Math.min(spanStart, now - LOOKBACK_MS), now);
       if (!isCurrent()) return;
-      setState({
-        history,
-        status: history.enabled ? 'ready' : 'unavailable',
-        error: '',
-      });
+      const status = history.enabled ? 'ready' : 'unavailable';
+      setState((previous) =>
+        previous.history === history && previous.status === status && !previous.error
+          ? previous
+          : { history, status, error: '' }
+      );
     } catch (error: unknown) {
       if (!isCurrent()) return;
       setState((previous) => ({
@@ -56,7 +58,7 @@ export function useQuotaHistory(spanStart: number, active: boolean) {
         error: error instanceof Error ? error.message : String(error),
       }));
     }
-  }, [active, spanStart]);
+  }, [active, read, spanStart]);
 
   // Initial load, and again whenever the span moves.
   useEffect(() => {

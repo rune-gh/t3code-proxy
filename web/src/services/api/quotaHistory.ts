@@ -185,17 +185,120 @@ export const EMPTY_QUOTA_HISTORY = (now = Date.now()): QuotaHistory => ({
   samples: [],
 });
 
+/** What the hub says about extending this response later. */
+interface HistoryDelta {
+  /** Differs whenever samples read earlier may have changed. */
+  revision: string;
+  /** Oldest sample the hub still stores, null when it stores none. */
+  oldest: number | null;
+  /** The hub thins out a response with more samples than this for one account. */
+  maxSamples: number;
+}
+
+interface HubHistory {
+  /** As the hub records it, before Mistral's limits are split. */
+  history: QuotaHistory;
+  /** Null when this response cannot be extended: thinned out, switched off, or an older hub. */
+  delta: HistoryDelta | null;
+}
+
+const normalizeDelta = (payload: unknown): HistoryDelta | null => {
+  const delta = isRecord(payload) && isRecord(payload.delta) ? payload.delta : {};
+  const revision = text(delta.revision);
+  const maxSamples = finiteNumber(delta.max_samples);
+  if (!revision || maxSamples === null) return null;
+  return { revision, oldest: finiteNumber(delta.oldest), maxSamples };
+};
+
+const readHub = async (since: number, until: number): Promise<HubHistory> => {
+  try {
+    const payload = await apiClient.get<unknown>(PATH, { params: { since, until } });
+    return { history: normalizeQuotaHistory(payload), delta: normalizeDelta(payload) };
+  } catch (error) {
+    if (isNotFound(error)) return { history: EMPTY_QUOTA_HISTORY(), delta: null };
+    throw error;
+  }
+};
+
+interface HeldHistory extends HubHistory {
+  /** `history` as the panel shows it. */
+  shown: QuotaHistory;
+  since: number;
+}
+
+const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+const exceedsPerAccount = (samples: readonly QuotaHistorySample[], max: number): boolean => {
+  const counts = new Map<string, number>();
+  return samples.some(({ authIndex }) => {
+    const count = (counts.get(authIndex) ?? 0) + 1;
+    counts.set(authIndex, count);
+    return count > max;
+  });
+};
+
+const readAll = async (since: number, until: number): Promise<HeldHistory> => {
+  const read = await readHub(since, until);
+  return { ...read, shown: splitMistralBudgets(read.history), since };
+};
+
+/**
+ * `held` brought up to `[since, until]` by reading only from its newest sample on, or null when
+ * that could differ from reading the whole range. The hub stores samples in time order, one at a
+ * time, and its revision changes when that does not hold, so no overlap is needed.
+ */
+const extend = async (
+  held: HeldHistory,
+  since: number,
+  until: number
+): Promise<HeldHistory | null> => {
+  if (!held.delta || since < held.since) return null;
+  const before = held.history.samples;
+  const newest = before[before.length - 1]?.t ?? since;
+  const from = Math.max(since, Math.min(newest, until));
+  const { history: added, delta } = await readHub(from, until);
+  if (delta?.revision !== held.delta.revision) return null;
+
+  const start = Math.max(since, delta.oldest ?? Infinity);
+  const kept = before.filter(({ t }) => t >= start && t < from);
+  if (
+    kept.length + added.samples.length === before.length &&
+    sameJson(before.slice(kept.length), added.samples) &&
+    sameJson(held.history.accounts, added.accounts) &&
+    held.history.intervalSeconds === added.intervalSeconds
+  ) {
+    return { ...held, delta, since };
+  }
+  const history = { ...added, samples: [...kept, ...added.samples] };
+  if (exceedsPerAccount(history.samples, delta.maxSamples)) return null;
+  return { history, delta, shown: splitMistralBudgets(history), since };
+};
+
 export const quotaHistoryApi = {
   /** Resolves `enabled: false` when the hub does not expose the endpoint (404). */
   async get(since: number, until: number): Promise<QuotaHistory> {
-    const params = { since: Math.floor(since), until: Math.ceil(until) };
-    try {
-      const payload = await apiClient.get<unknown>(PATH, { params });
-      return splitMistralBudgets(normalizeQuotaHistory(payload));
-    } catch (error) {
-      if (isNotFound(error)) return EMPTY_QUOTA_HISTORY();
-      throw error;
-    }
+    return (await readAll(Math.floor(since), Math.ceil(until))).shown;
+  },
+
+  /**
+   * A `get` for a page that polls: after the first read it downloads only new samples. It
+   * resolves to the same object while nothing changed, so React has nothing to render.
+   */
+  createReader(): (since: number, until: number) => Promise<QuotaHistory> {
+    let held: HeldHistory | null = null;
+    let heldRead = 0;
+    let reads = 0;
+    return async (since, until) => {
+      const range = [Math.floor(since), Math.ceil(until)] as const;
+      const read = ++reads;
+      const next = (held && (await extend(held, ...range))) || (await readAll(...range));
+      // Each read is complete on its own; one overtaken by a later read must not replace it.
+      if (read > heldRead) {
+        held = next;
+        heldRead = read;
+      }
+      return next.shown;
+    };
   },
 
   /** Ask the hub to poll every credential now. Missing endpoint is not an error. */

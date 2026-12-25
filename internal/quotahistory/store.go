@@ -2,11 +2,14 @@ package quotahistory
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"sync/atomic"
 	"time"
 
 	"go.etcd.io/bbolt"
@@ -44,6 +47,10 @@ type record struct {
 // seek plus a forward scan, and pruning deletes a key prefix range.
 type Store struct {
 	db *bbolt.DB
+	// opened is random per open, so a restart or another file never looks like the same history.
+	opened string
+	// rewrites counts samples stored behind the newest one.
+	rewrites atomic.Int64
 }
 
 // OpenStore opens (or creates) the database at path.
@@ -65,7 +72,7 @@ func OpenStore(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("quota-history: init %s: %w", path, errInit)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, opened: rand.Text()}, nil
 }
 
 // Close closes the database.
@@ -98,9 +105,25 @@ func (s *Store) put(rec record) error {
 	if errMarshal != nil {
 		return errMarshal
 	}
-	return s.db.Update(func(tx *bbolt.Tx) error {
-		return tx.Bucket(samplesBucket).Put(sampleKey(rec.T, rec.AuthIndex), value)
+	behind := false
+	errUpdate := s.db.Update(func(tx *bbolt.Tx) error {
+		bucket := tx.Bucket(samplesBucket)
+		last, _ := bucket.Cursor().Last()
+		behind = bytes.Compare(timeKey(rec.T), last[:min(8, len(last))]) < 0
+		return bucket.Put(sampleKey(rec.T, rec.AuthIndex), value)
 	})
+	// Counted after the commit and read before a scan: a reader may see the sample under the old
+	// revision and read once too often, but never misses it under the new one.
+	if errUpdate == nil && behind {
+		s.rewrites.Add(1)
+	}
+	return errUpdate
+}
+
+// revision stays the same while samples are only added at the end or pruned from the start.
+// Polls run one at a time, so only a clock set back stores a sample behind the newest one.
+func (s *Store) revision() string {
+	return s.opened + "." + strconv.FormatInt(s.rewrites.Load(), 10)
 }
 
 // scan calls fn for every record with since <= t <= until in time order.
@@ -130,6 +153,19 @@ func (s *Store) lastTime() int64 {
 		return nil
 	})
 	return last
+}
+
+// firstTime returns the oldest sample timestamp, or nil when empty.
+func (s *Store) firstTime() (*int64, error) {
+	var first *int64
+	errView := s.db.View(func(tx *bbolt.Tx) error {
+		if k, _ := tx.Bucket(samplesBucket).Cursor().First(); len(k) >= 8 {
+			t := int64(binary.BigEndian.Uint64(k[:8]))
+			first = &t
+		}
+		return nil
+	})
+	return first, errView
 }
 
 // latestPlans returns the newest non-empty plan per auth index, looking at no

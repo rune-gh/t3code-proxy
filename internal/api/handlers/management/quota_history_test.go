@@ -135,6 +135,17 @@ func TestQuotaHistoryEndpoints(t *testing.T) {
 		t.Fatalf("sample t missing: %v", sample)
 	}
 
+	// The delta marker is new, so it is served under /v8 only.
+	if _, exists := body["delta"]; exists {
+		t.Fatalf("/v0 response gained a field: %v", body["delta"])
+	}
+	v8 := gin.New()
+	v8.GET("/quota-history", func(c *gin.Context) { c.Set(ConfigV8ContextKey, true) }, h.GetQuotaHistory)
+	_, body = serve(t, v8, http.MethodGet, "/quota-history")
+	if delta, ok := body["delta"].(map[string]any); !ok || delta["revision"] == "" || delta["oldest"] != sample["t"] || delta["max_samples"] != float64(quotahistory.MaxSamplesPerAccount) {
+		t.Fatalf("v8 delta = %v", body["delta"])
+	}
+
 	// A range in the past excludes the sample but still lists accounts.
 	past := time.Now().Add(-48 * time.Hour).UnixMilli()
 	_, body = serve(t, r, http.MethodGet, "/quota-history?since=1&until="+jsonNumber(past))

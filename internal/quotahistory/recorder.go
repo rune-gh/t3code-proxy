@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"maps"
 	"net/url"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -106,6 +110,19 @@ type History struct {
 	Now             int64     `json:"now"`
 	Accounts        []Account `json:"accounts"`
 	Samples         []Sample  `json:"samples"`
+	// Delta is absent when the samples were thinned out, because those cannot be extended.
+	Delta *Delta `json:"delta,omitempty"`
+}
+
+// Delta lets a client that holds a response extend it with a later one that starts at its newest
+// sample, instead of reading the whole range again.
+type Delta struct {
+	// Revision differs whenever samples the client already holds may have changed.
+	Revision string `json:"revision"`
+	// Oldest is the time of the oldest stored sample; earlier ones were pruned. Nil when none is stored.
+	Oldest *int64 `json:"oldest"`
+	// MaxSamples is the number of samples per account above which a response is thinned out.
+	MaxSamples int `json:"max_samples"`
 }
 
 type manualPoll struct {
@@ -713,6 +730,7 @@ func (r *Recorder) History(since, until int64) (History, error) {
 		listed[account.AuthIndex] = true
 	}
 	duplicates := r.mistralDuplicates(r.trackable(r.pluginProviders(context.Background(), false)))
+	revision := historyRevision(store, duplicates)
 	errScan := store.scan(since, until, func(rec record) {
 		if duplicates[rec.AuthIndex] && !listed[rec.AuthIndex] {
 			return
@@ -725,8 +743,27 @@ func (r *Recorder) History(since, until int64) (History, error) {
 	if errScan != nil {
 		return out, errScan
 	}
+	stored := len(out.Samples)
 	out.Samples = downsample(out.Samples, MaxSamplesPerAccount)
+	if len(out.Samples) < stored {
+		return out, nil
+	}
+	oldest, errOldest := store.firstTime()
+	if errOldest != nil {
+		return out, errOldest
+	}
+	out.Delta = &Delta{Revision: revision, Oldest: oldest, MaxSamples: MaxSamplesPerAccount}
 	return out, nil
+}
+
+// historyRevision covers the hidden accounts too: their samples come and go without a write.
+func historyRevision(store *Store, hidden map[string]bool) string {
+	hash := fnv.New64a()
+	for _, index := range slices.Sorted(maps.Keys(hidden)) {
+		// hash.Hash documents that Write never returns an error.
+		_, _ = hash.Write([]byte(index + "\n"))
+	}
+	return store.revision() + "." + strconv.FormatUint(hash.Sum64(), 36)
 }
 
 // downsample keeps at most max samples per account, evenly spaced and always

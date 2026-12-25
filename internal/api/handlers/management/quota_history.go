@@ -250,6 +250,7 @@ func (h *Handler) GetQuotaHistory(c *gin.Context) {
 		return
 	}
 	if !c.GetBool(ConfigV8ContextKey) {
+		history.Delta = nil
 		for i := range history.Accounts {
 			history.Accounts[i].RenewalState = ""
 		}

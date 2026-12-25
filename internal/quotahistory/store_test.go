@@ -106,3 +106,52 @@ func TestStoreReopenKeepsData(t *testing.T) {
 		t.Fatalf("reopened data: %+v", got)
 	}
 }
+
+func TestStoreRevisionTracksRewrites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "qh.db")
+	store, errOpen := OpenStore(path)
+	if errOpen != nil {
+		t.Fatal(errOpen)
+	}
+	put := func(at int64, index string) {
+		t.Helper()
+		if errPut := store.put(record{Sample: Sample{T: at, AuthIndex: index}}); errPut != nil {
+			t.Fatal(errPut)
+		}
+	}
+	first := store.revision()
+	put(1000, "b")
+	put(1000, "a") // a reader asks from the newest timestamp on, so it sees this one
+	put(1000, "b")
+	put(2000, "a")
+	if _, errPrune := store.prune(1500); errPrune != nil {
+		t.Fatal(errPrune)
+	}
+	if got := store.revision(); got != first {
+		t.Fatalf("appending and pruning changed the revision: %q -> %q", first, got)
+	}
+	put(1999, "b")
+	behind := store.revision()
+	if behind == first {
+		t.Fatal("a sample behind the newest one kept the revision")
+	}
+	if oldest, errFirst := store.firstTime(); errFirst != nil || oldest == nil || *oldest != 1999 {
+		t.Fatalf("firstTime = %v, %v", oldest, errFirst)
+	}
+	if errClose := store.Close(); errClose != nil {
+		t.Fatal(errClose)
+	}
+	if store, errOpen = OpenStore(path); errOpen != nil {
+		t.Fatal(errOpen)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if got := store.revision(); got == behind || got == first {
+		t.Fatalf("reopening kept the revision %q", got)
+	}
+	if _, errPrune := store.prune(5000); errPrune != nil {
+		t.Fatal(errPrune)
+	}
+	if oldest, errFirst := store.firstTime(); errFirst != nil || oldest != nil {
+		t.Fatalf("firstTime of an empty store = %v, %v", oldest, errFirst)
+	}
+}
