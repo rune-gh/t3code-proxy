@@ -4,8 +4,6 @@ import (
 	"context"
 	"math"
 	"time"
-
-	log "github.com/sirupsen/logrus"
 )
 
 // restoreRouting reuses the latest successful sample, like a live poll failure
@@ -27,15 +25,12 @@ func (r *Recorder) restoreRouting(store *Store, settings Settings) error {
 		}
 		since[auth.Index] = oldest
 	}
-	r.noSuccessAfter = make(map[string]int64)
 	latest, errLatest := store.latest(since, now.UnixMilli())
 	if errLatest != nil {
 		return errLatest
 	}
-	r.noSuccessAfter = latest.noSuccessAfter
-	log.Debugf("quota-history: found the last reading of %d of %d accounts in %d samples", len(latest.records), len(since), latest.read)
 	for _, auth := range tracked {
-		rec, found := latest.records[auth.Index]
+		rec, found := latest[auth.Index]
 		if !found || isDisabled(auth) || !routed(auth) {
 			continue
 		}

@@ -37,9 +37,6 @@ type record struct {
 	RoutingVersion   int                 `json:"routing_version,omitempty"`
 	RoutingScopes    map[string][]string `json:"routing_scopes,omitempty"`
 	EstimatedWindows []string            `json:"estimated_windows,omitempty"`
-	// NoSuccessAfter is set on failed samples: the account has no successful
-	// sample between that time and T. Zero means unknown, as in older history.
-	NoSuccessAfter int64 `json:"no_success_after,omitempty"`
 }
 
 // Store persists samples in bbolt. Keys are an 8-byte big-endian unix-ms
@@ -107,7 +104,8 @@ func (s *Store) put(rec record) error {
 }
 
 // scan calls fn for every record with since <= t <= until in time order.
-func (s *Store) scan(since, until int64, fn func(record)) error {
+func (s *Store) scan(since, until int64, fn func(record)) (err error) {
+	defer catchDamage(&err)()
 	return s.db.View(func(tx *bbolt.Tx) error {
 		c := tx.Bucket(samplesBucket).Cursor()
 		untilKey := timeKey(until)
@@ -195,8 +193,8 @@ func (s *Store) mistralCustomers() (map[string]string, error) {
 }
 
 // prune deletes samples older than before (unix ms) and returns the count.
-func (s *Store) prune(before int64) (int, error) {
-	deleted := 0
+func (s *Store) prune(before int64) (deleted int, err error) {
+	defer catchDamage(&err)()
 	limit := timeKey(before)
 	errUpdate := s.db.Update(func(tx *bbolt.Tx) error {
 		bucket := tx.Bucket(samplesBucket)

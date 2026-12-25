@@ -1,7 +1,9 @@
 package quotahistory
 
 import (
+	"bytes"
 	"math/rand"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -11,125 +13,101 @@ import (
 	coreauth "github.com/rune-oai/t3code-proxy/sdk/cliproxy/auth"
 )
 
-// scanLatest is the definition latest must match: a full scan that keeps the
-// last successful sample of each account.
-func scanLatest(t *testing.T, store *Store, since map[string]int64, until int64) map[string]record {
-	t.Helper()
-	want := make(map[string]record)
-	if errScan := store.scan(0, until, func(rec record) {
-		if oldest, wanted := since[rec.AuthIndex]; wanted && rec.T >= oldest && rec.Error == "" {
-			want[rec.AuthIndex] = rec
-		}
-	}); errScan != nil {
-		t.Fatal(errScan)
-	}
-	return want
-}
-
+// latest must keep what a full scan that remembers the last successful sample
+// of each account keeps.
 func TestLatestEqualsFullScan(t *testing.T) {
-	for seed := range int64(40) {
+	for seed := range int64(60) {
 		rnd := rand.New(rand.NewSource(seed))
-		path := filepath.Join(t.TempDir(), "qh.db")
-		var store *Store
-		r := NewRecorder(Deps{})
-		clock, cutoff := int64(1000), int64(1)
-		search := func() map[string]int64 {
-			since := map[string]int64{"never": cutoff}
-			for i := range 6 {
-				if rnd.Intn(4) > 0 {
-					since["a"+strconv.Itoa(i)] = cutoff + max(0, rnd.Int63n(clock)-clock/2)
-				}
+		store := openTestStore(t)
+		store.db.NoSync = true
+		clock := int64(1000)
+		for range 200 {
+			clock += rnd.Int63n(10)
+			if rnd.Intn(60) == 0 {
+				clock -= rnd.Int63n(150) // the clock is set back
 			}
-			return since
-		}
-		// Each round is one run of the hub: open, restore, poll, close.
-		for round := range 6 {
-			var errOpen error
-			if store, errOpen = OpenStore(path); errOpen != nil {
-				t.Fatal(errOpen)
-			}
-			store.db.NoSync = true
-			for range 3 {
-				since, until := search(), clock+rnd.Int63n(200)-100
-				got, errLatest := store.latest(since, until)
-				if errLatest != nil {
-					t.Fatal(errLatest)
-				}
-				if want := scanLatest(t, store, since, until); !reflect.DeepEqual(got.records, want) {
-					t.Fatalf("seed %d round %d [%v, %d]:\n got %+v\nwant %+v", seed, round, since, until, got.records, want)
-				}
-			}
-			restored, errLatest := store.latest(search(), clock)
-			if errLatest != nil {
-				t.Fatal(errLatest)
-			}
-			r.noSuccessAfter = restored.noSuccessAfter
-			clock += rnd.Int63n(200) // the first poll comes later than the start
-			for range 40 {
-				clock += rnd.Int63n(10)
-				if rnd.Intn(60) == 0 {
-					clock = max(cutoff, clock-rnd.Int63n(150)) // the clock is set back
-				}
-				rec := record{Sample: Sample{T: clock, AuthIndex: "a" + strconv.Itoa(rnd.Intn(6)), Windows: map[string]Window{}}, Plan: strconv.Itoa(rnd.Int())}
-				if rnd.Intn(4) > 0 {
-					rec.Error = "HTTP 503"
-				}
-				if errPut := r.putSample(store, rec); errPut != nil {
-					t.Fatal(errPut)
-				}
-			}
+			rec := record{Sample: Sample{T: clock, AuthIndex: "a" + strconv.Itoa(rnd.Intn(8)), Windows: map[string]Window{}}, Plan: strconv.Itoa(rnd.Int())}
 			if rnd.Intn(3) == 0 {
-				cutoff = max(cutoff, clock-200)
-				if _, errPrune := store.prune(cutoff); errPrune != nil {
-					t.Fatal(errPrune)
-				}
+				rec.Error = "HTTP 503"
 			}
-			if errClose := store.Close(); errClose != nil {
-				t.Fatal(errClose)
-			}
-		}
-	}
-}
-
-// One account that cannot be polled must not make every later start read the
-// whole history.
-func TestLatestSkipsPastFailures(t *testing.T) {
-	const first, last = 1000, 3000
-	store := openTestStore(t)
-	store.db.NoSync = true
-	r := NewRecorder(Deps{})
-	since := map[string]int64{"ok": first, "expired": first, "never": first}
-	restored, errLatest := store.latest(since, first)
-	if errLatest != nil {
-		t.Fatal(errLatest)
-	}
-	r.noSuccessAfter = restored.noSuccessAfter
-	for at := int64(first); at <= last; at++ {
-		for index := range since {
-			rec := record{Sample: Sample{T: at, AuthIndex: index}}
-			if index == "never" || (index == "expired" && at > first+10) {
-				rec.Error = "HTTP 401"
-			}
-			if errPut := r.putSample(store, rec); errPut != nil {
+			if errPut := store.put(rec); errPut != nil {
 				t.Fatal(errPut)
 			}
 		}
+		for range 10 {
+			since, until := map[string]int64{"never": 1}, clock+rnd.Int63n(300)-200
+			for i := range 8 {
+				if rnd.Intn(4) > 0 {
+					since["a"+strconv.Itoa(i)] = rnd.Int63n(clock)
+				}
+			}
+			want := make(map[string]record)
+			for _, rec := range collect(t, store, 0, until) {
+				if oldest, wanted := since[rec.AuthIndex]; wanted && rec.T >= oldest && rec.Error == "" {
+					want[rec.AuthIndex] = rec
+				}
+			}
+			if got, errLatest := store.latest(since, until); errLatest != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("seed %d [%v, %d]: %v\n got %+v\nwant %+v", seed, since, until, errLatest, got, want)
+			}
+		}
 	}
-	for range 2 { // a restart must not lose the shortcut for the next one
-		got, errLatest := store.latest(since, last)
-		if errLatest != nil {
-			t.Fatal(errLatest)
-		}
-		if len(got.records) != 2 || got.records["ok"].T != last || got.records["expired"].T != first+10 {
-			t.Fatalf("records = %+v", got.records)
-		}
-		if got.read > 2*len(since) {
-			t.Fatalf("read %d samples, want one round", got.read)
-		}
-		r.noSuccessAfter = got.noSuccessAfter
-		if errPut := r.putSample(store, record{Sample: Sample{T: last, AuthIndex: "never", Error: "HTTP 401"}}); errPut != nil {
+}
+
+// Old samples are first read when they are pruned or charted, while the hub is
+// serving. A damaged page there must cost the history, not the hub.
+func TestStoreReportsDamagedPages(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "qh.db")
+	store, errOpen := OpenStore(path)
+	if errOpen != nil {
+		t.Fatal(errOpen)
+	}
+	store.db.NoSync = true
+	const samples = 2000
+	for at := int64(1); at <= samples; at++ {
+		if errPut := store.put(record{Sample: Sample{T: at, AuthIndex: "a"}}); errPut != nil {
 			t.Fatal(errPut)
 		}
+	}
+	pageSize := store.db.Info().PageSize
+	if errClose := store.Close(); errClose != nil {
+		t.Fatal(errClose)
+	}
+	data, errRead := os.ReadFile(path)
+	if errRead != nil {
+		t.Fatal(errRead)
+	}
+	const leafFlag = 2 // page header: 8 bytes of page number, then the type
+	oldest := sampleKey(1, "a")
+	for page := 2 * pageSize; page < len(data); page += pageSize {
+		if data[page+8] == leafFlag && bytes.Contains(data[page:page+pageSize], oldest) {
+			clear(data[page : page+pageSize])
+		}
+	}
+	if errWrite := os.WriteFile(path, data, 0o600); errWrite != nil {
+		t.Fatal(errWrite)
+	}
+	if store, errOpen = OpenStore(path); errOpen != nil {
+		t.Fatal(errOpen)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	if n, errPrune := store.prune(samples / 2); errPrune == nil || n != 0 {
+		t.Fatalf("prune = %d, %v, want an error", n, errPrune)
+	}
+	if errScan := store.scan(0, samples, func(record) {}); errScan == nil {
+		t.Fatal("scan reported no damage")
+	}
+	if _, errLatest := store.latest(map[string]int64{"never": 1}, samples); errLatest == nil {
+		t.Fatal("latest reported no damage")
+	}
+	// Recent samples stay readable and new ones are still recorded.
+	if errPut := store.put(record{Sample: Sample{T: samples + 1, AuthIndex: "a"}}); errPut != nil {
+		t.Fatal(errPut)
+	}
+	got, errLatest := store.latest(map[string]int64{"a": 1}, samples+1)
+	if errLatest != nil || got["a"].T != samples+1 {
+		t.Fatalf("latest = %+v, %v", got, errLatest)
 	}
 }
 

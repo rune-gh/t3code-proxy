@@ -149,11 +149,6 @@ type Recorder struct {
 	customerAttempts map[string]time.Time
 	// qoderSessions caches the session token of a Qoder account, by auth ID.
 	qoderSessions map[string]qoderSession
-
-	// noSuccessAfter holds, per auth index, a time after which the open store
-	// has no successful sample. Apply fills it before polling starts; pollMu
-	// guards it from then on.
-	noSuccessAfter map[string]int64
 }
 
 // NewRecorder creates a stopped recorder. Call Apply to start it.
@@ -417,7 +412,7 @@ func (r *Recorder) poll(ctx context.Context, store *Store, gap time.Duration, co
 		if mistral && r.mistralDuplicates(r.trackable(r.pluginProviders(ctx, false)))[auth.Index] {
 			continue
 		}
-		if errPut := r.putSample(store, rec); errPut != nil {
+		if errPut := store.put(rec); errPut != nil {
 			log.WithError(errPut).Warn("quota-history: store sample")
 			continue
 		}
