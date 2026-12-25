@@ -20,7 +20,7 @@ import (
 // ClaudeAgentSessionUUID maps the downstream agent conversation to one stable UUID,
 // preserving native Claude Code session signals.
 func ClaudeAgentSessionUUID(headers http.Header, originalPayload, translatedPayload []byte, metadataSets ...map[string]any) string {
-	return claudeAgentSessionUUID(headers, originalPayload, translatedPayload, metadataSets...)
+	return claudeAgentSessionUUID(headers, originalPayload, translatedPayload, true, metadataSets...)
 }
 
 // ClaudeAgentSessionUUIDForRequest preserves Claude-specific session signals only
@@ -34,10 +34,8 @@ func ClaudeAgentSessionUUIDForRequest(headers http.Header, originalPayload, tran
 				delete(headers, key)
 			}
 		}
-		originalPayload = withoutClaudeMetadataUserID(originalPayload)
-		translatedPayload = withoutClaudeMetadataUserID(translatedPayload)
 	}
-	return claudeAgentSessionUUID(headers, originalPayload, translatedPayload, metadataSets...)
+	return claudeAgentSessionUUID(headers, originalPayload, translatedPayload, confirmedClaudeCode, metadataSets...)
 }
 
 type claudeExecutionMetadataKey struct{}
@@ -66,10 +64,17 @@ func ClaudeRequestHasExecutionMetadata(metadataSets ...map[string]any) bool {
 	return false
 }
 
-func claudeAgentSessionUUID(headers http.Header, originalPayload, translatedPayload []byte, metadataSets ...map[string]any) string {
+func claudeAgentSessionUUID(headers http.Header, originalPayload, translatedPayload []byte, useMetadataUserID bool, metadataSets ...map[string]any) string {
 	metadata := mergeClaudeSessionMetadata(metadataSets...)
+	if !useMetadataUserID {
+		originalPayload = withoutClaudeMetadataUserID(originalPayload)
+	}
 	identity := cliproxyauth.ExtractSessionID(headers, originalPayload, metadata)
 	if identity == "" && len(translatedPayload) > 0 {
+		// Dropping the user ID copies the whole payload, so do it only when needed.
+		if !useMetadataUserID {
+			translatedPayload = withoutClaudeMetadataUserID(translatedPayload)
+		}
 		identity = cliproxyauth.ExtractSessionID(headers, translatedPayload, metadata)
 	}
 	if identity == "" {

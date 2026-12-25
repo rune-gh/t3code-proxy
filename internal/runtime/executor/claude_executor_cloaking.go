@@ -668,7 +668,7 @@ func isClaudeTitleHelperRequestDoc(doc *ojson.Doc) bool {
 	} else if matchesSystemTitleInstruction(system.String()) {
 		return true
 	}
-	messages := doc.Get("messages")
+	messages := util.GetJSONDocShared(doc, "messages")
 	if messages.IsArray() {
 		for _, msg := range messages.Array() {
 			if msg.Get("role").String() == "system" {
@@ -1501,22 +1501,34 @@ func insertClaudeMidConversationSystemBlocksDoc(doc *ojson.Doc, blocks []forward
 		}
 	}
 
-	systemMessages := make([]string, 0, len(blocks))
-	for _, block := range blocks {
-		content := "[" + buildForwardedSystemBlock(block.Text, block, isExplicit) + "]"
-		systemMessages = append(systemMessages, `{"role":"system","content":`+content+"}")
-	}
-	rawMessages := make([]string, 0, len(messageBlocks)+len(systemMessages))
-	for idx, message := range messageBlocks {
-		if idx == insertAt {
-			rawMessages = append(rawMessages, systemMessages...)
-		}
+	rawMessages := make([]string, 0, len(messageBlocks)+len(blocks))
+	for _, message := range messageBlocks[:insertAt] {
 		rawMessages = append(rawMessages, message.Raw)
 	}
-	if insertAt == len(messageBlocks) {
-		rawMessages = append(rawMessages, systemMessages...)
+	for _, block := range blocks {
+		content := "[" + buildForwardedSystemBlock(block.Text, block, isExplicit) + "]"
+		rawMessages = append(rawMessages, `{"role":"system","content":`+content+"}")
 	}
-	return doc.SetRawBytes("messages", []byte("["+strings.Join(rawMessages, ",")+"]")) == nil
+	for _, message := range messageBlocks[insertAt:] {
+		rawMessages = append(rawMessages, message.Raw)
+	}
+	// Build the array in one buffer: joining, wrapping and converting it
+	// separately would each copy the whole conversation.
+	size := len("[]") + len(rawMessages)
+	for _, raw := range rawMessages {
+		size += len(raw)
+	}
+	var out strings.Builder
+	out.Grow(size)
+	out.WriteByte('[')
+	for idx, raw := range rawMessages {
+		if idx > 0 {
+			out.WriteByte(',')
+		}
+		out.WriteString(raw)
+	}
+	out.WriteByte(']')
+	return doc.SetRaw("messages", out.String()) == nil
 }
 
 func claudeMessageContentText(content ojson.Result) string {

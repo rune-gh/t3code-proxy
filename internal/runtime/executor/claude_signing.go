@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"sort"
 	"strings"
@@ -319,14 +320,9 @@ func signAnthropicMessagesBody(body []byte) ([]byte, error) {
 
 	unsignedBody := bytes.Clone(body)
 	copy(unsignedBody[cchOffset:cchOffset+claudeCCHLength], claudeCCHZero)
-	normalizedBody, err := normalizeClaudeCCHInput(unsignedBody)
-	if err != nil {
-		return nil, fmt.Errorf("normalize Claude CCH input: %w", err)
-	}
-
 	hasher := xxHash64.New(claudeCCHSeed)
-	if _, err = hasher.Write(normalizedBody); err != nil {
-		return nil, fmt.Errorf("hash Claude CCH input: %w", err)
+	if err := writeClaudeCCHInput(hasher, unsignedBody); err != nil {
+		return nil, fmt.Errorf("normalize Claude CCH input: %w", err)
 	}
 	cch := fmt.Sprintf("%05x", hasher.Sum64()&0xFFFFF)
 	copy(unsignedBody[cchOffset:cchOffset+claudeCCHLength], cch)
@@ -386,11 +382,11 @@ func isLowerHex(value []byte) bool {
 	return true
 }
 
-// normalizeClaudeCCHInput builds the hash view without reserializing JSON.
-// Model string values are emptied, while dispatch-only members are omitted.
-func normalizeClaudeCCHInput(body []byte) ([]byte, error) {
+// writeClaudeCCHInput writes the hash view of body to w without reserializing
+// JSON. Model string values are emptied, while dispatch-only members are omitted.
+func writeClaudeCCHInput(w io.Writer, body []byte) error {
 	if !json.Valid(body) {
-		return nil, fmt.Errorf("invalid JSON body")
+		return fmt.Errorf("invalid JSON body")
 	}
 
 	scanner := claudeCCHJSONScanner{
@@ -398,27 +394,28 @@ func normalizeClaudeCCHInput(body []byte) ([]byte, error) {
 		edits: make([]claudeCCHNormalizationEdit, 0),
 	}
 	if err := scanner.parseValue(true); err != nil {
-		return nil, err
+		return err
 	}
 	scanner.skipWhitespace()
 	if scanner.pos != len(body) {
-		return nil, fmt.Errorf("unexpected JSON data at byte %d", scanner.pos)
+		return fmt.Errorf("unexpected JSON data at byte %d", scanner.pos)
 	}
 
 	sort.Slice(scanner.edits, func(i, j int) bool {
 		return scanner.edits[i].start < scanner.edits[j].start
 	})
-	normalized := make([]byte, 0, len(body))
 	last := 0
 	for _, edit := range scanner.edits {
 		if edit.start < last || edit.end > len(body) {
-			return nil, fmt.Errorf("overlapping CCH normalization edit at byte %d", edit.start)
+			return fmt.Errorf("overlapping CCH normalization edit at byte %d", edit.start)
 		}
-		normalized = append(normalized, body[last:edit.start]...)
+		if _, err := w.Write(body[last:edit.start]); err != nil {
+			return err
+		}
 		last = edit.end
 	}
-	normalized = append(normalized, body[last:]...)
-	return normalized, nil
+	_, err := w.Write(body[last:])
+	return err
 }
 
 func (scanner *claudeCCHJSONScanner) parseValue(collect bool) error {

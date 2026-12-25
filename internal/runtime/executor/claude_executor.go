@@ -143,7 +143,7 @@ func sanitizeClaudeMessagesForClaudeUpstreamDoc(doc *ojson.Doc, targetModel stri
 			partPath := fmt.Sprintf("messages.%d.content.%d", i, j)
 			partType := part.Get("type").String()
 			if partType == "tool_use" {
-				if stripClaudeToolUseProvenanceFieldsDoc(doc, partPath) {
+				if claudeToolUseHasProvenanceFields(part) && stripClaudeToolUseProvenanceFieldsDoc(doc, partPath) {
 					modified = true
 					report.DroppedSignatures++
 				}
@@ -213,6 +213,17 @@ func sanitizeClaudeMessagesForClaudeUpstreamDoc(doc *ojson.Doc, targetModel stri
 		_ = doc.Delete(fmt.Sprintf("messages.%d", droppedMessages[k]))
 	}
 	return report, modified
+}
+
+// claudeToolUseHasProvenanceFields checks the block itself, because looking up
+// messages.<i>.content.<j> in the document scans the history before it each time.
+func claudeToolUseHasProvenanceFields(part ojson.Result) bool {
+	for _, field := range []string{"signature", "thoughtSignature", "thought_signature", "extra_content", "model"} {
+		if part.Get(field).Exists() {
+			return true
+		}
+	}
+	return false
 }
 
 func stripClaudeToolUseProvenanceFieldsDoc(doc *ojson.Doc, partPath string) bool {
