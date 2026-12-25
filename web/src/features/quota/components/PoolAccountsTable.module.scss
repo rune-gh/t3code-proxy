@@ -250,19 +250,6 @@ $line: 28px;
   color: var(--muted-foreground);
 }
 
-/* Budget windows (API keys): money under the percent. */
-.meter:has(.money) {
-  flex-wrap: wrap;
-  row-gap: 0;
-}
-
-.money {
-  flex-basis: 100%;
-  color: var(--muted-foreground);
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-}
-
 /* ---------- expandable account rows ---------- */
 
 .disclosure {

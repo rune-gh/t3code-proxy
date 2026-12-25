@@ -1,4 +1,4 @@
-/** Mistral's API and Vibe Code budgets read as one monthly percentage. */
+/** Mistral's API and Vibe Code limits each read as an account of their own. */
 
 import { describe, expect, test } from 'bun:test';
 import { createElement } from 'react';
@@ -8,15 +8,16 @@ import { normalizeQuotaHistory } from '../src/services/api/quotaHistory';
 import { buildPoolAccountRows } from '../src/features/quota/accountRows';
 import { PoolAccountsTable } from '../src/features/quota/components/PoolAccountsTable';
 import { buildPoolView, HOUR_MS, poolChartWindows } from '../src/features/quota/poolModel';
-import { combineMistralBudgets } from '../src/utils/quota/mistralBudgets';
+import { buildResetLanes } from '../src/features/quota/resetCalendarModel';
+import { countLogins, splitMistralBudgets } from '../src/utils/quota/mistralBudgets';
 
 const NOW = Date.UTC(2026, 11, 25, 17);
 const RESET = Date.UTC(2027, 0, 1);
 
-type Budget = { used: number; amount?: number; currency?: string; resetsAt?: number };
-const windowOf = (label: string, { used, amount, currency = 'USD', resetsAt = RESET }: Budget) => ({
+type Budget = { used: number; amount?: number; currency?: string };
+const windowOf = (label: string, { used, amount, currency = 'USD' }: Budget) => ({
   used_percent: used,
-  resets_at: resetsAt,
+  resets_at: RESET,
   period_hours: 744,
   label,
   ...(amount ? { budget: amount, currency } : {}),
@@ -24,120 +25,152 @@ const windowOf = (label: string, { used, amount, currency = 'USD', resetsAt = RE
 const API = { used: 100, amount: 15 };
 const VIBE = { used: 20, amount: 150 };
 
-const historyOf = (samples: { t: number; api?: Budget; vibe?: Budget }[], provider = 'mistral') =>
-  combineMistralBudgets(
+type SampleInput = { t: number; api?: Budget; vibe?: Budget; auth?: string; error?: string };
+const historyOf = (samples: SampleInput[], provider = 'mistral', logins = ['m']) =>
+  splitMistralBudgets(
     normalizeQuotaHistory({
       enabled: true,
       now: NOW,
-      accounts: [{ auth_index: 'm', provider, label: 'Mistral EDU', plan: 'EDU' }],
-      samples: samples.map(({ t, api, vibe }) => ({
+      accounts: logins.map((auth_index) => ({
+        auth_index,
+        provider,
+        label: `key ${auth_index}`,
+        plan: 'EDU',
+        weight: 1,
+      })),
+      samples: samples.map(({ t, api, vibe, auth = 'm', error = '' }) => ({
         t,
-        auth_index: 'm',
+        auth_index: auth,
         windows: {
           ...(api ? { api_monthly: windowOf('API usage', api) } : {}),
           ...(vibe ? { vibe_monthly: windowOf('Vibe Code', vibe) } : {}),
         },
-        error: '',
+        error,
       })),
     })
   );
 
-const rowsAt = (history: ReturnType<typeof historyOf>, now: number) =>
+const rowsAt = (history: ReturnType<typeof historyOf>, now = NOW) =>
   buildPoolAccountRows(
     history,
     'mistral',
-    [{ authIndex: 'm', label: 'Mistral EDU', plan: 'EDU', disabled: false }],
+    history.accounts.map(({ authIndex, label, plan, disabled }) => ({
+      authIndex,
+      label,
+      plan,
+      disabled,
+    })),
     now,
-    { windowKeys: ['monthly'], primary: 'monthly' }
+    // A plan weight must not flatten the two limits: they share the plan.
+    { windowKeys: ['monthly'], primary: 'monthly', weights: { edu: 3 } }
   );
+const rowOf = (history: ReturnType<typeof historyOf>, label: string, now = NOW) =>
+  rowsAt(history, now).find((row) => row.label === label)!;
 
-describe('combined Mistral budgets', () => {
+describe('separate Mistral limits', () => {
   const history = historyOf([{ t: NOW, api: API, vibe: VIBE }]);
 
-  test('money left over money allowed, not an average of the two percentages', () => {
-    const windows = history.samples[0].windows;
-    expect(Object.keys(windows)).toEqual(['monthly']);
-    // $15 + $30 spent of $165.
-    expect(windows.monthly.usedPercent).toBeCloseTo((100 * 45) / 165, 6);
-    expect(windows.monthly.resetsAt).toBe(RESET);
+  test('one account per limit, both on the monthly window, still one login', () => {
+    expect(history.accounts.map((a) => [a.authIndex, a.label, a.budgetOf])).toEqual([
+      ['m:vibe_monthly', 'Vibe Code', 'm'],
+      ['m:api_monthly', 'API usage', 'm'],
+    ]);
+    expect(poolChartWindows('mistral', history)).toEqual(['monthly']);
+    expect(countLogins(history.accounts)).toBe(1);
   });
 
-  test('one chart line, and the pool is not empty while one budget has money', () => {
-    expect(poolChartWindows('mistral', history)).toEqual(['monthly']);
+  test('each limit has its own reading and is exhausted alone', () => {
+    const api = rowOf(history, 'API usage');
+    const vibe = rowOf(history, 'Vibe Code');
+    expect([api.weekly?.remaining, api.exhausted]).toEqual([0, true]);
+    expect([vibe.weekly?.remaining, vibe.exhausted]).toEqual([80, false]);
+    expect(vibe.weekly?.resetsAt).toBe(RESET);
+    expect(rowOf(history, 'API usage', RESET + HOUR_MS).weekly?.remaining).toBe(100);
+  });
+
+  test('the pool counts each limit by its money', () => {
     const view = buildPoolView(history, {
       provider: 'mistral',
       window: 'monthly',
+      weights: { edu: 3 },
       now: NOW,
       spanStart: NOW - 24 * HOUR_MS,
       spanEnd: NOW + 240 * HOUR_MS,
       burnWindowHours: 6,
       futureUsage: 'same',
     });
-    expect(Math.round(view.current)).toBe(73);
-    expect(view.poolEmptyAt).toBeNull();
-    expect(view.nextReset?.at).toBe(RESET);
+    // $150 is 100%, $15 is 10%: 80% of the first and none of the second are left.
+    expect(view.max).toBeCloseTo(110, 6);
+    expect(view.current).toBeCloseTo(80, 6);
   });
 
-  test('the account shows one percentage, no money, and is not exhausted', () => {
-    const rows = rowsAt(history, NOW);
-    expect(rows[0].exhausted).toBe(false);
+  test('the table lists both limits with their capacity, and no money', () => {
     const markup = renderToStaticMarkup(
       createElement(PoolAccountsTable, {
         provider: 'mistral',
         providerLabel: 'Mistral',
-        rows,
+        rows: rowsAt(history),
         windowColumns: [{ key: 'monthly', label: 'Monthly' }],
+        resetColumns: [{ key: 'monthly', label: 'Monthly' }],
         now: NOW,
         locale: 'en',
         renderDetail: () => null,
       })
     );
-    expect(markup).toContain('73%');
+    for (const text of ['API usage', 'Vibe Code', '80%', '10%', 'Exhausted']) {
+      expect(markup).toContain(text);
+    }
     expect(markup).not.toContain('spent');
-    expect(markup).not.toContain('Exhausted');
   });
 
-  test('both budgets empty is exhausted', () => {
-    const empty = historyOf([{ t: NOW, api: API, vibe: { ...VIBE, used: 100 } }]);
-    expect(rowsAt(empty, NOW)[0].exhausted).toBe(true);
-  });
-
-  test('the account details keep each budget, refilled once the reset passes', () => {
-    const parts = rowsAt(history, NOW)[0].windows.monthly?.parts;
-    expect(parts?.map((part) => [part.label, Math.round(part.remaining)])).toEqual([
-      ['API usage', 0],
-      ['Vibe Code', 80],
+  test('the reset calendar names each lane by its limit and keeps the money', () => {
+    expect(
+      buildResetLanes(history, { now: NOW }).map((lane) => [lane.accountLabel, lane.budget?.amount])
+    ).toEqual([
+      ['Vibe Code', 150],
+      ['API usage', 15],
     ]);
-    const after = rowsAt(history, RESET + HOUR_MS)[0].windows.monthly;
-    expect(after?.remaining).toBe(100);
-    expect(after?.parts?.map((part) => part.remaining)).toEqual([100, 100]);
   });
 
-  test('overspending one budget takes nothing out of the other', () => {
-    const over = historyOf([{ t: NOW, api: { ...API, used: 130 }, vibe: { ...VIBE, used: 0 } }]);
-    expect(over.samples[0].windows.monthly.usedPercent).toBeCloseTo((100 * 15) / 165, 6);
-  });
-
-  test('a reading that misses one budget does not move the line', () => {
+  test('a reading that misses one limit keeps its last value; a failed one marks both', () => {
     const gap = historyOf([
-      { t: NOW - HOUR_MS, api: API, vibe: VIBE },
-      { t: NOW, vibe: VIBE },
+      { t: NOW - 2 * HOUR_MS, api: API, vibe: VIBE },
+      { t: NOW - HOUR_MS, vibe: { ...VIBE, used: 30 } },
+      { t: NOW, error: 'timeout' },
     ]);
-    expect(gap.samples[1].windows).toEqual({});
-    expect(Math.round(rowsAt(gap, NOW)[0].windows.monthly!.remaining)).toBe(73);
+    expect(rowOf(gap, 'API usage').weekly?.remaining).toBe(0);
+    expect(rowOf(gap, 'Vibe Code').weekly?.remaining).toBe(70);
+    expect(rowsAt(gap).map((row) => row.error)).toEqual(['timeout', 'timeout']);
   });
 
-  test('budgets that cannot be added up stay separate', () => {
-    const keys = (api: Budget | undefined, vibe: Budget) =>
-      Object.keys(historyOf([{ t: NOW, api, vibe }]).samples[0].windows);
-    const both = ['api_monthly', 'vibe_monthly'];
-    expect(keys({ used: 5 }, VIBE)).toEqual(both);
-    expect(keys({ ...API, currency: 'EUR' }, VIBE)).toEqual(both);
-    expect(keys({ ...API, resetsAt: RESET - HOUR_MS }, VIBE)).toEqual(both);
-    expect(keys(undefined, VIBE)).toEqual(['vibe_monthly']);
+  test('limits whose money cannot be compared weigh the same', () => {
+    const weights = (api: Budget) =>
+      historyOf([{ t: NOW, api, vibe: VIBE }]).accounts.map((account) => account.weight);
+    expect(weights({ used: 5 })).toEqual([1, 1]);
+    expect(weights({ ...API, currency: 'EUR' })).toEqual([1, 1]);
   });
 
-  test('other providers are left alone', () => {
+  test('two customers get named limits on one scale', () => {
+    const two = historyOf(
+      [
+        { t: NOW, api: API, vibe: VIBE },
+        { t: NOW, auth: 'n', vibe: { used: 0, amount: 30 } },
+      ],
+      'mistral',
+      ['m', 'n']
+    );
+    expect(two.accounts.map((a) => [a.label, a.weight])).toEqual([
+      ['key m · Vibe Code', 10],
+      ['key m · API usage', 1],
+      ['key n · Vibe Code', 2],
+    ]);
+    expect(countLogins(two.accounts)).toBe(2);
+  });
+
+  test('an unread account and other providers are left alone', () => {
+    expect(historyOf([{ t: NOW, error: 'timeout' }]).accounts.map((a) => a.authIndex)).toEqual([
+      'm',
+    ]);
     const other = historyOf([{ t: NOW, api: API, vibe: VIBE }], 'qoder');
     expect(Object.keys(other.samples[0].windows)).toEqual(['api_monthly', 'vibe_monthly']);
   });

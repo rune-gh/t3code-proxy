@@ -98,7 +98,7 @@ describe('accounts table rows', () => {
     { windowKeys: ['api_monthly'], primary: 'api_monthly' }
   );
 
-  test('budget windows show money spent beside the percent', () => {
+  test('budget windows leave money to the account details', () => {
     expect(rows[0].windows.api_monthly?.budget).toEqual({ amount: 15, currency: 'USD' });
     const markup = renderToStaticMarkup(
       createElement(PoolAccountsTable, {
@@ -112,7 +112,7 @@ describe('accounts table rows', () => {
       })
     );
     expect(markup).toContain('97%');
-    expect(markup).toContain('$0.39 of $15 spent');
+    expect(markup).not.toContain('spent');
     // Each account opens its detail from a disclosure button, closed at first.
     expect(markup).toContain('aria-expanded="false"');
     expect(markup).not.toContain('>detail<');

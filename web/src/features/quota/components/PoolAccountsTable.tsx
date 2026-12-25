@@ -32,7 +32,6 @@ import type { PoolProvider } from '../poolModel';
 import {
   formatCapacity,
   formatDuration,
-  formatMoney,
   formatMonthDay,
   formatPoolPercent,
   formatResetInstant,
@@ -134,18 +133,6 @@ function Meter({
       <span className={styles.meterValue} aria-hidden="true">
         {formatPoolPercent(value)}
       </span>
-      {reading.budget && (
-        <span className={styles.money}>
-          {t('quota_accounts.money_spent', {
-            spent: formatMoney(
-              (reading.budget.amount * (100 - reading.remaining)) / 100,
-              reading.budget.currency,
-              locale
-            ),
-            budget: formatMoney(reading.budget.amount, reading.budget.currency, locale),
-          })}
-        </span>
-      )}
     </span>
   );
   if (!reset || reading.resetsAt === null) return meter;
@@ -236,10 +223,7 @@ export function PoolAccountsTable({
         ? { now, exact: false }
         : undefined;
 
-  const columnCount =
-    3 +
-    (generic ? windowColumns.length : 2) +
-    (showCredits ? 1 : 0);
+  const columnCount = 3 + (generic ? windowColumns.length : 2) + (showCredits ? 1 : 0);
 
   /** Everything worth knowing about an account beyond its numbers, on one line under its name. */
   const statusesOf = (row: PoolAccountRow): AccountStatus[] => {

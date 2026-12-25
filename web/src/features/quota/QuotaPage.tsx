@@ -71,7 +71,6 @@ import {
 import { formatPlanName, formatWeight } from './poolPrefs';
 import { liveReadFor, type LiveRead } from './liveWindows';
 import { resetColumns, windowColumns } from './poolWindowLabels';
-import { formatMoney } from './poolFormat';
 import { QUOTA_HISTORY_POLL_MS, useQuotaHistory } from './hooks/useQuotaHistory';
 import { useAccountOrder } from './hooks/useAccountOrder';
 import { usePlanWeights } from './hooks/usePlanWeights';
@@ -81,7 +80,6 @@ import {
   buildPoolAccountRows,
   isReadingStale,
   latestReadingAt,
-  windowPartLines,
   type PoolAccountInput,
   type PoolAccountRow,
 } from './accountRows';
@@ -118,6 +116,7 @@ import { useDevinQuotaAutoLoad } from './providers/devin/useDevinQuotaAutoLoad';
 import { useQuotaActions } from './hooks/useQuotaActions';
 import { useQuotaBatchLoader } from './hooks/useQuotaBatchLoader';
 import { readQuotaUiState, readShowEmails, writeQuotaUiState, writeShowEmails } from './uiState';
+import { countLogins } from '@/utils/quota/mistralBudgets';
 import styles from './QuotaPage.module.scss';
 
 /** Accounts in the non-pooled section before its search/sort toolbar appears. */
@@ -347,10 +346,12 @@ export function QuotaPage() {
   const historyOnlyCounts = useMemo(() => {
     const out: Record<string, number> = {};
     if (!historyReady) return out;
-    quotaHistory.history!.accounts.forEach((account) => {
-      if (isHistoryOnlyProvider(account.provider) && !account.disabled) {
-        out[account.provider] = (out[account.provider] ?? 0) + 1;
-      }
+    HISTORY_ONLY_PROVIDERS.forEach((provider) => {
+      out[provider] = countLogins(
+        quotaHistory.history!.accounts.filter(
+          (account) => account.provider === provider && !account.disabled
+        )
+      );
     });
     return out;
   }, [historyReady, quotaHistory.history]);
@@ -709,12 +710,17 @@ export function QuotaPage() {
               signIn: signIns.get(account.authIndex),
             }));
       const windows = isLivePoolProvider(provider) ? [] : providerWindows(poolHistory, provider);
+      // Separate limits of one login (Mistral): the key a request uses decides which one pays.
+      const limits = poolHistory.accounts
+        .filter((account) => account.provider === provider && account.budgetOf)
+        .map((account) => account.authIndex);
       out[provider] = buildPoolAccountRows(poolHistory, provider, inputs, now, {
         // Columns read shortest first, like 5-hour before weekly.
         windowKeys: [...windows].reverse().map((window) => window.key),
         primary: orderingWindowKey(poolHistory, provider, windows),
         weights: effectiveWeightsFor(provider),
-        order: orders?.[provider],
+        order: orders?.[provider]?.length ? orders[provider] : limits,
+        routed: limits.length === 0,
       });
     });
     return out;
@@ -811,10 +817,11 @@ export function QuotaPage() {
         candidate.type === provider && historyAuthIndex(candidate.file) === row.authIndex
     );
     const recorded: HistoryAccountDetailProps = {
-      windows: windowKeys.flatMap(({ key, label }) => {
-        const reading = row.windows[key] ?? null;
-        return [{ key, label, reading }, ...windowPartLines(reading)];
-      }),
+      windows: windowKeys.map(({ key, label }) => ({
+        key,
+        label,
+        reading: row.windows[key] ?? null,
+      })),
       lastReadAt: row.lastReadAt,
       error: row.error,
       now,
@@ -956,26 +963,6 @@ export function QuotaPage() {
         onChange={handleTabChange}
       />
     ) : null;
-
-  /** Money spent in the pool's window, for windows with a budget ("$0.39 of $15 spent"). */
-  const budgetHint = (rows: readonly PoolAccountRow[], key: string): string | undefined => {
-    let spent = 0;
-    let budget = 0;
-    let currency: string | null = null;
-    for (const row of rows) {
-      const reading = row.disabled ? null : row.windows[key];
-      if (!reading?.budget) continue;
-      if (currency !== null && currency !== reading.budget.currency) return undefined;
-      currency = reading.budget.currency;
-      budget += reading.budget.amount;
-      spent += (reading.budget.amount * (100 - reading.remaining)) / 100;
-    }
-    if (currency === null) return undefined;
-    return t('quota_accounts.money_spent', {
-      spent: formatMoney(spent, currency, locale),
-      budget: formatMoney(budget, currency, locale),
-    });
-  };
 
   return (
     <div ref={pageRef} className={`${styles.page} ${showEmails ? '' : styles.hideEmails}`}>
@@ -1180,7 +1167,12 @@ export function QuotaPage() {
                 futureUsage={futureUsage}
                 resolvedTheme={resolvedTheme}
                 locale={locale}
-                accountCount={providerEntries.length || rows.length}
+                accountCount={
+                  providerEntries.length ||
+                  countLogins(
+                    poolHistory.accounts.filter((account) => account.provider === provider)
+                  )
+                }
                 signInRequired={
                   rows.some((row) => row.signIn === 'required') &&
                   rows.every((row) => row.disabled || row.signIn === 'required')
@@ -1188,7 +1180,6 @@ export function QuotaPage() {
                 loading={poolLoading}
                 lastReadAt={lastReadAt}
                 stale={isReadingStale(lastReadAt, now, historyIntervalSeconds)}
-                headlineHint={(window) => budgetHint(rows, window)}
                 bankedResets={
                   provider === 'codex'
                     ? totalBankedCredits(

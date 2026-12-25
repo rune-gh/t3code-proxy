@@ -1,76 +1,92 @@
 /**
- * Mistral bills one customer against two monthly budgets, API usage and Vibe
- * Code, and one key can draw on both. The hub records them separately; the
- * panel reads them as one `monthly` window: the money left in both budgets
- * over the money both allow. The budgets stay on the window as `parts`, for
- * the account details.
+ * Mistral gives one customer two separate monthly limits, API usage and Vibe
+ * Code, and the hub records both on one account. The panel reads each limit
+ * as an account of its own, so it gets a row, a share of the pool and a reset
+ * like any other account. A limit's weight is the money it allows, so $15
+ * beside $150 counts as 10% beside 100%.
  */
 
 import type {
   QuotaHistory,
+  QuotaHistoryAccount,
+  QuotaHistorySample,
   QuotaHistoryWindow,
-  QuotaHistoryWindowPart,
 } from '@/services/api/quotaHistory';
-import { HOUR_MS } from '@/utils/time/durations';
 
 export const MISTRAL_MONTHLY = 'monthly';
-const BUDGET_KEYS = ['api_monthly', 'vibe_monthly'] as const;
+/** Vibe Code first: it is the larger limit. */
+export const MISTRAL_BUDGET_KEYS = ['vibe_monthly', 'api_monthly'] as const;
 
-/** A reading that lists one budget only is skipped this long after one that listed both. */
-const PARTIAL_GRACE_MS = 6 * HOUR_MS;
+/** Row ID of one limit of an account. */
+export const budgetAccountId = (authIndex: string, budgetKey: string): string =>
+  `${authIndex}:${budgetKey}`;
 
-/** One window for both budgets; null unless both state money in the same currency. */
-function combine(windows: Record<string, QuotaHistoryWindow>): QuotaHistoryWindow | null {
-  const parts: QuotaHistoryWindowPart[] = [];
-  for (const key of BUDGET_KEYS) {
-    const window = windows[key];
-    if (window?.usedPercent == null || !window.budget) return null;
-    parts.push({
-      key,
-      label: window.label ?? key,
-      // Overspending one budget takes nothing out of the other.
-      usedPercent: Math.min(100, Math.max(0, window.usedPercent)),
-      budget: window.budget,
-    });
-  }
-  const [api, vibe] = BUDGET_KEYS.map((key) => windows[key]);
-  if (parts[0].budget.currency !== parts[1].budget.currency) return null;
-  // Both budgets renew with the calendar month; apart, neither refill is the pool's.
-  if (api.resetsAt !== vibe.resetsAt) return null;
-  const total = parts.reduce((sum, part) => sum + part.budget.amount, 0);
-  const spent = parts.reduce((sum, part) => sum + part.budget.amount * part.usedPercent, 0);
-  return {
-    usedPercent: spent / total,
-    resetsAt: api.resetsAt,
-    periodHours: api.periodHours ?? vibe.periodHours,
-    parts,
-  };
+/** How many logins a list of accounts stands for; one login's limits count once. */
+export const countLogins = (
+  accounts: readonly Pick<QuotaHistoryAccount, 'authIndex' | 'budgetOf'>[]
+): number => new Set(accounts.map((account) => account.budgetOf ?? account.authIndex)).size;
+
+/** Money per limit when every limit states it in one currency, else null. */
+function comparableAmounts(latest: readonly QuotaHistoryWindow[]): number[] | null {
+  const amounts = latest.flatMap(({ budget }) => (budget ? [budget.amount] : []));
+  const currencies = new Set(latest.map(({ budget }) => budget?.currency));
+  return amounts.length === latest.length && currencies.size === 1 ? amounts : null;
 }
 
-/** The history with each Mistral account's two budgets as one `monthly` window. */
-export function combineMistralBudgets(history: QuotaHistory): QuotaHistory {
-  const mistral = new Set(
+/** The history with each Mistral account's monthly limits as separate accounts. */
+export function splitMistralBudgets(history: QuotaHistory): QuotaHistory {
+  // Newest reading of each limit, per account. Samples arrive oldest first.
+  const latest = new Map<string, Map<string, QuotaHistoryWindow>>(
     history.accounts
       .filter((account) => account.provider === 'mistral')
-      .map((account) => account.authIndex)
+      .map((account) => [account.authIndex, new Map()])
   );
-  if (mistral.size === 0) return history;
-  const combinedAt = new Map<string, number>();
-  // Samples arrive oldest first.
-  const samples = history.samples.map((sample) => {
-    if (!mistral.has(sample.authIndex)) return sample;
-    const { api_monthly: api, vibe_monthly: vibe, ...rest } = sample.windows;
-    if (!api && !vibe) return sample;
-    const monthly = combine(sample.windows);
-    if (monthly) {
-      combinedAt.set(sample.authIndex, sample.t);
-      return { ...sample, windows: { ...rest, [MISTRAL_MONTHLY]: monthly } };
-    }
-    // One budget missing from a reading says nothing about the total.
-    const last = combinedAt.get(sample.authIndex);
-    return last !== undefined && sample.t - last <= PARTIAL_GRACE_MS
-      ? { ...sample, windows: rest }
-      : sample;
+  if (latest.size === 0) return history;
+  history.samples.forEach((sample) => {
+    MISTRAL_BUDGET_KEYS.forEach((key) => {
+      const window = sample.windows[key];
+      if (window) latest.get(sample.authIndex)?.set(key, window);
+    });
   });
-  return { ...history, samples };
+
+  const keysOf = (authIndex: string) =>
+    MISTRAL_BUDGET_KEYS.filter((key) => latest.get(authIndex)?.has(key));
+
+  // One scale for the whole pool, so limits of two customers compare too.
+  const amounts = comparableAmounts(
+    [...latest.values()].flatMap((windows) => [...windows.values()])
+  );
+  const smallest = amounts?.length ? Math.min(...amounts) : null;
+
+  const accounts = history.accounts.flatMap((account): QuotaHistoryAccount[] => {
+    const keys = keysOf(account.authIndex);
+    if (keys.length === 0) return [account];
+    return keys.map((key) => {
+      const window = latest.get(account.authIndex)!.get(key)!;
+      const name = window.label ?? key;
+      return {
+        ...account,
+        authIndex: budgetAccountId(account.authIndex, key),
+        budgetOf: account.authIndex,
+        label: latest.size > 1 && account.label ? `${account.label} · ${name}` : name,
+        weight: smallest && window.budget ? window.budget.amount / smallest : 1,
+      };
+    });
+  });
+
+  const samples = history.samples.flatMap((sample): QuotaHistorySample[] => {
+    const keys = keysOf(sample.authIndex);
+    if (keys.length === 0) return [sample];
+    return keys.map((key) => {
+      const window = sample.windows[key];
+      const windows: QuotaHistorySample['windows'] = {};
+      if (window) {
+        windows[MISTRAL_MONTHLY] = { ...window };
+        // The row carries the limit's name; its window is simply the month.
+        delete windows[MISTRAL_MONTHLY].label;
+      }
+      return { ...sample, authIndex: budgetAccountId(sample.authIndex, key), windows };
+    });
+  });
+  return { ...history, accounts, samples };
 }
