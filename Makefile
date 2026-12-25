@@ -8,6 +8,15 @@ CONFIG ?= config.yaml
 # Space-separated goos/goarch list for `make release`; empty means all targets.
 TARGETS ?=
 
+# Without -trimpath, Go keys its build and test caches on the checkout's directory, so each new
+# worktree compiles and tests everything again. Set GOFLAGS= to build with local paths.
+GOFLAGS ?= -trimpath
+export GOFLAGS
+
+# Limit `make test` to some packages or tests.
+PKG ?= ./...
+RUN ?=
+
 GO_PACKAGES := ./...
 SHELL_SCRIPTS := scripts/*.sh docker-build.sh
 
@@ -23,8 +32,8 @@ build: ## Build bin/t3code-proxy for this machine (embeds a staged web panel if 
 web: ## Build the web panel and stage it for embedding
 	@sh scripts/web.sh
 
-test: ## Run Go tests
-	go test ./...
+test: ## Run Go tests (PKG=./internal/api RUN=TestName to limit)
+	go test $(if $(RUN),-run '$(RUN)') $(PKG)
 
 test-web: ## Run web panel tests, lint, and build (bun run verify)
 	cd web && bun install --frozen-lockfile && bun run verify
