@@ -764,3 +764,73 @@ func TestBoltStore_InTransactionTimeSamplingAndTTLOverflowGuard(t *testing.T) {
 		t.Fatal("KVExpire(ttl=MaxInt64) error = nil, want overflow error")
 	}
 }
+
+func TestBoltStore_KVExpireSkipsWriteWithinSlack(t *testing.T) {
+	now := time.Unix(1700000000, 0).UTC()
+	store, errOpen := OpenBoltStore(filepath.Join(t.TempDir(), "slack.db"), WithNowFunc(func() time.Time { return now }), WithSweepInterval(0))
+	if errOpen != nil {
+		t.Fatalf("OpenBoltStore() error = %v", errOpen)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	writes := 0
+	runUpdate := store.runUpdate
+	store.runUpdate = func(fn func(*bbolt.Tx) error) error {
+		writes++
+		return runUpdate(fn)
+	}
+	ctx := context.Background()
+
+	tests := []struct {
+		name       string
+		storedTTL  time.Duration // zero stores no expiry
+		elapsed    time.Duration
+		ttl        time.Duration
+		wantOK     bool
+		wantWrites int
+		wantTTL    time.Duration
+	}{
+		{"same instant", time.Hour, 0, time.Hour, true, 0, time.Hour},
+		{"at slack", time.Hour, 6 * time.Minute, time.Hour, true, 0, 54 * time.Minute},
+		{"past slack", time.Hour, 6*time.Minute + 1, time.Hour, true, 1, time.Hour},
+		{"at slack cap", 24 * time.Hour, 30 * time.Minute, 24 * time.Hour, true, 0, 24*time.Hour - 30*time.Minute},
+		{"past slack cap", 24 * time.Hour, 30*time.Minute + 1, 24 * time.Hour, true, 1, 24 * time.Hour},
+		{"slightly shorter", time.Hour, 0, time.Hour - 1, true, 1, time.Hour - 1},
+		{"no expiry", 0, 0, time.Hour, true, 1, time.Hour},
+		{"expired", time.Hour, time.Hour, time.Hour, false, 1, 0},
+		{"delete", time.Hour, 0, 0, true, 1, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, errSet := store.KVSet(ctx, "k", []byte("v"), KVSetOptions{EX: tc.storedTTL}); errSet != nil {
+				t.Fatalf("KVSet() error = %v", errSet)
+			}
+			now = now.Add(tc.elapsed)
+			writes = 0
+			if ok, errExpire := store.KVExpire(ctx, "k", tc.ttl); errExpire != nil || ok != tc.wantOK {
+				t.Fatalf("KVExpire() = %v, %v; want %v, nil", ok, errExpire, tc.wantOK)
+			}
+			if writes != tc.wantWrites {
+				t.Fatalf("write transactions = %d, want %d", writes, tc.wantWrites)
+			}
+			if ttl, _, errTTL := store.KVTTL(ctx, "k"); errTTL != nil || ttl != tc.wantTTL {
+				t.Fatalf("KVTTL() = %v, %v; want %v, nil", ttl, errTTL, tc.wantTTL)
+			}
+		})
+	}
+
+	if errPut := runUpdate(func(tx *bbolt.Tx) error {
+		return tx.Bucket(boltKVBucket).Put([]byte("corrupt"), []byte{envelopeVersionV1})
+	}); errPut != nil {
+		t.Fatalf("store corrupted entry: %v", errPut)
+	}
+	if ok, errExpire := store.KVExpire(ctx, "corrupt", time.Hour); errExpire == nil || ok {
+		t.Fatalf("KVExpire(corrupt) = %v, %v; want false and an error", ok, errExpire)
+	}
+	if errClose := store.Close(); errClose != nil {
+		t.Fatalf("Close() error = %v", errClose)
+	}
+	if ok, errExpire := store.KVExpire(ctx, "k", time.Hour); !errors.Is(errExpire, errStoreClosed) || ok {
+		t.Fatalf("KVExpire(closed) = %v, %v; want false, errStoreClosed", ok, errExpire)
+	}
+}
