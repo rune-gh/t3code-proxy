@@ -33,6 +33,9 @@ func CheckAntigravityTargetModel(ctx context.Context, auth *Auth, model string, 
 	}
 	if state := existingModelState(auth, model); state != nil {
 		blocked, _, next := availabilityBlock(state.Unavailable, state.Quota.Exceeded, state.NextRetryAfter, state.Quota.NextRecoverAt, now)
+		if requestSent(ctx) && state.transientHoldUntil.After(now) && !next.After(state.transientHoldUntil) {
+			blocked, next = true, state.transientHoldUntil
+		}
 		if state.Status == StatusDisabled || (blocked && next.IsZero()) {
 			return &Error{Message: "selected Antigravity model is unavailable", HTTPStatus: http.StatusServiceUnavailable}
 		}

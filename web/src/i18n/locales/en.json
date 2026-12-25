@@ -1216,7 +1216,7 @@
         },
         "transientErrorCooldownSeconds": {
           "label": "Transient error cooldown (seconds)",
-          "hint": "Cooldown for upstream 408/500/502/503/504/520–526 errors. 0 uses the default 60 seconds; a negative value disables this cooldown."
+          "hint": "Cooldown for upstream 408/500/502/503/504/520–526 errors. 0 starts at 2 seconds and grows to 60 seconds while errors repeat; a positive value is fixed; a negative value disables this cooldown."
         },
         "videoResultAuthCacheTTL": {
           "label": "Video result credential cache TTL",
