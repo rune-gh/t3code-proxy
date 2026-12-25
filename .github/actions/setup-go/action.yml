@@ -1,0 +1,43 @@
+name: Set up Go
+description: Install Go and restore the compiled packages that CI last saved on main.
+
+outputs:
+  build:
+    description: Go build cache directory
+    value: ${{ steps.paths.outputs.build }}
+  mod:
+    description: Go module cache directory
+    value: ${{ steps.paths.outputs.mod }}
+  key:
+    description: Cache key without the commit
+    value: ${{ steps.paths.outputs.key }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: go.mod
+        # setup-go's cache is written once per go.sum, so the packages in this repository go
+        # stale in it. ci.yml's go-cache job refreshes this one from main instead.
+        cache: false
+    - name: cache paths
+      id: paths
+      shell: bash
+      run: |
+        # The release build uses -trimpath. Without it here, vet and test compile every
+        # package again.
+        echo "GOFLAGS=-trimpath" >> "$GITHUB_ENV"
+        {
+          echo "build=$(go env GOCACHE)"
+          echo "mod=$(go env GOMODCACHE)"
+          echo "key=go-$(go env GOVERSION)-${{ runner.os }}-${{ hashFiles('go.sum') }}"
+        } >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@v4
+      with:
+        path: |
+          ${{ steps.paths.outputs.build }}
+          ${{ steps.paths.outputs.mod }}
+        key: ${{ steps.paths.outputs.key }}-${{ github.sha }}
+        restore-keys: |
+          ${{ steps.paths.outputs.key }}-
