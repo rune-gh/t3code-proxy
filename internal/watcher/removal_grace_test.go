@@ -11,6 +11,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/rune-oai/t3code-proxy/internal/config"
+	coreauth "github.com/rune-oai/t3code-proxy/sdk/cliproxy/auth"
 )
 
 const graceAccount = "account.json"
@@ -238,6 +239,22 @@ func TestFileDroppedByScanLoadsWhenItReturnsUnchanged(t *testing.T) {
 	endRemovalGrace(f.w)
 	if !f.loaded("v1") {
 		t.Fatal("the file is back but its account is not")
+	}
+}
+
+// The hub registers a login it saved before the event for the new file arrives.
+func TestLoginRemovedBeforeItsFileEventIsDropped(t *testing.T) {
+	f := newGraceFixture(t)
+	const login = "login.json"
+	path := filepath.Join(filepath.Dir(f.path), login)
+	auth := &coreauth.Auth{ID: login, Provider: "codex", Attributes: map[string]string{coreauth.AttributePath: path}}
+	if !f.w.DispatchPersistedAuthUpdate(AuthUpdate{Action: AuthUpdateActionAdd, ID: login, Auth: auth}) {
+		t.Fatal("the login was not registered")
+	}
+	f.w.handleEvent(fsnotify.Event{Name: path, Op: fsnotify.Remove})
+	endRemovalGrace(f.w)
+	if f.w.currentAuths[login] != nil {
+		t.Fatal("the login's file is gone but its account is still loaded")
 	}
 }
 
