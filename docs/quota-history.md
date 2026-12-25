@@ -36,12 +36,13 @@ Monthly) narrows both.
 
 Providers the hub reads with an API key rather than a credential file, such as a Mistral EDU key
 with monthly budgets, exist only in the history; they get a tab, a pool and calendar lanes all the
-same, and a window with a budget reads in money beside percent ("$0.39 of $15 spent").
+same. Open an account to see the money behind a budget ("$0.39 of $15 spent").
 
-Mistral's API and Vibe Code budgets read as one **Monthly** percentage: the money left in both over
-the money both allow, so $15 of $15 and $30 of $150 spent leave 73%. Opening the account
-lists each budget. The hub still records and serves the two windows separately. They stay separate
-in the panel when they cannot be added up (no amount, different currencies or reset times).
+Mistral's API usage and Vibe Code are separate limits, so each gets its own row, capacity and
+reset, like two accounts of one pool. The larger budget counts as 100% and the other by its money:
+$15 beside $150 is 10%, and the pool reads "of 110%". Open a row to see its spending. Limits that
+state no amount, or use different currencies, weigh the same. The tab and the card still count one
+account.
 
 Pooled figures are in percent of the heaviest plan in the pool. That plan's account counts as
 100% and a lighter plan by its [plan weight](routing.md#plan-capacity): a Max 5x and a Pro

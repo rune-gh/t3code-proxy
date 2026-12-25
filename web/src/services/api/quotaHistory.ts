@@ -8,7 +8,7 @@
 
 import type { ApiError } from '@/types';
 import { isRecord } from '@/utils/helpers';
-import { combineMistralBudgets } from '@/utils/quota/mistralBudgets';
+import { splitMistralBudgets } from '@/utils/quota/mistralBudgets';
 import { apiClient } from './client';
 
 export interface QuotaHistoryWindow {
@@ -23,16 +23,6 @@ export interface QuotaHistoryWindow {
    * (Mistral: `budget: 15`, `currency: "USD"`). Absent for subscription windows.
    */
   budget?: QuotaBudget;
-  /** The budgets a combined window adds up (Mistral's `monthly`). */
-  parts?: QuotaHistoryWindowPart[];
-}
-
-export interface QuotaHistoryWindowPart {
-  /** Backend window key the hub records this budget under. */
-  key: string;
-  label: string;
-  usedPercent: number;
-  budget: QuotaBudget;
 }
 
 export interface QuotaBudget {
@@ -61,6 +51,8 @@ export interface QuotaHistoryAccount {
    * base-plan account). Absent on hubs that predate server-side plan weights.
    */
   weight?: number | null;
+  /** The hub's auth index, when this is one of several limits on that login (Mistral). */
+  budgetOf?: string;
 }
 
 export interface QuotaHistory {
@@ -199,7 +191,7 @@ export const quotaHistoryApi = {
     const params = { since: Math.floor(since), until: Math.ceil(until) };
     try {
       const payload = await apiClient.get<unknown>(PATH, { params });
-      return combineMistralBudgets(normalizeQuotaHistory(payload));
+      return splitMistralBudgets(normalizeQuotaHistory(payload));
     } catch (error) {
       if (isNotFound(error)) return EMPTY_QUOTA_HISTORY();
       throw error;

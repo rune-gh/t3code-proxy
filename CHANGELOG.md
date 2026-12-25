@@ -103,9 +103,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Web panel Overview: Mistral's API and Vibe Code budgets are one monthly percentage, weighted by
-  each budget's amount; opening the account still lists both. An account with one budget left is no
-  longer marked exhausted.
+- Web panel Overview: Mistral's API usage and Vibe Code each have their own row, capacity, reset
+  and place in the pool, weighted by the money they allow. An empty limit no longer marks the other
+  one exhausted. Opening a row shows its spending.
 - Web panel Overview: pool cards no longer show **First empty** and **Burn**. The recent burn rate
   is in the tooltip of the pool-empty estimate.
 - The embedded model catalogs (used with `-local-model` and until the first remote refresh) match

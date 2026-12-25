@@ -30,8 +30,6 @@ export interface WindowReading {
   readAt: number;
   /** Money the window allows (API-key providers with a budget). */
   budget?: QuotaBudget;
-  /** What is left of each budget a combined window adds up; only the account details list them. */
-  parts?: { key: string; label: string; remaining: number; budget: QuotaBudget }[];
   label?: string;
 }
 
@@ -70,6 +68,8 @@ export interface PoolAccountRow extends PoolAccountInput {
 
 export interface PoolRowOptions {
   order?: readonly string[];
+  /** False when the hub does not choose between these rows; none is then marked next. */
+  routed?: boolean;
   /**
    * Window columns for providers other than Claude and Codex, by backend key;
    * `primary` is the window that orders accounts (usually the longest).
@@ -116,29 +116,10 @@ export function readWindow(
       readAt: sample.t,
       ...(window.label ? { label: window.label } : {}),
       ...(window.budget ? { budget: window.budget } : {}),
-      ...(window.parts
-        ? {
-            parts: window.parts.map(({ key: partKey, label, usedPercent, budget }) => ({
-              key: partKey,
-              label,
-              remaining: passed ? 100 : 100 - usedPercent,
-              budget,
-            })),
-          }
-        : {}),
     };
   }
   return null;
 }
-
-/** The budgets behind a combined window (Mistral: API usage, Vibe Code), one line each. */
-export const windowPartLines = (reading: WindowReading | null) =>
-  (reading?.parts ?? []).map(({ key, label, remaining, budget }) => ({
-    key,
-    label,
-    // The combined line above them already says when they reset.
-    reading: { remaining, budget, resetsAt: null, readAt: reading!.readAt },
-  }));
 
 /** The hub's default `routing.plan-headroom-reserve`. */
 export const DEFAULT_HEADROOM_RESERVE = 10;
@@ -275,7 +256,10 @@ export function buildPoolAccountRows(
       ...limits,
       isNext: false,
       windows,
-      weight: weightForAccount({ plan, weight: recorded?.weight ?? null }, options.weights),
+      weight: weightForAccount(
+        { plan, weight: recorded?.weight ?? null, budgetOf: recorded?.budgetOf },
+        options.weights
+      ),
     };
   });
 
@@ -289,7 +273,7 @@ export function buildPoolAccountRows(
       !row.primaryExhausted &&
       order.includes(row.authIndex)
   );
-  const next = preferred?.authIndex ?? pickNextAccount(rows);
+  const next = options.routed === false ? null : (preferred?.authIndex ?? pickNextAccount(rows));
   rows.forEach((row) => {
     row.isNext = row.authIndex === next;
   });

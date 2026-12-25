@@ -83,8 +83,6 @@ export interface QuotaPoolCardProps {
   /** Newest recorded reading; null hides the line (live-only view). */
   lastReadAt?: number | null;
   stale?: boolean;
-  /** A line under a window's figure, e.g. money spent in a window with a budget. */
-  headlineHint?: (window: PoolWindowChoice) => string | undefined;
   /** Codex: banked resets over all accounts; null while unknown. */
   bankedResets?: number | null;
   /** Per-account table. */
@@ -129,7 +127,6 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
     lastReadAt = null,
     stale = false,
     bankedResets,
-    headlineHint,
     table,
     onReadNow,
     reading = false,
@@ -167,6 +164,11 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
       .forEach((account) => set.add(planKey(account.plan as string)));
     return [...set].sort();
   }, [history.accounts, provider]);
+
+  // Limits of one login are weighed by the money they allow, so plans have nothing to set.
+  const weighedByPlan = !history.accounts.some(
+    (account) => account.provider === provider && account.budgetOf
+  );
 
   const units = POOL_UNITS;
   const series: PoolChartSeries[] = lines.map((line, index) => ({
@@ -346,7 +348,6 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
               ? undefined
               : t('quota_pool.of_max', { max: units.value(primary.view.max) })
           }
-          hint={headlineHint?.(primary.key)}
         />
         <div className={styles.statRow}>
           {[...statsFor(primary.view), ...(banked ? [banked] : [])].map((stat) => (
@@ -372,7 +373,6 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
           </thead>
           <tbody>
             {series.map((line) => {
-              const hint = headlineHint?.(line.key);
               return (
                 <tr key={line.key} style={{ '--series-color': line.color } as CSSProperties}>
                   <th scope="row">
@@ -388,7 +388,6 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
                         {t('quota_pool.of_max', { max: units.value(line.view.max) })}
                       </span>
                     )}
-                    {hint && <span className={styles.seriesHint}>{hint}</span>}
                   </td>
                   {statsFor(line.view).map((stat) => (
                     <td key={stat.key}>{stat.value}</td>
@@ -419,123 +418,128 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
       description={description}
       actions={
         <div className={styles.headControls}>
-          <div className={styles.weightsAnchor} ref={weightsRef}>
-            <IconButton
-              size="sm"
-              aria-label={t('quota_pool.plan_weights_for', { provider: providerLabel })}
-              title={t('quota_pool.plan_weights')}
-              aria-expanded={weightsOpen}
-              aria-haspopup="dialog"
-              icon={<IconSlidersHorizontal size={16} />}
-              onClick={() => (weightsOpen ? setWeightsOpen(false) : openWeights())}
-            />
-            {weightsOpen && (
-              <form
-                className={styles.weightsPopover}
-                role="dialog"
+          {weighedByPlan && (
+            <div className={styles.weightsAnchor} ref={weightsRef}>
+              <IconButton
+                size="sm"
                 aria-label={t('quota_pool.plan_weights_for', { provider: providerLabel })}
-                onSubmit={submitWeights}
-              >
-                <div className={styles.weightsTitle}>{t('quota_pool.plan_weights')}</div>
-                <p className={styles.weightsHint}>
-                  {t('quota_pool.plan_weights_hint')}{' '}
-                  {weightsMode === 'local'
-                    ? t('quota_pool.plan_weights_local')
-                    : t('quota_pool.plan_weights_hub')}
-                </p>
-                {weightsMode === 'error' && (
-                  <p className={styles.weightsError} role="alert">
-                    {t('quota_pool.plan_weights_load_failed', { message: weightsError })}
+                title={t('quota_pool.plan_weights')}
+                aria-expanded={weightsOpen}
+                aria-haspopup="dialog"
+                icon={<IconSlidersHorizontal size={16} />}
+                onClick={() => (weightsOpen ? setWeightsOpen(false) : openWeights())}
+              />
+              {weightsOpen && (
+                <form
+                  className={styles.weightsPopover}
+                  role="dialog"
+                  aria-label={t('quota_pool.plan_weights_for', { provider: providerLabel })}
+                  onSubmit={submitWeights}
+                >
+                  <div className={styles.weightsTitle}>{t('quota_pool.plan_weights')}</div>
+                  <p className={styles.weightsHint}>
+                    {t('quota_pool.plan_weights_hint')}{' '}
+                    {weightsMode === 'local'
+                      ? t('quota_pool.plan_weights_local')
+                      : t('quota_pool.plan_weights_hub')}
                   </p>
-                )}
-                {weightsMode === 'loading' && (
-                  <p className={styles.weightsHint}>{t('quota_pool.plan_weights_loading')}</p>
-                )}
-                {plans.length === 0 ? (
-                  <p className={styles.weightsHint}>{t('quota_pool.plan_weights_empty')}</p>
-                ) : (
-                  plans.map((plan) => {
-                    const fallback = defaultWeights[plan];
-                    const inputId = `pool-weight-${provider}-${plan}`;
-                    const raw = draft[plan] ?? String(currentWeight(plan));
-                    const invalid = raw.trim() === '' || !isValidPlanWeight(Number(raw));
-                    return (
-                      <div key={plan} className={styles.weightRow}>
-                        <label htmlFor={inputId} className={styles.weightPlan}>
-                          <span>{formatPlanName(plan)}</span>
-                          {fallback !== undefined && (
-                            <span className={styles.weightDefault}>
-                              {t('quota_pool.plan_weight_default', {
-                                weight: formatWeight(fallback),
-                              })}
-                            </span>
-                          )}
-                        </label>
-                        <span className={styles.weightInputWrap}>
-                          <input
-                            id={inputId}
-                            type="number"
-                            inputMode="decimal"
-                            min={PLAN_WEIGHT_MIN}
-                            max={PLAN_WEIGHT_MAX}
-                            step="any"
-                            className={`input ${styles.weightInput}`}
-                            value={raw}
-                            disabled={!editable || saving}
-                            aria-invalid={invalid || undefined}
-                            onChange={(event) =>
-                              setDraft((previous) => ({ ...previous, [plan]: event.target.value }))
-                            }
-                          />
-                          <span aria-hidden="true">×</span>
-                        </span>
-                      </div>
-                    );
-                  })
-                )}
-                {draftInvalid && (
-                  <p className={styles.weightsError} role="alert">
-                    {t('quota_pool.plan_weights_invalid', {
-                      min: PLAN_WEIGHT_MIN,
-                      max: PLAN_WEIGHT_MAX,
-                    })}
-                  </p>
-                )}
-                {saveError && (
-                  <p className={styles.weightsError} role="alert">
-                    {t('quota_pool.plan_weights_save_failed', { message: saveError })}
-                  </p>
-                )}
-                {editable && plans.length > 0 && (
-                  <div className={styles.weightsActions}>
-                    {overridden.length > 0 && (
+                  {weightsMode === 'error' && (
+                    <p className={styles.weightsError} role="alert">
+                      {t('quota_pool.plan_weights_load_failed', { message: weightsError })}
+                    </p>
+                  )}
+                  {weightsMode === 'loading' && (
+                    <p className={styles.weightsHint}>{t('quota_pool.plan_weights_loading')}</p>
+                  )}
+                  {plans.length === 0 ? (
+                    <p className={styles.weightsHint}>{t('quota_pool.plan_weights_empty')}</p>
+                  ) : (
+                    plans.map((plan) => {
+                      const fallback = defaultWeights[plan];
+                      const inputId = `pool-weight-${provider}-${plan}`;
+                      const raw = draft[plan] ?? String(currentWeight(plan));
+                      const invalid = raw.trim() === '' || !isValidPlanWeight(Number(raw));
+                      return (
+                        <div key={plan} className={styles.weightRow}>
+                          <label htmlFor={inputId} className={styles.weightPlan}>
+                            <span>{formatPlanName(plan)}</span>
+                            {fallback !== undefined && (
+                              <span className={styles.weightDefault}>
+                                {t('quota_pool.plan_weight_default', {
+                                  weight: formatWeight(fallback),
+                                })}
+                              </span>
+                            )}
+                          </label>
+                          <span className={styles.weightInputWrap}>
+                            <input
+                              id={inputId}
+                              type="number"
+                              inputMode="decimal"
+                              min={PLAN_WEIGHT_MIN}
+                              max={PLAN_WEIGHT_MAX}
+                              step="any"
+                              className={`input ${styles.weightInput}`}
+                              value={raw}
+                              disabled={!editable || saving}
+                              aria-invalid={invalid || undefined}
+                              onChange={(event) =>
+                                setDraft((previous) => ({
+                                  ...previous,
+                                  [plan]: event.target.value,
+                                }))
+                              }
+                            />
+                            <span aria-hidden="true">×</span>
+                          </span>
+                        </div>
+                      );
+                    })
+                  )}
+                  {draftInvalid && (
+                    <p className={styles.weightsError} role="alert">
+                      {t('quota_pool.plan_weights_invalid', {
+                        min: PLAN_WEIGHT_MIN,
+                        max: PLAN_WEIGHT_MAX,
+                      })}
+                    </p>
+                  )}
+                  {saveError && (
+                    <p className={styles.weightsError} role="alert">
+                      {t('quota_pool.plan_weights_save_failed', { message: saveError })}
+                    </p>
+                  )}
+                  {editable && plans.length > 0 && (
+                    <div className={styles.weightsActions}>
+                      {overridden.length > 0 && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={saving}
+                          onClick={() =>
+                            void runSave(Object.fromEntries(overridden.map((plan) => [plan, null])))
+                          }
+                        >
+                          {weightsMode === 'hub'
+                            ? t('quota_pool.plan_weights_reset_defaults')
+                            : t('quota_pool.plan_weights_reset')}
+                        </Button>
+                      )}
                       <Button
-                        variant="ghost"
+                        type="submit"
+                        variant="primary"
                         size="sm"
-                        disabled={saving}
-                        onClick={() =>
-                          void runSave(Object.fromEntries(overridden.map((plan) => [plan, null])))
-                        }
+                        disabled={!dirty || draftInvalid}
+                        loading={saving}
                       >
-                        {weightsMode === 'hub'
-                          ? t('quota_pool.plan_weights_reset_defaults')
-                          : t('quota_pool.plan_weights_reset')}
+                        {t('quota_pool.plan_weights_save')}
                       </Button>
-                    )}
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      size="sm"
-                      disabled={!dirty || draftInvalid}
-                      loading={saving}
-                    >
-                      {t('quota_pool.plan_weights_save')}
-                    </Button>
-                  </div>
-                )}
-              </form>
-            )}
-          </div>
+                    </div>
+                  )}
+                </form>
+              )}
+            </div>
+          )}
         </div>
       }
     >

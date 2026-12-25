@@ -431,14 +431,15 @@ export const weightForPlan = (weights: PlanWeights | undefined, plan: string | n
 
 /**
  * An account's weight: its plan in the effective plan map (what the panel
- * edits), else the weight the hub reported for the account, else 1.
+ * edits), else the weight the hub reported for the account, else 1. Limits of
+ * one login share its plan, so they count by their own weight.
  */
 export function weightForAccount(
-  account: Pick<QuotaHistoryAccount, 'plan' | 'weight'>,
+  account: Pick<QuotaHistoryAccount, 'plan' | 'weight' | 'budgetOf'>,
   weights: PlanWeights | undefined
 ): number {
   // The hub may send a plan's display name ("SuperGrok"); weight tables are keyed by plan key.
-  const byPlan = account.plan ? weights?.[planKey(account.plan)] : undefined;
+  const byPlan = account.plan && !account.budgetOf ? weights?.[planKey(account.plan)] : undefined;
   if (validWeight(byPlan)) return byPlan;
   if (validWeight(account.weight)) return account.weight;
   return 1;
