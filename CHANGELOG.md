@@ -121,6 +121,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `auto` model follows that order and resolves to the provider's newest chat model.
 - The standalone hub reserves its Claude subscription credentials for Claude Code. OpenCode and other hub clients
   list and use models supplied by their eligible credentials, including Anthropic API keys.
+- Long chats can reuse cached input on Mistral, Kimi and xAI. These providers find a conversation's
+  cache by its `prompt_cache_key` (xAI also by `x-grok-conv-id`), and the hub sent none for clients
+  that name their own session, such as OpenCode, Claude Code and Vibe. It now sends an opaque key
+  that stays the same for a conversation and differs between conversations, sub-agents and hub
+  access keys. A key the client sent is kept, Grok Build's own `x-grok-conv-id` reaches xAI as it
+  was sent, and payload rules can still change or remove the key.
+  `support-prompt-cache-key` on an OpenAI-compatible upstream now has three states: omitted means
+  on for Mistral's own API and off elsewhere, `false` means the hub never adds a key. The panel
+  offers the same choice.
 - Google Antigravity logins are reserved for the standalone Antigravity CLI (`antigravity/cli/…`) the same
   way. OpenCode, Claude Code and other clients no longer list Antigravity's Gemini, Claude or GPT-OSS
   models, and a request for one gets `403` unless an API key or another account also supplies it.
@@ -140,15 +149,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   default (`routing.plan-headroom-reserve: 10`; `0` turns it off), and tied accounts are spread
   by plan weight instead of evenly.
 - New logo: a fox head in profile, white and silver on the black tile.
-- Long chats can reuse cached input on Mistral, Kimi and xAI. These providers find a conversation's
-  cache by its `prompt_cache_key` (xAI also by `x-grok-conv-id`), and the hub sent none for clients
-  that name their own session, such as OpenCode, Claude Code and Vibe. It now sends an opaque key
-  that stays the same for a conversation and differs between conversations, sub-agents and hub
-  access keys. A key the client sent is kept, Grok Build's own `x-grok-conv-id` reaches xAI as it
-  was sent, and payload rules can still change or remove the key.
-  `support-prompt-cache-key` on an OpenAI-compatible upstream now has three states: omitted means
-  on for Mistral's own API and off elsewhere, `false` means the hub never adds a key. The panel
-  offers the same choice.
 
 ### Added
 
