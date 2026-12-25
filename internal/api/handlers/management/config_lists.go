@@ -1001,7 +1001,7 @@ func (h *Handler) PatchOpenAICompat(c *gin.Context) {
 		entry.Headers = config.NormalizeHeaders(*body.Value.Headers)
 	}
 	if body.Value.SupportPromptCacheKey != nil {
-		entry.SupportPromptCacheKey = *body.Value.SupportPromptCacheKey
+		entry.SupportPromptCacheKey = body.Value.SupportPromptCacheKey
 	}
 	if body.Value.RequestScopedErrors != nil {
 		entry.RequestScopedErrors = append([]config.RequestScopedErrorRule(nil), *body.Value.RequestScopedErrors...)

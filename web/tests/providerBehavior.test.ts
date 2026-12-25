@@ -110,6 +110,29 @@ test('OpenAI prompt cache key can be enabled on create and explicitly disabled o
   expect(groups()[0]['support-prompt-cache-key']).toBe(false);
   expect(key(groups())).toEqual({ 'api-key': 'fixture-key' });
 });
+test('an unset OpenAI prompt cache key stays unset on edit and can be unset again', async () => {
+  const stored = {
+    name: 'fixture',
+    'base-url': 'https://example.invalid',
+    keys: [{ 'api-key': 'fixture-key' }],
+  };
+  const groups = backend('openai-compatibility', [stored]);
+  const load = () => normalizeProviderGroups(groups(), true)[0] as OpenAIProviderConfig;
+  const save = (patch: Partial<OpenAIProviderConfig>) => {
+    const config = load();
+    return providersApi.updateOpenAIProvider(config.name, 0, {
+      ...config,
+      ...pickProviderBehavior(config, 'openaiCompatibility'),
+      ...patch,
+    });
+  };
+  await save({ priority: 2 });
+  expect(groups()[0]).not.toHaveProperty('support-prompt-cache-key');
+  await save({ supportPromptCacheKey: false });
+  expect(load().supportPromptCacheKey).toBe(false);
+  await save({ supportPromptCacheKey: undefined });
+  expect(groups()[0]).not.toHaveProperty('support-prompt-cache-key');
+});
 test('UI and form projection gate behavior by actual provider', () => {
   const options = {
     alphaSearch: true,

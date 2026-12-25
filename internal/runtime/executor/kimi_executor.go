@@ -164,6 +164,7 @@ func (e *KimiExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req
 	}
 	normalizeKimiToolsDoc(doc)
 	normalizeKimiTemperatureDoc(doc)
+	applyKimiPromptCacheKeyDoc(auth, req, opts, doc)
 
 	url := helps.ResolveKimiChatURL(auth)
 	helps.ApplyPayloadConfigWithRequestDoc(e.cfg, baseModel, to.String(), from.String(), "", doc, originalTranslated, requestedModel, requestPath, opts.Headers)
@@ -307,6 +308,7 @@ func (e *KimiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Aut
 	}
 	normalizeKimiToolsDoc(doc)
 	normalizeKimiTemperatureDoc(doc)
+	applyKimiPromptCacheKeyDoc(auth, req, opts, doc)
 
 	url := helps.ResolveKimiChatURL(auth)
 	helps.ApplyPayloadConfigWithRequestDoc(e.cfg, baseModel, to.String(), from.String(), "", doc, originalTranslated, requestedModel, requestPath, opts.Headers)
@@ -467,6 +469,7 @@ func (e *KimiExecutor) executeResponses(ctx context.Context, auth *cliproxyauth.
 	normalizeKimiTemperatureDoc(doc)
 
 	url := helps.ResolveKimiResponsesURL(auth)
+	applyKimiPromptCacheKeyDoc(auth, req, opts, doc)
 	helps.ApplyPayloadConfigWithRequestDoc(e.cfg, baseModel, "openai-response", opts.SourceFormat.String(), "", doc, req.Payload, requestedModel, requestPath, opts.Headers)
 	body := doc.Bytes()
 	reporter.SetTranslatedReasoningEffort(body, e.Identifier())
@@ -601,6 +604,7 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 	normalizeKimiTemperatureDoc(doc)
 
 	url := helps.ResolveKimiResponsesURL(auth)
+	applyKimiPromptCacheKeyDoc(auth, req, opts, doc)
 	helps.ApplyPayloadConfigWithRequestDoc(e.cfg, baseModel, "openai-response", opts.SourceFormat.String(), "", doc, req.Payload, requestedModel, requestPath, opts.Headers)
 	body := doc.Bytes()
 	reporter.SetTranslatedReasoningEffort(body, e.Identifier())
@@ -1563,4 +1567,24 @@ func (e KimiExecutor) ForAPIKey() cliproxyauth.ProviderExecutor {
 	e.cfg = e.cfg.ForAPIKey()
 	e.ClaudeExecutor = *e.ClaudeExecutor.ForAPIKey().(*ClaudeExecutor)
 	return &e
+}
+
+// applyKimiPromptCacheKeyDoc names the conversation on Kimi's own Code endpoints, whose documentation
+// requires prompt_cache_key for good cache hit rates. A custom base URL may not know the field.
+func applyKimiPromptCacheKeyDoc(auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc) {
+	switch helps.ResolveKimiClaudeBaseURL(auth) {
+	case kimiauth.KimiAPIBaseURL, kimiauth.KimiAIAPIBaseURL:
+	default:
+		return
+	}
+	if strings.TrimSpace(doc.Get("prompt_cache_key").String()) != "" {
+		return
+	}
+	key := helps.ClientPromptCacheKey(req, opts)
+	if key == "" {
+		key = helps.ConversationCacheKey("kimi", opts.Headers, opts.Metadata, req.Metadata)
+	}
+	if key != "" {
+		helps.SetStringIfDifferentDoc(doc, "prompt_cache_key", key)
+	}
 }
