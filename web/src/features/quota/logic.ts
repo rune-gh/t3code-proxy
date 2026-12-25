@@ -50,6 +50,15 @@ export const resolveQuotaProviderType = (file: AuthFileItem): QuotaProviderType 
     : (QUOTA_TAB_ORDER.find((type) => QUOTA_FILTER_MAP[type](file)) ?? null);
 
 /**
+ * Existing providers display filenames; Devin's card and timeline share an
+ * identity-aware display label. Keep the filename fallback stable for memoization.
+ */
+export const historyAuthIndex = (file: AuthFileItem): string =>
+  file.authIndex !== undefined && file.authIndex !== null && String(file.authIndex) !== ''
+    ? String(file.authIndex)
+    : file.name;
+
+/**
  * 把文件列表归类为额度条目：不支持额度或已停用的文件被过滤，
  * 结果按 QUOTA_TAB_ORDER 分组排列（'全部' tab 的卡片顺序即由此决定）。
  */

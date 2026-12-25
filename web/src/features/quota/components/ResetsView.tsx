@@ -33,8 +33,13 @@ import { Toolbar } from '@/components/ui/Toolbar';
 import type { QuotaHistory } from '@/services/api';
 import type { ResolvedTheme } from '@/types';
 import { getAuthFileIcon, getTypeColor, getTypeLabel } from '@/features/authFiles/constants';
-import type { CodexCreditsByAccount } from '../hooks/useCodexResetCredits';
-import { creditExpiryMs } from '../providers/codex/resetCredits';
+import {
+  countResets,
+  validResets,
+  type BankedReset,
+  type BankedResetsByAccount,
+} from '../bankedResets/model';
+import { hasBankedResets } from '../bankedResets/sources';
 import { HOUR_MS } from '../quotaTimelineModel';
 import {
   buildResetLanes,
@@ -85,8 +90,8 @@ export interface ResetsViewProps {
   resolvedTheme: ResolvedTheme;
   locale: string;
   loading?: boolean;
-  /** Banked Codex resets per auth index (markers and "Use reset"). */
-  credits?: CodexCreditsByAccount;
+  /** Banked resets per auth index (markers and "Use reset"). */
+  banked?: BankedResetsByAccount;
   redeeming?: string | null;
   onUseReset?: (account: { authIndex: string; label: string; disabled: boolean }) => void;
 }
@@ -106,7 +111,7 @@ export function ResetsView(props: ResetsViewProps) {
     resolvedTheme,
     locale,
     loading = false,
-    credits,
+    banked,
     redeeming,
     onUseReset,
   } = props;
@@ -216,7 +221,7 @@ export function ResetsView(props: ResetsViewProps) {
   const shownProviders = providers.filter((provider) =>
     lanes.some((lane) => lane.provider === provider)
   );
-  const hasCredits = shownProviders.includes('codex') && Boolean(credits);
+  const hasCredits = Boolean(banked) && shownProviders.some(hasBankedResets);
 
   return (
     <div className={styles.view}>
@@ -370,9 +375,9 @@ export function ResetsView(props: ResetsViewProps) {
                   todayStart={todayStart}
                   locale={locale}
                   laneName={laneName}
-                  credits={provider === 'codex' ? credits : undefined}
+                  resets={validResets(banked?.[group.authIndex]?.resets, now)}
                   redeeming={redeeming}
-                  onUseReset={provider === 'codex' ? onUseReset : undefined}
+                  onUseReset={onUseReset}
                 />
               ))}
             </div>
@@ -418,7 +423,7 @@ interface AccountLanesProps {
   todayStart: number;
   locale: string;
   laneName: (lane: ResetLane) => string;
-  credits?: CodexCreditsByAccount;
+  resets: readonly BankedReset[];
   redeeming?: string | null;
   onUseReset?: ResetsViewProps['onUseReset'];
 }
@@ -433,22 +438,18 @@ function AccountLanes(props: AccountLanesProps) {
     todayStart,
     locale,
     laneName,
-    credits,
+    resets,
     redeeming,
     onUseReset,
   } = props;
   const { t } = useTranslation();
   const first = group.lanes[0];
-  const entry = credits?.[group.authIndex];
-  const banked = (entry?.credits ?? [])
-    .map((credit) => ({ id: credit.id, expiresAt: creditExpiryMs(credit.expiresAt) }))
-    .filter(
-      (credit): credit is { id: string; expiresAt: number } =>
-        credit.expiresAt !== null && credit.expiresAt > now
-    );
+  const count = countResets(resets);
   const width = span.endMs - span.startMs;
-  const marks = banked.filter(
-    (credit) => credit.expiresAt >= span.startMs && credit.expiresAt < span.endMs
+  const marks = resets.flatMap(({ id, expiresAt }) =>
+    expiresAt !== null && expiresAt >= span.startMs && expiresAt < span.endMs
+      ? [{ id, expiresAt }]
+      : []
   );
 
   return (
@@ -465,7 +466,7 @@ function AccountLanes(props: AccountLanesProps) {
         <span className={styles.accountMeta}>
           {first.plan && <span>{formatPlanName(first.plan)}</span>}
           {first.disabled && <span>{t('quota_accounts.badge_disabled')}</span>}
-          {banked.length > 0 &&
+          {count > 0 &&
             (onUseReset && !first.disabled ? (
               <button
                 type="button"
@@ -480,10 +481,10 @@ function AccountLanes(props: AccountLanesProps) {
                   })
                 }
               >
-                {t('quota_resets.use_reset', { count: banked.length })}
+                {t('quota_resets.use_reset', { count })}
               </button>
             ) : (
-              <span>{t('quota_resets.banked', { count: banked.length })}</span>
+              <span>{t('quota_resets.banked', { count })}</span>
             ))}
         </span>
       </div>

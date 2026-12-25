@@ -63,18 +63,11 @@ const props = (overrides: Partial<ResetsViewProps> = {}): ResetsViewProps => ({
   onFilterChange: () => undefined,
   resolvedTheme: 'dark',
   locale: 'en',
-  credits: {
+  banked: {
     c1: {
       status: 'ready',
       error: '',
-      credits: [
-        {
-          id: 'credit-1',
-          status: 'available',
-          grantedAt: new Date(NOW - DAY).toISOString(),
-          expiresAt: new Date(NOW + 5 * DAY).toISOString(),
-        },
-      ],
+      resets: [{ id: 'credit-1', expiresAt: NOW + 5 * DAY, count: 1, label: '' }],
     },
   },
   onUseReset: () => undefined,
@@ -96,7 +89,7 @@ describe('ResetsView rendering', () => {
     expect(markup).toContain('data-now=""');
   });
 
-  test('banked Codex resets get an expiry marker and a Use reset action', () => {
+  test('banked resets get an expiry marker and a Use reset action', () => {
     const markup = render();
     expect(markup).toContain('Banked reset expires');
     expect(markup).toContain('>Use reset</button>');

@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The Overview shows banked resets for Claude, Grok and Antigravity accounts as well as Codex, in
+  the accounts tables and on the Resets calendar, each with **Use reset**. `/requests/api-call`
+  returns `body_base64` beside `body` when an upstream answers with bytes that are not UTF-8.
 - Claude and Grok models now appear as soon as your accounts can use them, before the
   community catalog lists them. Each Claude and xAI OAuth login reads its account's model list
   (`api.anthropic.com/v1/models` as Claude Code's own model discovery requests it,

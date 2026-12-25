@@ -265,6 +265,7 @@ export function buildOwnerPoolHistory(
         provider: account.provider,
         email: account.label,
         auth_index: account.authIndex,
+        ...(account.provider === 'antigravity' ? { project_id: 'fixture-project' } : {}),
         status: 'active',
       })),
       // Not recorded and not readable in the fixture: lands in "Other accounts" once read.

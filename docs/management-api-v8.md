@@ -133,7 +133,7 @@ retain the corresponding business operation's fields.
 | --- | --- | --- |
 | `/config/upstream/<provider>` | GET, PUT, PATCH, DELETE | Manage shared provider settings. |
 | `/server/latest-version` | GET | Get latest release information. |
-| `/requests/api-call` | POST | Make an authenticated upstream call. |
+| `/requests/api-call` | POST | Make an authenticated upstream call. A response that is not valid UTF-8 also carries its exact bytes in `body_base64`. |
 | `/routing/cooldown/reset` | POST | Clear credential cooldown. |
 | `/routing/plan-weights` | GET | Read plan capacity weights. See [plan weights](#plan-weights). |
 | `/routing/model-definitions/<channel>` | GET | Get model definitions. |

@@ -72,7 +72,7 @@ const resolveXaiUserId = (file: AuthFileItem): string | null => {
   return null;
 };
 
-const buildXaiRequestHeaders = (file: AuthFileItem): Record<string, string> => {
+export const buildXaiRequestHeaders = (file: AuthFileItem): Record<string, string> => {
   const headers: Record<string, string> = { ...XAI_REQUEST_HEADERS };
   const userId = resolveXaiUserId(file);
   if (userId) {
@@ -81,7 +81,7 @@ const buildXaiRequestHeaders = (file: AuthFileItem): Record<string, string> => {
   return headers;
 };
 
-const requestXaiBilling = async (
+export const requestXaiBilling = async (
   authIndex: string,
   url: string,
   header: Record<string, string>

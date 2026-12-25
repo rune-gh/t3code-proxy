@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MoeForge/moego/base64"
 	"github.com/gin-gonic/gin"
 	xaiauth "github.com/rune-oai/t3code-proxy/internal/auth/xai"
 	"github.com/rune-oai/t3code-proxy/internal/config"
@@ -61,6 +62,61 @@ func TestAPICallUsesRequestProxyURL(t *testing.T) {
 	}
 	if response.Body != "proxied" {
 		t.Fatalf("upstream body = %q, want %q", response.Body, "proxied")
+	}
+}
+
+// A gRPC-Web answer is binary: the JSON string body mangles it, so the exact bytes travel beside it.
+// The request frame must also reach the upstream byte for byte.
+func TestAPICallCarriesBinaryBodies(t *testing.T) {
+	t.Parallel()
+
+	binary := []byte{0x00, 0x00, 0x00, 0x00, 0x03, 0x08, 0xd8, 0xe3, 0x80, 0x00, 0x00, 0x00, 0x00}
+	requestFrame := "\x00\x00\x00\x00\x03\x52\x01a"
+	var received atomic.Value
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent, errRead := io.ReadAll(r.Body)
+		if errRead != nil {
+			t.Errorf("read upstream request: %v", errRead)
+		}
+		received.Store(string(sent))
+		if r.URL.Path == "/text" {
+			_, _ = w.Write([]byte("héllo"))
+			return
+		}
+		_, _ = w.Write(binary)
+	}))
+	defer upstream.Close()
+
+	router := gin.New()
+	router.POST("/", (&Handler{cfg: &config.Config{}}).APICall)
+	call := func(path string) apiCallResponse {
+		t.Helper()
+		payload, errMarshal := json.Marshal(map[string]string{
+			"method": "POST", "url": upstream.URL + path, "data": requestFrame,
+		})
+		if errMarshal != nil {
+			t.Fatalf("marshal request: %v", errMarshal)
+		}
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(string(payload)))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(recorder, req)
+		var response apiCallResponse
+		if errDecode := json.NewDecoder(recorder.Body).Decode(&response); errDecode != nil {
+			t.Fatalf("decode response: %v", errDecode)
+		}
+		return response
+	}
+
+	got, errDecode := base64.StdEncoding.DecodeString(call("/binary").BodyBase64)
+	if errDecode != nil || string(got) != string(binary) {
+		t.Fatalf("body_base64 = %x (%v), want %x", got, errDecode, binary)
+	}
+	if sent, _ := received.Load().(string); sent != requestFrame {
+		t.Fatalf("upstream received %q, want %q", sent, requestFrame)
+	}
+	if text := call("/text"); text.Body != "héllo" || text.BodyBase64 != "" {
+		t.Fatalf("text response = %q / %q, want the plain body only", text.Body, text.BodyBase64)
 	}
 }
 

@@ -311,7 +311,9 @@ Codex accounts can hold banked reset credits. T3 Code shows the count in each ac
 Select an account and choose **Use reset** to redeem one; the account's Codex limits are restored
 right away.
 
-The web panel's Overview page shows the same banked resets and has its own **Use reset** action.
+The web panel's Overview page shows banked resets for every provider that has them (Codex, Claude,
+Grok and Antigravity) and has its own **Use reset** action. See
+[quota history](quota-history.md#banked-resets).
 
 ## New models
 

@@ -22,6 +22,7 @@ import { buildQuotaHistoryFixture } from './quotaHistory';
 import { buildMultiProviderHistory, PLAN_WEIGHTS_FIXTURE } from './multiProviderHistory';
 import { buildOwnerPoolHistory } from './ownerPool';
 import { installHubPagesFixture } from '@/features/connect/__fixtures__/hubPagesFixture';
+import { createBankedResetsFixture } from './bankedResets';
 import { createResetCreditsFixture } from './resetCredits';
 import { enrichAccountsFixture } from '@/features/authFiles/__fixtures__/accountsFixture';
 import { respondModelRulesFixture } from '@/features/authFiles/modelRules/__fixtures__/modelRulesFixture';
@@ -111,6 +112,7 @@ export function installQuotaHistoryFixture(): void {
       return weight === undefined ? account : { ...account, weight };
     });
   const resetCredits = createResetCreditsFixture(Date.now());
+  const bankedResets = createBankedResetsFixture(Date.now());
 
   const adapter: AxiosAdapter = async (config) => {
     const url = `${config.baseURL ?? ''}${config.url ?? ''}`;
@@ -193,7 +195,7 @@ export function installQuotaHistoryFixture(): void {
     }
     if (method === 'post' && /\/requests\/api-call$/.test(path)) {
       const call = parseBody(config.data);
-      const upstream = resetCredits.handle(call);
+      const upstream = resetCredits.handle(call) ?? bankedResets.handle(call);
       if (upstream) return respond(upstream);
     }
     if (method === 'post' && /\/routing\/cooldown\/reset$/.test(path)) {
