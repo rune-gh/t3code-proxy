@@ -16,31 +16,69 @@ import (
 	sdktranslator "github.com/rune-oai/t3code-proxy/sdk/translator"
 )
 
-var (
-	claudeInputTokenizerOnce  sync.Once
-	claudeInputTokenizerCodec tokenizer.Codec
-	claudeInputTokenizerErr   error
-)
+var sharedClaudeTokenCounter = sync.OnceValues(func() (*claudeTokenCounter, error) {
+	enc, err := tokenizer.Get(tokenizer.O200kBase)
+	if err != nil {
+		return nil, fmt.Errorf("initialize O200kBase tokenizer: %w", err)
+	}
+	return newClaudeTokenCounter(enc), nil
+})
 
 // ClaudeInputTokenState tracks the one-time input token update for a translated Claude stream.
 type ClaudeInputTokenState struct {
-	upstreamFormat  sdktranslator.Format
-	responseFormat  sdktranslator.Format
-	originalRequest []byte
-	codec           tokenizer.Codec
-	handled         bool
+	upstreamFormat sdktranslator.Format
+	responseFormat sdktranslator.Format
+	handled        bool
+	counted        <-chan claudeInputTokenCount
+	stop           context.CancelFunc
 }
 
-// NewClaudeInputTokenState creates request-scoped state for translated Claude input token usage.
-func NewClaudeInputTokenState(sourceFormat, upstreamFormat, responseFormat sdktranslator.Format, originalRequest []byte) *ClaudeInputTokenState {
-	enabled := sourceFormat == sdktranslator.FormatClaude &&
-		upstreamFormat != sdktranslator.FormatClaude &&
-		responseFormat == sdktranslator.FormatClaude
-	return &ClaudeInputTokenState{
-		upstreamFormat:  upstreamFormat,
-		responseFormat:  responseFormat,
-		originalRequest: originalRequest,
-		handled:         !enabled,
+type claudeInputTokenCount struct {
+	tokens int64
+	err    error
+}
+
+// NewClaudeInputTokenState creates request-scoped state for translated Claude input token usage
+// and starts counting in the background, so that the count overlaps the wait for the upstream.
+// Create it before sending the upstream request and defer StopOnError. The count reads
+// originalRequest, which must not change, until it finishes, is stopped or ctx ends.
+func NewClaudeInputTokenState(ctx context.Context, sourceFormat, upstreamFormat, responseFormat sdktranslator.Format, originalRequest []byte) *ClaudeInputTokenState {
+	state := &ClaudeInputTokenState{upstreamFormat: upstreamFormat, responseFormat: responseFormat}
+	if sourceFormat != sdktranslator.FormatClaude ||
+		upstreamFormat == sdktranslator.FormatClaude ||
+		responseFormat != sdktranslator.FormatClaude {
+		state.handled = true
+		return state
+	}
+	state.start(ctx, func(ctx context.Context) (int64, error) {
+		return CountClaudeInputTokens(ctx, originalRequest)
+	})
+	return state
+}
+
+func (state *ClaudeInputTokenState) start(ctx context.Context, count func(context.Context) (int64, error)) {
+	ctx, stop := context.WithCancel(ctx)
+	counted := make(chan claudeInputTokenCount, 1)
+	state.counted, state.stop = counted, stop
+	go func() {
+		defer stop()
+		var result claudeInputTokenCount
+		defer func() {
+			// Outside a request handler, a panic would end the whole process.
+			if recovered := recover(); recovered != nil {
+				result = claudeInputTokenCount{err: fmt.Errorf("count Claude input tokens: panic: %v", recovered)}
+			}
+			counted <- result
+		}()
+		result.tokens, result.err = count(ctx)
+	}()
+}
+
+// StopOnError stops the count when *err is set, so that a failed attempt does not keep counting
+// next to the attempt that replaces it.
+func (state *ClaudeInputTokenState) StopOnError(err *error) {
+	if *err != nil && state.stop != nil {
+		state.stop()
 	}
 }
 
@@ -77,42 +115,21 @@ func TranslateStreamWithClaudeInputTokens(
 	return state.apply(ctx, chunks)
 }
 
-func claudeInputTokenizer() (tokenizer.Codec, error) {
-	claudeInputTokenizerOnce.Do(func() {
-		claudeInputTokenizerCodec, claudeInputTokenizerErr = tokenizer.Get(tokenizer.O200kBase)
-	})
-	return claudeInputTokenizerCodec, claudeInputTokenizerErr
-}
-
 // CountClaudeInputTokens estimates tokens for a Claude request with the O200kBase tokenizer.
-func CountClaudeInputTokens(payload []byte) (int64, error) {
-	enc, err := claudeInputTokenizer()
+func CountClaudeInputTokens(ctx context.Context, payload []byte) (int64, error) {
+	counter, err := sharedClaudeTokenCounter()
 	if err != nil {
-		return 0, fmt.Errorf("initialize O200kBase tokenizer: %w", err)
+		return 0, err
 	}
-	count, err := countClaudeInputTokens(enc, payload)
+	segments, err := collectClaudeInputTokenSegments(payload)
+	if err != nil {
+		return 0, fmt.Errorf("count Claude input tokens: %w", err)
+	}
+	count, err := counter.count(ctx, segments)
 	if err != nil {
 		return 0, fmt.Errorf("count Claude input tokens: %w", err)
 	}
 	return count, nil
-}
-
-func countClaudeInputTokens(enc tokenizer.Codec, payload []byte) (int64, error) {
-	if enc == nil {
-		return 0, fmt.Errorf("encoder is nil")
-	}
-	segments, err := collectClaudeInputTokenSegments(payload)
-	if err != nil {
-		return 0, err
-	}
-	if len(segments) == 0 {
-		return 0, nil
-	}
-	count, err := enc.Count(strings.Join(segments, "\n"))
-	if err != nil {
-		return 0, err
-	}
-	return int64(count), nil
 }
 
 func collectClaudeInputTokenSegments(payload []byte) ([]string, error) {
@@ -299,6 +316,7 @@ func (state *ClaudeInputTokenState) apply(ctx context.Context, chunks [][]byte) 
 			continue
 		}
 		state.handled = true
+		state.stop()
 		chunks[i] = updated
 		break
 	}
@@ -335,7 +353,7 @@ func (state *ClaudeInputTokenState) applyChunk(ctx context.Context, chunk []byte
 				if inputTokens.Exists() && inputTokens.Int() != 0 {
 					return chunk, true
 				}
-				count, err := state.estimate()
+				count, err := state.estimate(ctx)
 				if err != nil {
 					state.logEstimateError(ctx, err)
 					return chunk, true
@@ -366,23 +384,19 @@ func (state *ClaudeInputTokenState) applyChunk(ctx context.Context, chunk []byte
 	return chunk, false
 }
 
-func (state *ClaudeInputTokenState) estimate() (int64, error) {
-	enc := state.codec
-	if enc == nil {
-		var err error
-		enc, err = claudeInputTokenizer()
-		if err != nil {
-			return 0, fmt.Errorf("initialize O200kBase tokenizer: %w", err)
-		}
+func (state *ClaudeInputTokenState) estimate(ctx context.Context) (int64, error) {
+	select {
+	case counted := <-state.counted:
+		return counted.tokens, counted.err
+	case <-ctx.Done():
+		return 0, ctx.Err()
 	}
-	count, err := countClaudeInputTokens(enc, state.originalRequest)
-	if err != nil {
-		return 0, fmt.Errorf("count Claude input tokens: %w", err)
-	}
-	return count, nil
 }
 
 func (state *ClaudeInputTokenState) logEstimateError(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		return // The client is gone.
+	}
 	LogWithRequestID(ctx).WithFields(log.Fields{
 		"upstream_format": state.upstreamFormat.String(),
 		"response_format": state.responseFormat.String(),

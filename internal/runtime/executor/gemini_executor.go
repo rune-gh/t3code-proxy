@@ -321,6 +321,8 @@ func (e *GeminiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 		originalPayloadSource = opts.OriginalRequest
 	}
 	originalPayload := originalPayloadSource
+	claudeInputTokens := helps.NewClaudeInputTokenState(ctx, from, to, responseFormat, originalPayload)
+	defer claudeInputTokens.StopOnError(&err)
 	isCompat := helps.APIKeyModelIsCompat(req)
 	originalTranslated, body, err := helps.TranslateRequestPairReturningError(ctx, opts.Headers, e.cfg, from, to, baseModel, originalPayload, req.Payload, true, isCompat)
 	if err != nil {
@@ -429,7 +431,6 @@ func (e *GeminiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 		}()
 		scanner := bufio.NewScanner(httpResp.Body)
 		scanner.Buffer(nil, streamScannerBuffer)
-		claudeInputTokens := helps.NewClaudeInputTokenState(from, to, responseFormat, originalPayload)
 		var streamUsage helps.StreamUsageBuffer
 		streamUsage.SetRequestPayload(body)
 		var terminalDelivered bool
@@ -822,6 +823,14 @@ func (e *GeminiExecutor) executeInteractionsStream(ctx context.Context, auth *cl
 	reporter := helps.NewExecutorUsageReporter(ctx, e, targetName, auth)
 	defer reporter.TrackFailure(ctx, &err)
 
+	responseFormat := cliproxyexecutor.ResponseFormatOrSource(opts)
+	originalRequest := opts.OriginalRequest
+	if len(originalRequest) == 0 {
+		originalRequest = req.Payload
+	}
+	claudeInputTokens := helps.NewClaudeInputTokenState(ctx, opts.SourceFormat, sdktranslator.FormatInteractions, responseFormat, originalRequest)
+	defer claudeInputTokens.StopOnError(&err)
+
 	isCompat := helps.APIKeyModelIsCompat(req)
 	originalTranslated, body, err := translateGeminiInteractionsRequestPair(ctx, e.cfg, targetName, req.Payload, opts, true, isCompat)
 	if err != nil {
@@ -890,7 +899,6 @@ func (e *GeminiExecutor) executeInteractionsStream(ctx context.Context, auth *cl
 	}
 
 	out := make(chan cliproxyexecutor.StreamChunk)
-	responseFormat := cliproxyexecutor.ResponseFormatOrSource(opts)
 	go func() {
 		defer close(out)
 		defer reporter.EnsurePublished(ctx)
@@ -901,11 +909,6 @@ func (e *GeminiExecutor) executeInteractionsStream(ctx context.Context, auth *cl
 		}()
 		scanner := bufio.NewScanner(httpResp.Body)
 		scanner.Buffer(nil, streamScannerBuffer)
-		originalRequest := opts.OriginalRequest
-		if len(originalRequest) == 0 {
-			originalRequest = req.Payload
-		}
-		claudeInputTokens := helps.NewClaudeInputTokenState(opts.SourceFormat, sdktranslator.FormatInteractions, responseFormat, originalRequest)
 		var streamUsage helps.StreamUsageBuffer
 		defer streamUsage.Publish(ctx, reporter)
 		var param any

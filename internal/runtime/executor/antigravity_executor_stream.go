@@ -71,6 +71,8 @@ func (e *AntigravityExecutor) ExecuteStream(ctx context.Context, auth *cliproxya
 	}
 	originalPayload, translated := prepared.originalPayload, prepared.translated
 	req.Payload = originalPayload
+	claudeInputTokens := helps.NewClaudeInputTokenState(ctx, from, to, responseFormat, originalPayload)
+	defer claudeInputTokens.StopOnError(&err)
 	selection := prepared.model
 	if selection.ID != baseModel {
 		reporter.SetAttemptModel(selection.ID)
@@ -201,7 +203,6 @@ func (e *AntigravityExecutor) ExecuteStream(ctx context.Context, auth *cliproxya
 		}()
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(nil, streamScannerBuffer)
-		claudeInputTokens := helps.NewClaudeInputTokenState(from, to, responseFormat, originalPayload)
 		var streamUsage helps.StreamUsageBuffer
 		streamUsage.SetRequestPayload(requestPayload)
 		var streamErr error

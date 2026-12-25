@@ -40,6 +40,8 @@ func (e *XAIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth
 
 	reporter := helps.NewExecutorUsageReporter(ctx, e, prepared.baseModel, auth)
 	defer reporter.TrackFailure(ctx, &err)
+	claudeInputTokens := helps.NewClaudeInputTokenState(ctx, prepared.from, prepared.to, prepared.responseFormat, prepared.originalPayload)
+	defer claudeInputTokens.StopOnError(&err)
 
 	url := strings.TrimSuffix(baseURL, "/") + "/responses"
 	doc := prepared.ensureDoc()
@@ -86,7 +88,6 @@ func (e *XAIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth
 		}()
 		scanner := bufio.NewScanner(httpResp.Body)
 		scanner.Buffer(nil, 52_428_800)
-		claudeInputTokens := helps.NewClaudeInputTokenState(prepared.from, prepared.to, prepared.responseFormat, prepared.originalPayload)
 		var streamUsage helps.StreamUsageBuffer
 		var terminalDelivered bool
 		defer func() {

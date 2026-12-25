@@ -808,6 +808,8 @@ func (e *XAIWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *cliprox
 		readCh = sess.activate(conn)
 	}
 
+	claudeInputTokens := helps.NewClaudeInputTokenState(ctx, prepared.from, prepared.to, prepared.responseFormat, prepared.originalPayload)
+	defer claudeInputTokens.StopOnError(&err)
 	cliproxyexecutor.MarkUpstreamAttempt(ctx)
 	if errSend := writeWebsocketPayloadMessage("xai", sess, conn, wsReqBody); errSend != nil {
 		errSend = mapXAIWebsocketWriteError(sess, conn, errSend)
@@ -939,7 +941,6 @@ func (e *XAIWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *cliprox
 			reporter.PublishFailure(ctx, terminateErr)
 		}
 
-		claudeInputTokens := helps.NewClaudeInputTokenState(prepared.from, prepared.to, prepared.responseFormat, prepared.originalPayload)
 		var param any
 		outputItemsByIndex := make(map[int64][]byte)
 		var outputItemsFallback [][]byte

@@ -239,6 +239,13 @@ func (e *AIStudioExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth
 		return nil, err
 	}
 	reporter.SetTranslatedReasoningEffort(body.payload, body.toFormat.String())
+	responseFormat := cliproxyexecutor.ResponseFormatOrSource(opts)
+	originalRequest := opts.OriginalRequest
+	if len(originalRequest) == 0 {
+		originalRequest = req.Payload
+	}
+	claudeInputTokens := helps.NewClaudeInputTokenState(ctx, opts.SourceFormat, body.toFormat, responseFormat, originalRequest)
+	defer claudeInputTokens.StopOnError(&err)
 
 	endpoint := e.buildEndpoint(baseModel, body.action, opts.Alt)
 	wsReq := &wsrelay.HTTPRequest{
@@ -343,12 +350,6 @@ func (e *AIStudioExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth
 		defer close(out)
 		defer cancelStream()
 		defer reporter.EnsurePublished(ctx)
-		responseFormat := cliproxyexecutor.ResponseFormatOrSource(opts)
-		originalRequest := opts.OriginalRequest
-		if len(originalRequest) == 0 {
-			originalRequest = req.Payload
-		}
-		claudeInputTokens := helps.NewClaudeInputTokenState(opts.SourceFormat, body.toFormat, responseFormat, originalRequest)
 		var streamUsage helps.StreamUsageBuffer
 		streamUsage.SetRequestPayload(body.payload)
 		defer streamUsage.Publish(ctx, reporter)
