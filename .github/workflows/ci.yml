@@ -1,8 +1,10 @@
 name: ci
 
 on:
+  # Pull requests cover every branch under review. Running on pushes to all branches as well
+  # tested each PR commit twice. Use workflow_dispatch for a branch without a PR.
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
