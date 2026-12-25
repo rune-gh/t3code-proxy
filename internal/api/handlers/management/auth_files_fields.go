@@ -886,19 +886,17 @@ func (h *Handler) removeAuthsForPath(ctx context.Context, path string, fallbackI
 	if h == nil || h.authManager == nil {
 		return
 	}
-	path = cleanAuthFilePath(path)
-	base := filepath.Base(path)
-	same := func(candidate string) bool {
-		// Comparing file names first avoids resolving the path of every account.
-		return strings.EqualFold(filepath.Base(filepath.Clean(strings.TrimSpace(candidate))), base) && sameAuthFilePath(candidate, path)
+	removed := false
+	for _, auth := range h.authManager.List() {
+		if auth == nil {
+			continue
+		}
+		if sameAuthFilePath(authAttribute(auth, "path"), path) || sameAuthFilePath(authAttribute(auth, coreauth.AttributeVirtualSource), path) {
+			h.removeAuth(ctx, auth.ID)
+			removed = true
+		}
 	}
-	ids := h.authManager.IDsMatching(func(auth *coreauth.Auth) bool {
-		return same(authAttribute(auth, "path")) || same(authAttribute(auth, coreauth.AttributeVirtualSource))
-	})
-	for _, id := range ids {
-		h.removeAuth(ctx, id)
-	}
-	if len(ids) > 0 {
+	if removed {
 		return
 	}
 	if strings.TrimSpace(fallbackID) != "" {

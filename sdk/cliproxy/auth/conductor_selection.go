@@ -2065,21 +2065,6 @@ func (m *Manager) List() []*Auth {
 	return list
 }
 
-// IDsMatching returns the IDs of the auth entries match accepts, without cloning
-// any. match runs under the manager's read lock: it must be fast, must not change
-// or keep the entry, and must not call the manager.
-func (m *Manager) IDsMatching(match func(*Auth) bool) []string {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	var ids []string
-	for id, auth := range m.auths {
-		if auth != nil && match(auth) {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
-
 // GetByID retrieves an auth entry by its ID.
 func (m *Manager) GetByID(id string) (*Auth, bool) {
 	if id == "" {

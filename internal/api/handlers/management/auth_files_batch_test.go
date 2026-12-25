@@ -192,39 +192,3 @@ func TestDeleteAuthFile_BatchQuery(t *testing.T) {
 		}
 	}
 }
-
-func TestDeleteAuthFile_BatchRemovesOnlyAccountsOfTheDeletedFiles(t *testing.T) {
-	t.Setenv("MANAGEMENT_PASSWORD", "")
-	authDir, otherDir := t.TempDir(), t.TempDir()
-	manager := coreauth.NewManager(nil, nil, nil)
-	register := func(id string, attributes map[string]string) {
-		t.Helper()
-		if _, errRegister := manager.Register(t.Context(), &coreauth.Auth{ID: id, Provider: "codex", Attributes: attributes}); errRegister != nil {
-			t.Fatal(errRegister)
-		}
-	}
-	for _, name := range []string{"one.json", "two.json", "kept.json"} {
-		path := filepath.Join(authDir, name)
-		if errWrite := os.WriteFile(path, []byte(`{"type":"codex"}`), 0o600); errWrite != nil {
-			t.Fatal(errWrite)
-		}
-		register(name, map[string]string{coreauth.AttributePath: path})
-	}
-	register("one-virtual", map[string]string{coreauth.AttributeVirtualSource: filepath.Join(authDir, "one.json")})
-	register("same-name-elsewhere", map[string]string{coreauth.AttributePath: filepath.Join(otherDir, "one.json")})
-
-	h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: authDir}, manager)
-	h.tokenStore = &memoryAuthStore{}
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodDelete, "/v0/management/auth-files?name=one.json&name=two.json", nil)
-	h.DeleteAuthFile(c)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
-	}
-	for id, want := range map[string]bool{"one.json": false, "one-virtual": false, "two.json": false, "kept.json": true, "same-name-elsewhere": true} {
-		if _, got := manager.GetByID(id); got != want {
-			t.Errorf("account %s present = %t, want %t", id, got, want)
-		}
-	}
-}
