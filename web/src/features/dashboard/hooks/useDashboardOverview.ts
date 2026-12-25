@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { authFilesApi } from '@/services/api';
 import { useAuthStore, useConfigStore, useModelsStore } from '@/stores';
+import { useHubReturn } from '@/hooks/useHubReturn';
 import { useApiKeysForModels } from '@/hooks/useApiKeysForModels';
 import { useLatestRequest } from '@/hooks/useLatestRequest';
 import { useProviderRecentRequests } from '@/components/providers/hooks/useProviderRecentRequests';
@@ -164,6 +165,11 @@ export function useDashboardOverview() {
     void loadAuthFiles();
     void loadModels();
   }, [connected, fetchConfig, loadAuthFiles, loadModels]);
+
+  useHubReturn(() => {
+    if (authFilesError) void loadAuthFiles();
+    if (modelsError) void loadModels();
+  });
 
   const refresh = useCallback(async () => {
     if (!connected) return;

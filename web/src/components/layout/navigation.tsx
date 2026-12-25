@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useHubReturn } from '@/hooks/useHubReturn';
 import { authFilesApi, pluginsApi } from '@/services/api';
 import { useAuthStore } from '@/stores';
 import { AUTH_FILES_CHANGED_EVENT } from '@/features/authFiles/authFilesEvents';
@@ -92,7 +93,10 @@ function usePluginResources() {
     readCachedPluginResources(apiBase)
   );
 
+  const failedRef = useRef(false);
+
   const load = useCallback(async () => {
+    failedRef.current = false;
     if (connectionStatus !== 'connected' || !supportsPlugin) {
       setResources([]);
       return;
@@ -103,9 +107,14 @@ function usePluginResources() {
       setResources(next);
       writeCachedPluginResources(apiBase, next);
     } catch {
+      failedRef.current = true;
       setResources([]);
     }
   }, [apiBase, connectionStatus, supportsPlugin]);
+
+  useHubReturn(() => {
+    if (failedRef.current) void load();
+  });
 
   return { resources, load };
 }
@@ -115,8 +124,10 @@ function useAuthFilesCount() {
   const connectionStatus = useAuthStore((state) => state.connectionStatus);
   const [count, setCount] = useState<number | null>(null);
   const requestRef = useRef(0);
+  const failedRef = useRef(false);
 
   const load = useCallback(async () => {
+    failedRef.current = false;
     const requestID = ++requestRef.current;
     if (connectionStatus !== 'connected') {
       setCount(null);
@@ -127,7 +138,9 @@ function useAuthFilesCount() {
       if (requestID !== requestRef.current) return;
       setCount(Array.isArray(response?.files) ? response.files.length : null);
     } catch {
-      if (requestID === requestRef.current) setCount(null);
+      if (requestID !== requestRef.current) return;
+      failedRef.current = true;
+      setCount(null);
     }
   }, [connectionStatus]);
 
@@ -137,6 +150,10 @@ function useAuthFilesCount() {
     },
     []
   );
+
+  useHubReturn(() => {
+    if (failedRef.current) void load();
+  });
 
   return { count, load };
 }

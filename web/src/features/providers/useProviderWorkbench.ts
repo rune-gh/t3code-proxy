@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useHubReturn } from '@/hooks/useHubReturn';
 import { providersApi } from '@/services/api';
 import { getErrorMessage } from '@/utils/helpers';
 import { useAuthStore, useConfigStore } from '@/stores';
@@ -302,6 +303,10 @@ export function useProviderWorkbench(): UseProviderWorkbenchResult {
     hasFetchedRef.current = true;
     refetch().catch(() => {});
   }, [connected, refetch]);
+
+  useHubReturn(() => {
+    if (errorMessage) void refetch();
+  });
 
   /* ------------------- snapshot computation ------------------- */
 

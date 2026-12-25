@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useHubReturn } from '@/hooks/useHubReturn';
+import { useLatestRequest } from '@/hooks/useLatestRequest';
 import { useAuthStore, useNotificationStore } from '@/stores';
 import { oauthApi, pluginsApi } from '@/services/api';
 import { getErrorMessage, isRecord } from '@/utils/helpers';
@@ -66,22 +68,30 @@ export function isTransientPollError(error: unknown): boolean {
 /** Enabled plugins that declare OAuth support are appended after the built-in providers. */
 export function usePluginOAuthProviders(apiBase: string) {
   const [pluginProviders, setPluginProviders] = useState<PluginOAuthProviderCard[]>([]);
+  const [failed, setFailed] = useState(false);
+  const beginRequest = useLatestRequest();
+
+  const load = useCallback(async () => {
+    const isCurrent = beginRequest();
+    try {
+      const response = await pluginsApi.list();
+      if (!isCurrent()) return;
+      setPluginProviders(buildPluginOAuthProviderCards(response.plugins, apiBase));
+      setFailed(false);
+    } catch {
+      if (!isCurrent()) return;
+      setPluginProviders([]);
+      setFailed(true);
+    }
+  }, [apiBase, beginRequest]);
 
   useEffect(() => {
-    let cancelled = false;
-    pluginsApi
-      .list()
-      .then((response) => {
-        if (!cancelled)
-          setPluginProviders(buildPluginOAuthProviderCards(response.plugins, apiBase));
-      })
-      .catch(() => {
-        if (!cancelled) setPluginProviders([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [apiBase]);
+    void load();
+  }, [load]);
+
+  useHubReturn(() => {
+    if (failed) void load();
+  });
 
   return pluginProviders;
 }

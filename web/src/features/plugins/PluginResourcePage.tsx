@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useHubReturn } from '@/hooks/useHubReturn';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -80,6 +81,10 @@ export function PluginResourcePage() {
       window.removeEventListener(PLUGIN_RESOURCES_REFRESH_EVENT, loadResource);
     };
   }, [loadResource]);
+
+  useHubReturn(() => {
+    if (error) void loadResource();
+  });
 
   const resource = useMemo(() => {
     const entries = collectPluginResourceEntries(data?.plugins ?? []);

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { parse as parseYaml, parseDocument } from 'yaml';
+import { useHubReturn } from '@/hooks/useHubReturn';
 import { useConfigStore, useNotificationStore } from '@/stores';
 import { configFileApi } from '@/services/api/configFile';
 import { apiClient } from '@/services/api/client';
@@ -181,6 +182,10 @@ export function useConfigDocument({
       operationId.current += 1;
     };
   }, [loadConfig]);
+
+  useHubReturn(() => {
+    if (error && !isDirty) void loadConfig();
+  });
 
   // After a partial mutation the current server, not the original load, must become the
   // dirty baseline. Retain the intended edits while also adopting untouched concurrent values.

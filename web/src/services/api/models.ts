@@ -4,8 +4,9 @@
 
 import axios from 'axios';
 import { apiClient } from './client';
+import { hubLink, noteHubFailure, type WatchedRequest } from './hubLink';
 import { normalizeModelList } from '@/utils/models';
-import { normalizeApiBase } from '@/utils/connection';
+import { computeApiUrl, normalizeApiBase } from '@/utils/connection';
 import { apiCallApi, getApiCallErrorMessage } from './apiCall';
 import { isRecord } from '@/utils/helpers';
 
@@ -105,9 +106,19 @@ export const modelsApi = {
       resolvedHeaders.Authorization = `Bearer ${apiKey}`;
     }
 
-    const response = await axios.get(endpoint, {
-      headers: Object.keys(resolvedHeaders).length ? resolvedHeaders : undefined,
-    });
+    const send = (watch?: WatchedRequest) =>
+      axios.get(endpoint, {
+        headers: Object.keys(resolvedHeaders).length ? resolvedHeaders : undefined,
+        ...watch,
+      });
+    // The connect page also tests other hubs; only the connected one tells us about our link.
+    const response =
+      computeApiUrl(baseUrl) === apiClient.getApiBase()
+        ? await hubLink.read(send).catch((error: unknown) => {
+            noteHubFailure(error);
+            throw error;
+          })
+        : await send();
     const payload = response.data?.data ?? response.data?.models ?? response.data;
     return normalizeModelList(payload, { dedupe: true });
   },

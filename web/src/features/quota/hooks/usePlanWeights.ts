@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useHubReturn } from '@/hooks/useHubReturn';
 import {
   apiClient,
   planWeightsApi,
@@ -104,6 +105,10 @@ export function usePlanWeights(active: boolean): PlanWeightsApi {
       requestRef.current += 1;
     };
   }, [refetch]);
+
+  useHubReturn(() => {
+    if (state.error) void refetch();
+  });
 
   const save = useCallback(
     async (provider: string, changes: Record<string, number | null>) => {

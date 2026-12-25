@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useHubReturn } from '@/hooks/useHubReturn';
 import { PageTransition } from '@/components/common/PageTransition';
 import { MainRoutes } from '@/router/MainRoutes';
 import { useConfigStore } from '@/stores';
@@ -57,6 +58,10 @@ export function MainLayout() {
       // The login flow surfaces connection errors; nothing to show here.
     });
   }, [fetchConfig]);
+
+  useHubReturn(() => {
+    if (!useConfigStore.getState().config) fetchConfig().catch(() => {});
+  });
 
   return (
     <div

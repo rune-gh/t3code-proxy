@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useHubReturn } from '@/hooks/useHubReturn';
 import { apiClient, quotaHistoryApi, type QuotaHistory } from '@/services/api';
 import { HOUR_MS } from '../poolModel';
 
@@ -76,6 +77,13 @@ export function useQuotaHistory(spanStart: number, active: boolean) {
       requestRef.current += 1;
     };
   }, [active, refetch]);
+
+  useHubReturn(() => {
+    if (!state.error) return;
+    // Back to the placeholder: it has the size of the card about to arrive, the error does not.
+    if (!state.history) setState({ history: null, status: 'loading', error: '' });
+    void refetch();
+  });
 
   return { ...state, refetch };
 }

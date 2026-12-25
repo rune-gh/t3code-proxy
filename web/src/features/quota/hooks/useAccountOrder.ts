@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useHubReturn } from '@/hooks/useHubReturn';
 import { apiClient } from '@/services/api/client';
 import { readAccountOrder, saveAccountOrder, type AccountOrder } from '@/services/api/accountOrder';
 import { useNotificationStore } from '@/stores';
@@ -17,6 +18,7 @@ export function useAccountOrder(active: boolean, generation: number) {
   const saving = pending?.generation === generation ? pending.provider : null;
   const serial = useRef(0);
   const writing = useRef(false);
+  const failed = useRef(false);
   const queue = useRef(new Map<string, string[]>());
   const data = active && state?.generation === generation ? state.data : undefined;
 
@@ -27,11 +29,14 @@ export function useAccountOrder(active: boolean, generation: number) {
     try {
       const result = await readAccountOrder();
       if (request === serial.current && revision === apiClient.getConnectionRevision()) {
+        failed.current = false;
         setState({ data: result, generation });
       }
     } catch {
       // Older hubs do not offer this control. Never simulate a local priority.
-      if (request === serial.current) setState(undefined);
+      if (request !== serial.current) return;
+      failed.current = true;
+      setState(undefined);
     }
   }, [active, generation]);
 
@@ -47,6 +52,10 @@ export function useAccountOrder(active: boolean, generation: number) {
       window.removeEventListener('focus', load);
     };
   }, [load]);
+
+  useHubReturn(() => {
+    if (failed.current) void load();
+  });
 
   const settle = (provider: string) =>
     setChosen((current) => {

@@ -15,6 +15,7 @@ import {
 } from '@/utils/constants';
 import { computeApiUrl } from '@/utils/connection';
 import { parseApiErrorResponse } from './apiError';
+import { hubLink, noteHubFailure } from './hubLink';
 
 /**
  * DEV-only transport override (fixture previews). Applied per request so that
@@ -51,6 +52,7 @@ class ApiClient {
     const apiBase = computeApiUrl(config.apiBase);
     if (apiBase !== this.apiBase || config.managementKey !== this.managementKey) {
       this.connectionRevision += 1;
+      hubLink.connect(apiBase);
     }
     this.apiBase = apiBase;
     this.managementKey = config.managementKey;
@@ -180,10 +182,23 @@ class ApiClient {
           );
         }
 
+        if (this.emitEvents()) hubLink.heard();
         return response;
       },
-      (error) => Promise.reject(this.handleError(error))
+      (error) => {
+        if (this.emitEvents()) noteHubFailure(error);
+        return Promise.reject(this.handleError(error));
+      }
     );
+  }
+
+  /**
+   * Every GET goes through here. One that brings its own signal is managed by its caller, such as
+   * a sign-in that starts a session on the hub, and is never sent twice.
+   */
+  private read<T>(url: string, config?: AxiosRequestConfig): Promise<AxiosResponse<T>> {
+    if (config?.signal) return this.instance.get<T>(url, config);
+    return hubLink.read((watch) => this.instance.get<T>(url, { ...config, ...watch }));
   }
 
   /**
@@ -224,7 +239,7 @@ class ApiClient {
    * GET request
    */
   async get<T = unknown>(url: string, config?: AxiosRequestConfig): Promise<T> {
-    const response = await this.instance.get<T>(url, config);
+    const response = await this.read<T>(url, config);
     return response.data;
   }
 
@@ -264,7 +279,7 @@ class ApiClient {
    * Get the raw response (for downloads, etc.)
    */
   async getRaw(url: string, config?: AxiosRequestConfig): Promise<AxiosResponse> {
-    return this.instance.get(url, config);
+    return this.read(url, config);
   }
 
   /**

@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { Tabs } from '@/components/ui/Tabs';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { useRememberedSize } from '@/hooks/useRememberedSize';
+import { recallLayoutFlag, rememberLayout } from '@/utils/lastLayout';
 import { Toolbar } from '@/components/ui/Toolbar';
 import { IconAlertTriangle, IconSearch } from '@/components/ui/icons';
 import { useAuthStore } from '@/stores';
@@ -167,7 +168,12 @@ export function PluginsPage() {
     return entry ? getStoreEntryTitle(entry, i18n.language) : key;
   });
 
-  const pluginsEnabled = data?.pluginsEnabled ?? store.data?.pluginsEnabled ?? true;
+  // Until the hub says whether plugins are on, the notice keeps the line it had last visit.
+  const [lastEnabled] = useState(() => recallLayoutFlag('plugins.enabled', true));
+  const knownEnabled = data?.pluginsEnabled ?? store.data?.pluginsEnabled;
+  useEffect(() => {
+    if (knownEnabled !== undefined) rememberLayout('plugins.enabled', knownEnabled);
+  }, [knownEnabled]);
   const effectiveCount = data?.plugins.filter((plugin) => plugin.effectiveEnabled).length ?? 0;
   const pluginsDir = data?.pluginsDir || 'plugins';
 
@@ -226,8 +232,12 @@ export function PluginsPage() {
         tabs={viewTabs}
       />
 
-      {!pluginsEnabled ? (
-        <p className={styles.notice} role="note">
+      {!(knownEnabled ?? lastEnabled) ? (
+        <p
+          className={styles.notice}
+          role="note"
+          style={knownEnabled === undefined ? { visibility: 'hidden' } : undefined}
+        >
           <IconAlertTriangle size={14} />
           <span>{t('plugin_management.global_disabled_hint')}</span>
         </p>

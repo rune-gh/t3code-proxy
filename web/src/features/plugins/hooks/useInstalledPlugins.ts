@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useHubReturn } from '@/hooks/useHubReturn';
 import { pluginsApi } from '@/services/api';
 import { useConfigStore, useNotificationStore } from '@/stores';
 import { getErrorMessage, isRecord } from '@/utils/helpers';
@@ -73,6 +74,10 @@ export function useInstalledPlugins({ connected, onMutated }: UseInstalledPlugin
       setLoading(false);
     }
   }, [connected, t]);
+
+  useHubReturn(() => {
+    if (error) void load();
+  });
 
   const waitForPluginRuntimeState = useCallback(
     async (id: string, enabled: boolean): Promise<PluginRuntimeWaitStatus> => {

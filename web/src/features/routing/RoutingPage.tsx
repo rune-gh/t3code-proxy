@@ -15,6 +15,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Section } from '@/components/ui/Section';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { useHubReturn } from '@/hooks/useHubReturn';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
 import {
   RoutingConflictError,
@@ -63,6 +64,9 @@ import styles from './RoutingPage.module.scss';
 const cooldownClock = createSharedClock({ intervalMs: 5_000 });
 
 const EMPTY_CATALOG: RoutingModelCatalog = { channels: {}, credentials: {} };
+
+const withoutUnread = (lists: Record<string, string[] | null>) =>
+  Object.fromEntries(Object.entries(lists).filter(([, models]) => models !== null));
 
 interface ModelProgress {
   done: number;
@@ -184,6 +188,19 @@ export function RoutingPage() {
     [board, draft]
   );
   const dirty = Boolean(plan && plan.changes.length > 0);
+  useHubReturn(() => {
+    if (error !== null) {
+      if (!dirty) void load();
+      return;
+    }
+    if (!board || modelProgress) return;
+    // A model list that could not be read is recorded as null; ask for those again.
+    catalogRef.current = {
+      channels: withoutUnread(catalogRef.current.channels),
+      credentials: withoutUnread(catalogRef.current.credentials),
+    };
+    loadModels(board, requestRef.current);
+  });
   const invalid = draft ? Object.keys(settingsErrors(draft.settings)).length > 0 : false;
   const strategy = draft?.settings.strategy ?? null;
   const resetOrder = useResetOrder(connected && strategy === 'soonest-reset-first');
