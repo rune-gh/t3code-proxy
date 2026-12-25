@@ -17,6 +17,26 @@ import (
 // MaxRequestBodyBytesContextKey stores the configured request body size limit (in bytes) on the Gin context.
 const MaxRequestBodyBytesContextKey = "maxRequestBodyBytes"
 
+// maxPresizedRequestBodyBytes bounds the buffer allocated up front from a
+// declared Content-Length, before the client has sent that many bytes.
+const maxPresizedRequestBodyBytes = 8 << 20
+
+// ReadRawRequestBody reads the incoming request body without decoding it, like
+// gin's GetRawData, but allocates it once when a Content-Length of at most
+// maxPresizedRequestBodyBytes is declared.
+func ReadRawRequestBody(c *gin.Context) ([]byte, error) {
+	size := c.Request.ContentLength
+	if c.Request.Body == nil || size <= 0 || size > maxPresizedRequestBodyBytes {
+		return c.GetRawData()
+	}
+	// ReadFrom needs MinRead spare bytes to see EOF without growing.
+	body := bytes.NewBuffer(make([]byte, 0, int(size)+bytes.MinRead))
+	if _, errRead := body.ReadFrom(c.Request.Body); errRead != nil {
+		return nil, errRead
+	}
+	return body.Bytes(), nil
+}
+
 // ReadRequestBody reads the incoming request body and decodes supported
 // Content-Encoding values before handlers inspect JSON fields.
 func ReadRequestBody(c *gin.Context) ([]byte, error) {
@@ -24,7 +44,7 @@ func ReadRequestBody(c *gin.Context) ([]byte, error) {
 	if c != nil {
 		maxBytes = c.GetInt64(MaxRequestBodyBytesContextKey)
 	}
-	raw, err := c.GetRawData()
+	raw, err := ReadRawRequestBody(c)
 	if err != nil {
 		return nil, err
 	}

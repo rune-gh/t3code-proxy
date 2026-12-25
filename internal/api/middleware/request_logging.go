@@ -222,6 +222,9 @@ func (c *deferredRequestBodyCapture) Read(payload []byte) (int, error) {
 
 	if c.file == nil && c.source == nil {
 		if c.bytesCaptured+writeLength <= maxErrorOnlyCapturedRequestBodyBytes || c.factory == nil {
+			if c.bytesCaptured == 0 && c.contentLength > 0 {
+				c.memBuf.Grow(int(min(c.contentLength, maxErrorOnlyCapturedRequestBodyBytes)))
+			}
 			_, _ = c.memBuf.Write(chunk)
 			c.bytesCaptured += writeLength
 			return n, errRead
@@ -247,7 +250,8 @@ func (c *deferredRequestBodyCapture) Read(payload []byte) (int, error) {
 			} else if writtenBuf != len(buffered) {
 				c.captureErr = io.ErrShortWrite
 			}
-			c.memBuf.Reset()
+			// Free the buffer: the file holds the capture from here on.
+			c.memBuf = bytes.Buffer{}
 			if c.captureErr != nil {
 				if errClose := c.file.Close(); errClose != nil {
 					c.captureErr = fmt.Errorf("%v; close capture file: %w", c.captureErr, errClose)
