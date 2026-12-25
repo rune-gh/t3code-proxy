@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/rune-oai/t3code-proxy/internal/benchtest"
 )
 
 func legacyToolIDHistory(callCount int) []byte {
@@ -34,7 +35,7 @@ func legacyToolIDHistory(callCount int) []byte {
 func TestIssue6478_NormalizeLargeHistoryAllocation(t *testing.T) {
 	const callCount = 5211
 	body := legacyToolIDHistory(callCount)
-	result := testing.Benchmark(func(b *testing.B) {
+	result := benchtest.Run(100, func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			NormalizeClaudeToolCallIDs(body)
 		}

@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/rune-oai/t3code-proxy/internal/benchtest"
 )
 
 const (
@@ -302,7 +304,7 @@ func TestMergeResponsesWebsocketInputBoundsLargeTranscriptAllocations(t *testing
 			lastRequest, lastResponseOutput, appendInput := test.makeFixture()
 			inputBytes := len(lastRequest) + len(lastResponseOutput) + len(appendInput)
 
-			result := testing.Benchmark(func(b *testing.B) {
+			result := benchtest.Run(100, func(b *testing.B) {
 				b.SetBytes(int64(inputBytes))
 				b.ReportAllocs()
 				for b.Loop() {
