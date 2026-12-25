@@ -16,54 +16,66 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  go:
-    name: go
+  # The Go checks run side by side, each on its own runner. They share one cache of compiled
+  # packages, which `go-cache` refreshes from main.
+  go-lint:
+    name: go lint
     runs-on: ubuntu-latest
-    env:
-      # The release build uses -trimpath. Without it here, vet and test compile every package again.
-      GOFLAGS: -trimpath
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          # setup-go's cache is written once per go.sum, so the packages in this repository go
-          # stale in it. The steps below refresh it from main instead.
-          cache: false
-      - name: cache paths
-        id: go-cache
-        run: |
-          {
-            echo "build=$(go env GOCACHE)"
-            echo "mod=$(go env GOMODCACHE)"
-            echo "key=go-$(go env GOVERSION)-${{ runner.os }}-${{ hashFiles('go.sum') }}"
-          } >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
-        with:
-          path: |
-            ${{ steps.go-cache.outputs.build }}
-            ${{ steps.go-cache.outputs.mod }}
-          key: ${{ steps.go-cache.outputs.key }}-${{ github.sha }}
-          restore-keys: |
-            ${{ steps.go-cache.outputs.key }}-
+      - uses: ./.github/actions/setup-go
       - name: gofmt
         run: make fmt-check
       - name: go vet
         run: go vet ./...
+
+  go-build:
+    name: go build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-go
       - name: build
         run: make build
       - name: OAuth login exit status and log redaction
         run: python3 test/login_cli.py bin/t3code-proxy
+
+  go-test:
+    name: go test ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    strategy:
+      # Report every failing shard, as the single job did.
+      fail-fast: false
+      matrix:
+        shard: [auth, executor, api, rest]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-go
       - name: test
         # -count=1: reuse compiled packages, but still run every test.
-        run: go test -count=1 ./...
+        run: sh scripts/test-shard.sh ${{ matrix.shard }} -count=1
+
+  # Each job above compiles only its own part, so none of them can save a complete cache.
+  # Nothing waits for this job.
+  go-cache:
+    name: go cache
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - id: go
+        uses: ./.github/actions/setup-go
+      - name: compile packages, tests and vet results
+        run: |
+          go vet ./...
+          make build
+          go test -count=1 -run '^$' ./...
       - uses: actions/cache/save@v4
-        if: github.ref == 'refs/heads/main'
         with:
           path: |
-            ${{ steps.go-cache.outputs.build }}
-            ${{ steps.go-cache.outputs.mod }}
-          key: ${{ steps.go-cache.outputs.key }}-${{ github.sha }}
+            ${{ steps.go.outputs.build }}
+            ${{ steps.go.outputs.mod }}
+          key: ${{ steps.go.outputs.key }}-${{ github.sha }}
 
   web:
     name: web
