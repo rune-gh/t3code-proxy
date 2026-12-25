@@ -388,8 +388,10 @@ describe('reads that fail or overlap', () => {
     hub.round(now);
     now += MINUTE;
     const newer = read(now - WEEK, now);
-    order.forEach((index) => answers[index]());
-    await Promise.all([older, newer]);
+    for (const index of order) {
+      answers[index]();
+      await [older, newer][index];
+    }
     transport = async (answer) => answer;
     expect((await poll()).history).toBe(await newer);
   });
