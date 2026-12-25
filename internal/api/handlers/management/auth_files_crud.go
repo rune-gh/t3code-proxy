@@ -144,7 +144,9 @@ func (h *Handler) DeleteAuthFile(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "core auth manager unavailable"})
 		return
 	}
-	ctx := c.Request.Context()
+	// Rebuild the API-key alias table once per request, not once per account.
+	ctx := coreauth.WithDeferredAPIKeyModelAliasRebuild(c.Request.Context())
+	defer h.authManager.RefreshAPIKeyModelAlias()
 	if all := c.Query("all"); all == "true" || all == "1" || all == "*" {
 		entries, err := os.ReadDir(h.cfg.AuthDir)
 		if err != nil {
