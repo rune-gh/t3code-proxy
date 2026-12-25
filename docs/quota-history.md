@@ -29,10 +29,26 @@ Each bar runs from when a window opened to when it resets; the current one is so
 remaining share, upcoming ones are dashed, and elapsed ones are muted and show how much was left
 unspent when they reset. 5-hour windows start on first use, so only the current one is drawn.
 Monthly windows (the xAI billing month, Mistral budgets) turn over on the calendar month. Banked
-Codex resets are marked at their expiry, with **Use reset** beside the account. Above the
+resets are marked at their expiry, with **Use reset** beside the account. Above the
 calendar, **Next resets** lists the soonest daily-or-longer resets with the allowance still
 unspent on each: whatever is left when a window resets is lost. A window filter (5-hour, Weekly,
 Monthly) narrows both.
+
+### Banked resets
+
+Some providers give an account resets to use early. The Overview reads them when it opens and on
+Refresh, and **Use reset** asks before spending one, which cannot be undone.
+
+| Provider | What it lists |
+| --- | --- |
+| Codex | Reset credits |
+| Claude | Reset grants; the dialog says what each kind refills |
+| Grok | SuperGrok reset tokens. None is spent while the week is unused |
+| Antigravity | Banked quota resets, with the reason when Google does not allow one yet |
+
+Claude and Codex always have a **Banked resets** column. For Grok and Antigravity, **Use reset**
+appears under an account's name only while it holds one. Other providers offer no banked resets
+the hub can read.
 
 Providers the hub reads with an API key rather than a credential file, such as a Mistral EDU key
 with monthly budgets, exist only in the history; they get a tab, a pool and calendar lanes all the

@@ -8,10 +8,10 @@
 
 import type { AxiosRequestConfig } from 'axios';
 import type { AuthFileItem, CodexRateLimitResetCredit } from '@/types';
-import { apiCallApi, authFilesApi, getApiCallErrorMessage } from '@/services/api';
+import { apiCallApi, getApiCallErrorMessage } from '@/services/api';
 import { guardConfigConnection } from '@/services/api/configValue';
 import { isRecord } from '@/utils/helpers';
-import { normalizeAuthIndex } from '@/utils/authIndex';
+import { clearHubCooldown, requireAuthIndex } from '../../bankedResets/hub';
 import {
   CODEX_RATE_LIMIT_RESET_CREDITS_CONSUME_URL,
   CODEX_RATE_LIMIT_RESET_CREDITS_URL,
@@ -191,12 +191,6 @@ export const codexRedeemAccountKey = (file: AuthFileItem): string => {
  * Hub calls
  * ------------------------------------------------------------------------- */
 
-const requireAuthIndex = (file: AuthFileItem): string => {
-  const authIndex = normalizeAuthIndex(file['auth_index'] ?? file.authIndex);
-  if (!authIndex) throw new Error('This account has no auth index; reload the account list.');
-  return authIndex;
-};
-
 export interface CodexResetCreditsListing {
   credits: CodexRateLimitResetCredit[];
   /** Plain reason when the listing could not be read; credits is then empty. */
@@ -273,17 +267,5 @@ export async function redeemCodexResetCredit(
   const outcome = parseRedeemOutcome(result.body ?? result.bodyText);
   if (!outcome) throw new CodexRedeemUnconfirmedError();
   if (!redeemConsumedCredit(outcome)) return { outcome, cooldownCleared: false };
-
-  try {
-    // Never clear a different connection's cooldown after awaiting redemption.
-    assertConnection();
-    const cleared = await authFilesApi.resetCooldown(authIndex);
-    assertConnection();
-    return {
-      outcome,
-      cooldownCleared: cleared.status === 'ok' && cleared.auth_index === authIndex,
-    };
-  } catch {
-    return { outcome, cooldownCleared: false };
-  }
+  return { outcome, cooldownCleared: await clearHubCooldown(authIndex, assertConnection) };
 }

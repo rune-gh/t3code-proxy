@@ -75,7 +75,14 @@ import { QUOTA_HISTORY_POLL_MS, useQuotaHistory } from './hooks/useQuotaHistory'
 import { useAccountOrder } from './hooks/useAccountOrder';
 import { usePlanWeights } from './hooks/usePlanWeights';
 import { useSettledQuota } from './hooks/useSettledQuota';
-import { totalBankedCredits, useCodexResetCredits } from './hooks/useCodexResetCredits';
+import { useBankedResets } from './hooks/useBankedResets';
+import {
+  totalBankedResets,
+  validResets,
+  type BankedReset,
+  type RedeemResult,
+} from './bankedResets/model';
+import { hasBankedResets, redeemBankedReset } from './bankedResets/sources';
 import {
   buildPoolAccountRows,
   isReadingStale,
@@ -83,7 +90,8 @@ import {
   type PoolAccountInput,
   type PoolAccountRow,
 } from './accountRows';
-import { redeemCodexResetCredit, redeemConsumedCredit } from './providers/codex/resetCredits';
+import { ClaudeUseReset } from './providers/claude/ClaudeUseReset';
+import { redeemConsumedCredit } from './providers/codex/resetCredits';
 import { startOfDay } from './quotaTimelineModel';
 import {
   HISTORY_ONLY_PROVIDERS,
@@ -103,6 +111,7 @@ import {
   filterEntriesBySearch,
   paginate,
   sortQuotaEntries,
+  historyAuthIndex,
   type QuotaFileEntry,
 } from './logic';
 import { nextRecoveryMs } from './resetSchedule';
@@ -135,15 +144,6 @@ const poolOrder = (provider: string): number => {
   const index = (FILTER_ORDER as readonly string[]).indexOf(provider);
   return index < 0 ? FILTER_ORDER.length : index;
 };
-
-/**
- * Existing providers display filenames; Devin's card and timeline share an
- * identity-aware display label. Keep the filename fallback stable for memoization.
- */
-const historyAuthIndex = (file: AuthFileItem): string =>
-  file.authIndex !== undefined && file.authIndex !== null && String(file.authIndex) !== ''
-    ? String(file.authIndex)
-    : file.name;
 
 export function QuotaPage() {
   const { t, i18n } = useTranslation();
@@ -468,15 +468,12 @@ export function QuotaPage() {
     () => tabEntries.filter((entry) => (pooledProviders as string[]).includes(entry.type)),
     [pooledProviders, tabEntries]
   );
-  const codexFiles = useMemo(
-    () => entries.filter((entry) => entry.type === 'codex').map((entry) => entry.file),
-    [entries]
+  // Every tab's accounts, so switching tabs never reads them again.
+  const bankedResets = useBankedResets(
+    entries,
+    !disableControls && filesGeneration === sessionGeneration
   );
-  const codexCredits = useCodexResetCredits(
-    codexFiles,
-    !disableControls && filesGeneration === sessionGeneration && pooledProviders.includes('codex')
-  );
-  const refreshCodexCredits = codexCredits.refresh;
+  const refreshBankedResets = bankedResets.refresh;
 
   const stockTabEntries = useMemo(
     () => tabEntries.filter((entry) => !(pooledProviders as string[]).includes(entry.type)),
@@ -610,7 +607,7 @@ export function QuotaPage() {
     if (disableControls) return;
     pendingRefreshRef.current = sessionGeneration;
     void reloadOrder();
-    void refreshCodexCredits();
+    void refreshBankedResets();
     void quotaHistoryApi
       .refresh()
       .catch(() => undefined)
@@ -620,7 +617,7 @@ export function QuotaPage() {
     disableControls,
     loadFiles,
     refetchHistory,
-    refreshCodexCredits,
+    refreshBankedResets,
     reloadOrder,
     sessionGeneration,
   ]);
@@ -741,49 +738,51 @@ export function QuotaPage() {
 
   const openUseReset = useCallback(
     (row: Pick<PoolAccountRow, 'authIndex' | 'label' | 'disabled'>) => {
-      const entry = codexCredits.byAccount[row.authIndex];
-      const credit = entry?.status === 'ready' ? entry.credits[0] : undefined;
-      if (!credit || row.disabled) return;
-      setResetTarget({
-        authIndex: row.authIndex,
-        label: row.label,
-        credit,
-        available: entry!.credits.length,
-      });
+      const entry = entries.find((candidate) => historyAuthIndex(candidate.file) === row.authIndex);
+      const listing = bankedResets.byAccount[row.authIndex];
+      const resets = validResets(listing?.resets, Date.now());
+      if (!entry || row.disabled || listing?.status !== 'ready' || resets.length === 0) return;
+      setResetTarget({ entry, label: row.label, resets, claude: listing.claude });
     },
-    [codexCredits.byAccount]
+    [bankedResets.byAccount, entries]
+  );
+
+  /** Read everything a used reset changed. */
+  const reloadAfterReset = useCallback(
+    (entry: QuotaFileEntry) => {
+      void loadQuota([entry]);
+      void quotaHistoryApi
+        .refresh()
+        .catch(() => undefined)
+        .then(() => refetchHistory());
+    },
+    [loadQuota, refetchHistory]
   );
 
   const confirmUseReset = useCallback(
-    async (target: UseResetTarget): Promise<string | null> => {
-      const file = codexFiles.find((candidate) => historyAuthIndex(candidate) === target.authIndex);
-      if (!file) return t('quota_accounts.outcome_missing');
-      setRedeeming(target.authIndex);
+    async ({ entry }: UseResetTarget, reset: BankedReset): Promise<string | null> => {
+      setRedeeming(historyAuthIndex(entry.file));
+      let result: RedeemResult;
       try {
-        const result = await redeemCodexResetCredit(file, target.credit.id);
-        void refreshCodexCredits(file);
-        if (!redeemConsumedCredit(result.outcome)) {
-          return t(`quota_accounts.outcome_${result.outcome}`);
-        }
-        showNotification(t(`quota_accounts.outcome_${result.outcome}`), 'success');
-        if (!result.cooldownCleared) {
-          showNotification(t('quota_accounts.outcome_cooldown_failed'), 'warning');
-        }
-        void loadQuota([{ type: 'codex', file }]);
-        void quotaHistoryApi
-          .refresh()
-          .catch(() => undefined)
-          .then(() => refetchHistory());
-        return null;
+        result = await redeemBankedReset(entry.type, entry.file, reset);
       } catch (err: unknown) {
-        void refreshCodexCredits(file);
         const message = err instanceof Error ? err.message : t('common.unknown_error');
         return t('quota_accounts.outcome_failed', { message });
       } finally {
         setRedeeming(null);
+        void refreshBankedResets(entry);
       }
+      if (!redeemConsumedCredit(result.outcome)) {
+        return t(`quota_accounts.outcome_${result.outcome}`);
+      }
+      showNotification(t(`quota_accounts.outcome_${result.outcome}`), 'success');
+      if (!result.cooldownCleared) {
+        showNotification(t('quota_accounts.outcome_cooldown_failed'), 'warning');
+      }
+      reloadAfterReset(entry);
+      return null;
     },
-    [codexFiles, loadQuota, refetchHistory, refreshCodexCredits, showNotification, t]
+    [refreshBankedResets, reloadAfterReset, showNotification, t]
   );
 
   /* ---------- Render ---------- */
@@ -1065,7 +1064,7 @@ export function QuotaPage() {
           resolvedTheme={resolvedTheme}
           locale={locale}
           loading={poolLoading}
-          credits={codexCredits.byAccount}
+          banked={bankedResets.byAccount}
           redeeming={redeeming}
           onUseReset={canUseActions ? openUseReset : undefined}
         />
@@ -1181,10 +1180,12 @@ export function QuotaPage() {
                 lastReadAt={lastReadAt}
                 stale={isReadingStale(lastReadAt, now, historyIntervalSeconds)}
                 bankedResets={
-                  provider === 'codex'
-                    ? totalBankedCredits(
-                        codexCredits.byAccount,
-                        rows.filter((row) => !row.disabled).map((row) => row.authIndex)
+                  // Rarely any elsewhere, so there only the account that holds one says so.
+                  isLivePoolProvider(provider)
+                    ? totalBankedResets(
+                        bankedResets.byAccount,
+                        rows.filter((row) => !row.disabled).map((row) => row.authIndex),
+                        now
                       )
                     : undefined
                 }
@@ -1220,9 +1221,9 @@ export function QuotaPage() {
                       }
                       now={now}
                       locale={locale}
-                      credits={provider === 'codex' ? codexCredits.byAccount : undefined}
+                      banked={hasBankedResets(provider) ? bankedResets.byAccount : undefined}
                       redeeming={redeeming}
-                      onUseReset={provider === 'codex' && canUseActions ? openUseReset : undefined}
+                      onUseReset={canUseActions ? openUseReset : undefined}
                       renderDetail={(row) => renderPoolDetail(provider, row, detailWindows)}
                     />
                   )
@@ -1371,8 +1372,20 @@ export function QuotaPage() {
         </div>
       )}
 
+      {resetTarget?.claude && (
+        <ClaudeUseReset
+          file={resetTarget.entry.file}
+          status={resetTarget.claude}
+          name={showEmails ? resetTarget.label : t('quota_accounts.dialog_this_account')}
+          onClose={() => setResetTarget(null)}
+          onSettled={() => {
+            void refreshBankedResets(resetTarget.entry);
+            reloadAfterReset(resetTarget.entry);
+          }}
+        />
+      )}
       <UseResetDialog
-        target={resetTarget}
+        target={resetTarget?.claude ? null : resetTarget}
         now={now}
         locale={locale}
         showLabel={showEmails}

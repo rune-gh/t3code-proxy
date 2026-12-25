@@ -99,6 +99,23 @@ $line: 28px;
   gap: 6px;
 }
 
+.inlineReset {
+  @include button-reset;
+
+  color: var(--primary);
+  font-weight: 500;
+
+  &:disabled {
+    color: var(--muted-foreground);
+    cursor: default;
+  }
+
+  &:focus-visible {
+    border-radius: var(--radius-sm);
+    outline: 2px solid var(--ring);
+  }
+}
+
 .statusMark {
   width: 6px;
   height: 6px;
@@ -308,6 +325,7 @@ $line: 28px;
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .inlineReset:hover:not(:disabled),
   .disclosure:hover .label {
     text-decoration: underline;
     text-decoration-color: var(--border-strong);
@@ -361,7 +379,8 @@ $line: 28px;
 }
 
 .colOrderedAccount {
-  width: 250px;
+  // With the banked resets column the table is 938px, which fits beside the sidebar.
+  width: 236px;
 }
 
 .handle {

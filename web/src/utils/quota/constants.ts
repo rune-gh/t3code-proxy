@@ -79,6 +79,9 @@ export const ANTIGRAVITY_QUOTA_URLS = [
   'https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary',
 ];
 
+/** Redeems a banked reset; sent to the host whose quota summary listed it. */
+export const ANTIGRAVITY_CLAIM_RESET_METHOD = 'claimBankedQuotaReset';
+
 export const ANTIGRAVITY_CODE_ASSIST_URL =
   'https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist';
 
@@ -163,6 +166,10 @@ export const XAI_BILLING_WEEKLY_URL = 'https://cli-chat-proxy.grok.com/v1/billin
 export const XAI_BILLING_MONTHLY_URL = 'https://cli-chat-proxy.grok.com/v1/billing';
 export const XAI_USER_URL = 'https://cli-chat-proxy.grok.com/v1/user?include=subscription';
 export const XAI_SETTINGS_URL = 'https://cli-chat-proxy.grok.com/v1/settings';
+/** SuperGrok reset tokens, as grok.com's own usage page reads and redeems them (gRPC-Web). */
+export const XAI_REMAINING_RESETS_URL =
+  'https://grok.com/prod_mc_billing.ConsumerUiSvc/GetRemainingResets';
+export const XAI_REDEEM_RESET_URL = 'https://grok.com/prod_mc_billing.ConsumerUiSvc/RedeemReset';
 export const XAI_API_ME_URL = 'https://api.x.ai/v1/me';
 export const XAI_API_CHAT_URL = 'https://api.x.ai/v1/chat/completions';
 export const XAI_PAID_HEALTH_MODEL = 'grok-4.5';

@@ -25,7 +25,9 @@ export function useClaudeResetGrants(
   enabled: boolean,
   disabled: boolean,
   refreshToken: unknown,
-  onRefresh: () => void
+  onRefresh: () => void,
+  /** Opens the dialog at once on a listing the page already has, without reading it again. */
+  opened?: AnthropicResetGrantStatus
 ) {
   const { t } = useTranslation();
   const connectionStatus = useAuthStore((state) => state.connectionStatus);
@@ -36,15 +38,18 @@ export function useClaudeResetGrants(
   const now = useNow();
   const authIndex = normalizeAuthIndex(file.auth_index ?? file.authIndex);
   const key = JSON.stringify([file.name, authIndex]);
-  const [status, setStatus] = useState<AnthropicResetGrantStatus | null>(null);
+  const [status, setStatus] = useState<AnthropicResetGrantStatus | null>(opened ?? null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [reload, setReload] = useState(0);
-  const [dialog, setDialog] = useState<{ key: string; selected: string | null } | null>(null);
+  const [dialog, setDialog] = useState<{ key: string; selected: string | null } | null>(
+    opened ? { key, selected: null } : null
+  );
   const lock = useRef(false);
   const generation = useRef(0);
   useEffect(() => {
     const version = ++generation.current;
+    if (opened && reload === 0) return;
     setStatus(null);
     if (!enabled || disabled || !sessionActive || !authIndex) return;
     let cancelled = false;
@@ -74,7 +79,7 @@ export function useClaudeResetGrants(
       cancelRead();
       generation.current += 1;
     };
-  }, [authIndex, key, enabled, disabled, sessionActive, session, refreshToken, reload]);
+  }, [authIndex, key, enabled, disabled, sessionActive, session, refreshToken, reload, opened]);
 
   const operation = resetGrantOperations.inspect(key);
   const pending = operation && !operation.code ? operation : undefined;

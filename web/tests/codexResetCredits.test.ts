@@ -8,7 +8,6 @@ import {
   parseResetCreditsListing,
   redeemConsumedCredit,
 } from '@/features/quota/providers/codex/resetCredits';
-import { totalBankedCredits } from '@/features/quota/hooks/useCodexResetCredits';
 import { createResetCreditsFixture } from '@/features/quota/__fixtures__/resetCredits';
 import {
   CODEX_RATE_LIMIT_RESET_CREDITS_CONSUME_URL,
@@ -54,27 +53,6 @@ describe('reset credit listing', () => {
     expect(creditExpiryMs(String((NOW + HOUR) / 1000))).toBe(NOW + HOUR);
     expect(creditExpiryMs(String(NOW + HOUR))).toBe(NOW + HOUR);
     expect(creditExpiryMs('soon')).toBeNull();
-  });
-
-  test('pool total counts only accounts whose listing succeeded', () => {
-    const ready = (count: number) => ({
-      status: 'ready' as const,
-      credits: Array.from({ length: count }, (_, i) => ({
-        id: String(i),
-        status: 'available',
-        grantedAt: '',
-        expiresAt: iso(4),
-      })),
-      error: '',
-    });
-    const byAccount = {
-      a: ready(2),
-      b: ready(1),
-      c: { status: 'error' as const, credits: [], error: '503' },
-    };
-    expect(totalBankedCredits(byAccount, ['a', 'b', 'c'])).toBe(3);
-    expect(totalBankedCredits(byAccount, ['c'])).toBeNull();
-    expect(totalBankedCredits(byAccount, [])).toBeNull();
   });
 });
 

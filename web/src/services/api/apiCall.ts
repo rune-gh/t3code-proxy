@@ -20,6 +20,8 @@ export interface ApiCallResult<T = unknown> {
   header: Record<string, string[]>;
   bodyText: string;
   body: T | null;
+  /** The exact bytes, only for a body that is not valid UTF-8 (such as gRPC-Web). */
+  bodyBase64?: string;
 }
 
 const normalizeBody = (input: unknown): { bodyText: string; body: unknown | null } => {
@@ -92,6 +94,9 @@ const createApiCallApi = (client: Pick<typeof apiClient, 'post'>) => ({
       header,
       bodyText,
       body,
+      ...(typeof response?.body_base64 === 'string' && response.body_base64
+        ? { bodyBase64: response.body_base64 }
+        : {}),
     };
   },
 });

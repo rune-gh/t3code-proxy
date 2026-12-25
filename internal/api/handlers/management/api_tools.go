@@ -10,7 +10,9 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/MoeForge/moego/base64"
 	"github.com/gin-gonic/gin"
 	xaiauth "github.com/rune-oai/t3code-proxy/internal/auth/xai"
 	"github.com/rune-oai/t3code-proxy/internal/clienterror"
@@ -45,6 +47,7 @@ type apiCallResponse struct {
 	StatusCode int                 `json:"status_code"`
 	Header     map[string][]string `json:"header"`
 	Body       string              `json:"body"`
+	BodyBase64 string              `json:"body_base64,omitempty"`
 }
 
 // APICall makes a generic HTTP request on behalf of the management API caller.
@@ -89,6 +92,8 @@ type apiCallResponse struct {
 //   - status_code: Upstream HTTP status code.
 //   - header: Upstream response headers.
 //   - body: Upstream response body as string.
+//   - body_base64: The exact response bytes, only when they are not valid UTF-8 (such as
+//     gRPC-Web), because a JSON string cannot carry them.
 //
 // Example:
 //
@@ -233,11 +238,15 @@ func (h *Handler) APICall(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, apiCallResponse{
+	response := apiCallResponse{
 		StatusCode: resp.StatusCode,
 		Header:     resp.Header,
 		Body:       string(respBody),
-	})
+	}
+	if !utf8.Valid(respBody) {
+		response.BodyBase64 = base64.StdEncoding.EncodeToString(respBody)
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 func firstNonEmptyString(values ...*string) string {

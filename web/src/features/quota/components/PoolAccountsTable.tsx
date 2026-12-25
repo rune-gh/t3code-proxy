@@ -2,9 +2,10 @@
  * One row per account under a pool: plan and its capacity in pool percent
  * (the heaviest plan is 100%, as on the pool headline), remaining in each
  * window with the next reset of the one routing orders by, one status line
- * under the name, and (Codex) banked resets. Claude and Codex keep
- * their fixed 5-hour / weekly columns; other providers get one column
- * per window they report. Rows arrive sorted by soonest reset (accountRows.ts).
+ * under the name, and banked resets. Claude and Codex keep their fixed
+ * 5-hour / weekly columns and a banked resets column; other providers get one
+ * column per window they report, and an account of theirs that holds a banked
+ * reset offers it on its status line. Rows arrive sorted by soonest reset (accountRows.ts).
  *
  * Each account name opens the account's full detail in a row beneath it (see
  * AccountDetail.tsx); that replaced the old per-account cards.
@@ -26,8 +27,7 @@ import {
   TableRow,
 } from '@/components/ui/Table';
 import type { PoolAccountRow, WindowReading } from '../accountRows';
-import type { CodexCreditsEntry } from '../hooks/useCodexResetCredits';
-import { creditExpiryMs } from '../providers/codex/resetCredits';
+import { countResets, validResets, type BankedResetsByAccount } from '../bankedResets/model';
 import type { PoolProvider } from '../poolModel';
 import {
   formatCapacity,
@@ -67,8 +67,8 @@ export interface PoolAccountsTableProps {
   resetColumns?: readonly { key: string; label: string }[];
   now: number;
   locale: string;
-  /** Codex only: banked reset credits per auth index. */
-  credits?: Record<string, CodexCreditsEntry>;
+  /** Banked resets per auth index, for a provider that has them. */
+  banked?: BankedResetsByAccount;
   /** Auth index whose reset is being redeemed. */
   redeeming?: string | null;
   onUseReset?: (row: PoolAccountRow) => void;
@@ -159,7 +159,7 @@ export function PoolAccountsTable({
   resetColumns,
   now,
   locale,
-  credits,
+  banked,
   redeeming,
   onUseReset,
   renderDetail,
@@ -183,12 +183,12 @@ export function PoolAccountsTable({
       if (!next.delete(authIndex)) next.add(authIndex);
       return next;
     });
-  const showCredits = provider === 'codex' && Boolean(credits);
   const labels = {
     fiveHour: t('quota_accounts.col_five_hour'),
     weekly: t('quota_accounts.col_weekly'),
   };
   const generic = windowColumns !== undefined;
+  const showCredits = !generic && Boolean(banked);
   // Capacity in pool percent, against the heaviest enabled account (as the pool headline counts).
   const heaviest = Math.max(
     0,
@@ -250,8 +250,8 @@ export function PoolAccountsTable({
   };
 
   const renderCredits = (row: PoolAccountRow) => {
-    const entry = credits?.[row.authIndex];
-    if (!entry || (entry.status === 'loading' && entry.credits.length === 0)) {
+    const entry = banked?.[row.authIndex];
+    if (!entry || (entry.status === 'loading' && entry.resets.length === 0)) {
       return <span className={styles.muted}>{t('quota_accounts.credits_loading')}</span>;
     }
     if (entry.status === 'error') {
@@ -261,9 +261,9 @@ export function PoolAccountsTable({
         </span>
       );
     }
-    const count = entry.credits.length;
-    // Credits arrive soonest-expiring first.
-    const expiresAt = count > 0 ? creditExpiryMs(entry.credits[0].expiresAt) : null;
+    const resets = validResets(entry.resets, now);
+    const count = countResets(resets);
+    const expiresAt = resets[0]?.expiresAt ?? null;
     return (
       <span className={styles.credits}>
         <span className={styles.creditInfo}>
@@ -286,6 +286,37 @@ export function PoolAccountsTable({
           </Button>
         )}
       </span>
+    );
+  };
+
+  /** Without a column of its own, a banked reset shows only on the account that holds one. */
+  const renderInlineReset = (row: PoolAccountRow) => {
+    const entry = generic ? banked?.[row.authIndex] : undefined;
+    // The row already says why an account that cannot be read at all has nothing to show.
+    if (entry?.status === 'error' && !row.error && row.signIn !== 'required') {
+      return <span title={entry.error}>{t('quota_accounts.banked_unavailable')}</span>;
+    }
+    const resets = validResets(entry?.resets, now);
+    if (resets.length === 0) return null;
+    const count = countResets(resets);
+    const expiresAt = resets[0].expiresAt;
+    const expiry =
+      expiresAt === null
+        ? undefined
+        : t('quota_accounts.credit_expires', { date: formatMonthDay(expiresAt, locale) });
+    return onUseReset && !row.disabled ? (
+      <button
+        type="button"
+        className={styles.inlineReset}
+        title={expiry}
+        disabled={redeeming !== null && redeeming !== undefined}
+        aria-busy={redeeming === row.authIndex || undefined}
+        onClick={() => onUseReset(row)}
+      >
+        {t('quota_resets.use_reset', { count })}
+      </button>
+    ) : (
+      <span title={expiry}>{t('quota_resets.banked', { count })}</span>
     );
   };
 
@@ -396,6 +427,7 @@ export function PoolAccountsTable({
             const expanded = open.has(row.authIndex);
             const detailId = `pool-account-${provider}-${row.authIndex}`;
             const statuses = statusesOf(row);
+            const inlineReset = renderInlineReset(row);
             return (
               <Fragment key={row.authIndex}>
                 <TableRow
@@ -467,7 +499,7 @@ export function PoolAccountsTable({
                         </span>
                       )}
                     </div>
-                    {statuses.length > 0 && (
+                    {(statuses.length > 0 || inlineReset) && (
                       <div className={routing ? styles.statusLineOrdered : styles.statusLine}>
                         {statuses.map((status) => (
                           <span key={status.key} className={styles.status} title={status.hint}>
@@ -479,6 +511,7 @@ export function PoolAccountsTable({
                             {status.text}
                           </span>
                         ))}
+                        {inlineReset}
                       </div>
                     )}
                   </TableCell>

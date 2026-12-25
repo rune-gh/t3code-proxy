@@ -39,7 +39,7 @@ export type AntigravityQuotaData = {
   serverTimeOffsetMs: number | null;
 };
 
-const resolveAntigravityProjectId = async (file: AuthFileItem): Promise<string> => {
+export const resolveAntigravityProjectId = async (file: AuthFileItem): Promise<string> => {
   const directProjectId = normalizeStringValue(file.project_id ?? file.projectId);
   if (directProjectId) return directProjectId;
 
