@@ -69,22 +69,13 @@ func (p *provider) sawToken(token string) bool {
 	return p.seen[token]
 }
 
-// client reaches the provider whatever host the request names. When set, connected runs
-// at the last moment before net/http gets the connection.
-func (p *provider) client(http2 bool, connected func()) *http.Client {
-	config := &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"http/1.1"}}
-	if http2 {
-		config.NextProtos = []string{"h2"}
-	}
-	dialer := &tls.Dialer{Config: config}
+// client reaches the provider whatever host the request names.
+func (p *provider) client(http2 bool) *http.Client {
 	return &http.Client{Transport: &http.Transport{
-		DialTLSContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			conn, errDial := dialer.DialContext(ctx, network, p.Listener.Addr().String())
-			if connected != nil {
-				connected()
-			}
-			return conn, errDial
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, p.Listener.Addr().String())
 		},
+		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
 		ForceAttemptHTTP2: http2,
 		DisableKeepAlives: true,
 	}}
@@ -126,7 +117,7 @@ func Run(t *testing.T, refresh Refresh) {
 			ctx, finish := stop.Track(context.Background())
 			done := make(chan outcome, 1)
 			go func() {
-				token, err := refresh(ctx, p.client(http2, nil), "old-after")
+				token, err := refresh(ctx, p.client(http2), "old-after")
 				done <- outcome{token, err}
 			}()
 			<-p.received
@@ -143,25 +134,6 @@ func Run(t *testing.T, refresh Refresh) {
 			finish()
 			<-saved
 		})
-		// The connection and the cancellation are ready together, and net/http picks one at
-		// random. Half of these requests would go out if the stop only canceled them.
-		t.Run(fmt.Sprintf("stop as the connection arrives/http2=%v", http2), func(t *testing.T) {
-			p := newProvider(t, http2)
-			for i := range 50 {
-				stop := new(baseauth.RefreshStop)
-				ctx, finish := stop.Track(context.Background())
-				token := fmt.Sprintf("old-arrives-%d-%d", i, rand.Int63())
-				_, err := refresh(ctx, p.client(http2, func() { stop.Stop() }), token)
-				finish()
-				if !errors.Is(err, baseauth.ErrRefreshAbandoned) {
-					t.Fatalf("round %d: refresh error = %v, want ErrRefreshAbandoned", i, err)
-				}
-			}
-			p.Close()
-			if len(p.seen) > 0 {
-				t.Fatalf("%d of 50 abandoned refreshes had sent their token", len(p.seen))
-			}
-		})
 		t.Run(fmt.Sprintf("stop racing send/http2=%v", http2), func(t *testing.T) {
 			p := newProvider(t, http2)
 			kept := 0
@@ -173,7 +145,7 @@ func Run(t *testing.T, refresh Refresh) {
 				token := fmt.Sprintf("old-race-%d-%d", i, rand.Int63())
 				delay := time.Duration(float64(aim) * (0.8 + 0.4*rand.Float64()))
 				timer := time.AfterFunc(delay, func() { stop.Stop() })
-				got, err := refresh(ctx, p.client(http2, nil), token)
+				got, err := refresh(ctx, p.client(http2), token)
 				finish()
 				timer.Stop()
 				switch {

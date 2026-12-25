@@ -3,15 +3,19 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func refreshRequest(t *testing.T, ctx context.Context, target string) *http.Request {
@@ -90,6 +94,79 @@ func TestStopLetsNoRefreshStart(t *testing.T) {
 	})}
 	if _, errDo := DoRefresh(client, refreshRequest(t, ctx, "http://auth.example.invalid")); !errors.Is(errDo, ErrRefreshAbandoned) || !errors.Is(errDo, context.Canceled) {
 		t.Fatalf("error = %v, want an abandoned refresh that counts as a cancellation", errDo)
+	}
+}
+
+// slowClose gives a request that is under way a head start over Close. It sits on top of
+// TLS, whose own Close writes too.
+type slowClose struct {
+	*tls.Conn
+	wrote chan struct{}
+}
+
+func (c slowClose) Write(p []byte) (int, error) {
+	n, errWrite := c.Conn.Write(p)
+	select {
+	case c.wrote <- struct{}{}:
+	default:
+	}
+	return n, errWrite
+}
+
+func (c slowClose) Close() error {
+	select {
+	case <-c.wrote:
+	case <-time.After(5 * time.Millisecond):
+	}
+	return c.Conn.Close()
+}
+
+// With an idle connection at hand, the connection and the cancellation are ready at the
+// same moment. net/http picks one at random and may write although it was canceled.
+func TestStopAsTheConnectionArrivesKeepsTheTokenIn(t *testing.T) {
+	var tokens atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		if body, _ := io.ReadAll(req.Body); len(body) > 0 {
+			tokens.Add(1)
+		}
+	}))
+	var conn slowClose
+	client := &http.Client{Transport: &http.Transport{
+		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			raw, errDial := (&tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true}}).DialContext(ctx, network, addr)
+			if errDial != nil {
+				return nil, errDial
+			}
+			conn = slowClose{raw.(*tls.Conn), make(chan struct{}, 1)}
+			return conn, nil
+		},
+	}}
+	for range 50 {
+		warm, errWarm := client.Get(server.URL)
+		if errWarm != nil {
+			t.Fatal(errWarm)
+		}
+		_ = warm.Body.Close()
+		stop := new(RefreshStop)
+		ctx, finish := stop.Track(httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+			GetConn: func(string) {
+				select {
+				case <-conn.wrote: // the warm-up request's
+				default:
+				}
+				stop.Stop()
+			},
+		}))
+		_, errDo := DoRefresh(client, refreshRequest(t, ctx, server.URL))
+		finish()
+		if !errors.Is(errDo, ErrRefreshAbandoned) {
+			t.Fatalf("error = %v, want ErrRefreshAbandoned", errDo)
+		}
+	}
+	client.CloseIdleConnections()
+	server.Close()
+	if tokens.Load() > 0 {
+		t.Fatalf("%d of 50 abandoned refreshes had sent their token", tokens.Load())
 	}
 }
 
