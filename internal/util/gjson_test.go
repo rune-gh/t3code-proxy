@@ -3,6 +3,8 @@ package util
 import (
 	"testing"
 	"unsafe"
+
+	gjson "github.com/MoeForge/moego/ojson"
 )
 
 func TestGetGJSONBytesNoCopy(t *testing.T) {
@@ -41,5 +43,39 @@ func TestParseGJSONBytesNoCopyReferencesInput(t *testing.T) {
 func TestParseGJSONBytesNoCopyEmptyInput(t *testing.T) {
 	if result := ParseGJSONBytesNoCopy(nil); result.Exists() {
 		t.Fatalf("empty input result = %s, want missing", result.Raw)
+	}
+}
+
+func TestGetJSONDocSharedKeepsDocumentAndSharesText(t *testing.T) {
+	const input = ` { "messages" : [ {"role":"user"} , {"role":"assistant"} ] , "model" : "m" } `
+	edit := func() *gjson.Doc {
+		doc := gjson.NewDocString(input)
+		for _, path := range []string{"messages.0.content", "messages.1.content"} {
+			if errSet := doc.Set(path, "text"); errSet != nil {
+				t.Fatal(errSet)
+			}
+		}
+		return doc
+	}
+	doc := edit()
+	shared := GetJSONDocShared(doc, "messages")
+	if got, want := doc.String(), edit().String(); got != want {
+		t.Fatalf("document changed:\n got %s\nwant %s", got, want)
+	}
+	if again := doc.Get("messages"); unsafe.StringData(again.Raw) != unsafe.StringData(shared.Raw) {
+		t.Fatal("second read built the edited value again")
+	}
+	if errSet := doc.Set("messages.0.role", "system"); errSet != nil {
+		t.Fatal(errSet)
+	}
+	if got := shared.Get("0.role").String(); got != "user" {
+		t.Fatalf("later edit reached the earlier result: role = %q", got)
+	}
+
+	const unterminated = `{"model":"m","messages":[[1]`
+	doc = gjson.NewDocString(unterminated)
+	GetJSONDocShared(doc, "messages")
+	if got := doc.String(); got != unterminated {
+		t.Fatalf("unterminated document changed to %s", got)
 	}
 }

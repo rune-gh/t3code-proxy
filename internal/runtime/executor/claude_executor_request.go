@@ -2425,7 +2425,7 @@ func remapOAuthToolNamesWithOptionsDoc(doc *ojson.Doc, mcpAliases claudeMCPAlias
 		}
 	}
 
-	messages := doc.Get("messages")
+	messages := util.GetJSONDocShared(doc, "messages")
 	if messages.Exists() && messages.IsArray() {
 		messages.ForEach(func(msgIndex, msg ojson.Result) bool {
 			content := msg.Get("content")
