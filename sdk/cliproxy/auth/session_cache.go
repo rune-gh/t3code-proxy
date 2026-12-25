@@ -465,17 +465,25 @@ func (c *SessionCache) Invalidate(sessionID string) {
 // InvalidateAuth removes all sessions bound to a specific auth ID.
 // Used when an auth becomes unavailable.
 func (c *SessionCache) InvalidateAuth(authID string) {
+	c.invalidateAuth(authID)
+}
+
+// invalidateAuth reports whether any session was bound to authID.
+func (c *SessionCache) invalidateAuth(authID string) bool {
 	if c == nil || authID == "" {
-		return
+		return false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ensureInitializedLocked()
+	bound := false
 	for _, group := range c.groups {
 		if group.authID == authID {
 			c.removeAliasGroupLocked(group)
+			bound = true
 		}
 	}
+	return bound
 }
 
 // Stop terminates the background cleanup goroutine.

@@ -22,7 +22,7 @@ type sessionAffinityPersistence struct {
 	flushMu       sync.Mutex
 	cache         *SessionCache
 	client        *kvstore.BoltStore
-	dirty         bool
+	dirty         bool // Unless set, the stored snapshot names no credential the cache does not.
 	now           func() time.Time
 	stop          chan struct{}
 	done          chan struct{}
@@ -71,9 +71,11 @@ func (p *sessionAffinityPersistence) localLocked() bool {
 				aliases = append(aliases, alias.String())
 			}
 			if _, retired := p.retired[authHash]; retired {
+				p.dirty = true
 				continue
 			}
 			if !p.now().Before(expires) || touched.After(p.now()) || authHash == "" || len(aliases) == 0 {
+				p.dirty = true
 				continue
 			}
 			p.cache.replaceAliasGroupsLocked(authHash, expires, compactSessionAliases(aliases), sessionBinding{})
@@ -224,11 +226,13 @@ func (p *sessionAffinityPersistence) invalidateAuth(authID string) {
 	}
 	p.mu.Lock()
 	p.localLocked()
-	p.cache.InvalidateAuth(kvstore.HashKeyPart(authID))
-	p.dirty = true
+	if p.cache.invalidateAuth(kvstore.HashKeyPart(authID)) {
+		p.dirty = true
+	}
 	p.mu.Unlock()
 	// Credential removal is administrative. Commit the deletion before returning,
 	// serialized with earlier snapshots so an in-flight write cannot restore it.
+	// Without a binding there is nothing to delete, so this writes nothing.
 	p.flush()
 }
 
@@ -341,8 +345,9 @@ func (p *sessionAffinityPersistence) retireAuth(authID string, epoch, generation
 	defer p.mu.Unlock()
 	p.retired[kvstore.HashKeyPart(authID)] = affinityAuthVersion{epoch: epoch, generation: generation}
 	p.localLocked()
-	p.cache.InvalidateAuth(kvstore.HashKeyPart(authID))
-	p.dirty = true
+	if p.cache.invalidateAuth(kvstore.HashKeyPart(authID)) {
+		p.dirty = true
+	}
 }
 
 func (s *SessionAffinitySelector) restoreExplicitBinding(key string, candidates []*Auth) {
