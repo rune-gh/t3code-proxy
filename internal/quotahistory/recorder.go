@@ -71,6 +71,9 @@ type Doer func(ctx context.Context, auth *coreauth.Auth, method, url string, hea
 type Deps struct {
 	// ListAuths returns a snapshot of all known credentials.
 	ListAuths func() []*coreauth.Auth
+	// GetAuth returns the live copy of one credential, or nil when it is gone.
+	// Optional: without it the recorder searches ListAuths, which copies them all.
+	GetAuth func(id string) *coreauth.Auth
 	// Do sends an authenticated request.
 	Do Doer
 	// DoRequest supports provider requests with JSON bodies. Do remains a GET fallback.
@@ -146,6 +149,11 @@ type Recorder struct {
 	customerAttempts map[string]time.Time
 	// qoderSessions caches the session token of a Qoder account, by auth ID.
 	qoderSessions map[string]qoderSession
+
+	// noSuccessAfter holds, per auth index, a time after which the open store
+	// has no successful sample. Apply fills it before polling starts; pollMu
+	// guards it from then on.
+	noSuccessAfter map[string]int64
 }
 
 // NewRecorder creates a stopped recorder. Call Apply to start it.
@@ -409,7 +417,7 @@ func (r *Recorder) poll(ctx context.Context, store *Store, gap time.Duration, co
 		if mistral && r.mistralDuplicates(r.trackable(r.pluginProviders(ctx, false)))[auth.Index] {
 			continue
 		}
-		if errPut := store.put(rec); errPut != nil {
+		if errPut := r.putSample(store, rec); errPut != nil {
 			log.WithError(errPut).Warn("quota-history: store sample")
 			continue
 		}
@@ -872,6 +880,9 @@ func (r *Recorder) forgetUntracked(enabled bool) {
 
 // current returns the live copy of an account, or nil when it is gone.
 func (r *Recorder) current(id string) *coreauth.Auth {
+	if r.deps.GetAuth != nil {
+		return r.deps.GetAuth(id)
+	}
 	if r.deps.ListAuths == nil {
 		return nil
 	}

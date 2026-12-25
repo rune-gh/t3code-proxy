@@ -148,6 +148,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The hub starts answering sooner when quota history is on. It used to read every stored sample
+  before its first answer; now it reads back only until each account's last successful reading is
+  found. The first start after this update can still be slow if an account's polls have been
+  failing for a long time.
 - Antigravity lists a model Google has released before the model catalog includes it. When an
   account's model list declares a thinking group the catalog lacks, such as `gemini-helium` on
   2026-12-18, the hub lists it as `gemini-helium-xhigh` with its effort levels, using the closest

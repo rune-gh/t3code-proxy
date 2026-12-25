@@ -37,6 +37,9 @@ type record struct {
 	RoutingVersion   int                 `json:"routing_version,omitempty"`
 	RoutingScopes    map[string][]string `json:"routing_scopes,omitempty"`
 	EstimatedWindows []string            `json:"estimated_windows,omitempty"`
+	// NoSuccessAfter is set on failed samples: the account has no successful
+	// sample between that time and T. Zero means unknown, as in older history.
+	NoSuccessAfter int64 `json:"no_success_after,omitempty"`
 }
 
 // Store persists samples in bbolt. Keys are an 8-byte big-endian unix-ms

@@ -4,6 +4,8 @@ import (
 	"context"
 	"math"
 	"time"
+
+	log "github.com/sirupsen/logrus"
 )
 
 // restoreRouting reuses the latest successful sample, like a live poll failure
@@ -11,23 +13,29 @@ import (
 // supersedes earlier windows. Removed, disabled and untracked accounts are ignored.
 func (r *Recorder) restoreRouting(store *Store, settings Settings) error {
 	now := r.now()
-	latest := make(map[string]record)
 	tracked := r.trackable(r.pluginProviders(context.Background(), false))
-	wanted := make(map[string]bool, len(tracked))
+	since := make(map[string]int64, len(tracked))
 	for _, auth := range tracked {
-		if !isDisabled(auth) {
-			wanted[auth.Index] = true
+		if isDisabled(auth) || !routed(auth) {
+			continue
 		}
-	}
-	if errScan := store.scan(now.Add(-settings.Retention).UnixMilli(), now.UnixMilli(), func(rec record) {
-		if wanted[rec.AuthIndex] && rec.Error == "" {
-			latest[rec.AuthIndex] = rec
+		// A sample from before the credential existed is never restored, so the
+		// search for a new account's reading ends there.
+		oldest := max(now.Add(-settings.Retention).UnixMilli(), auth.CreatedAt.UnixMilli())
+		if other, shared := since[auth.Index]; shared {
+			oldest = min(oldest, other)
 		}
-	}); errScan != nil {
-		return errScan
+		since[auth.Index] = oldest
 	}
+	r.noSuccessAfter = make(map[string]int64)
+	latest, errLatest := store.latest(since, now.UnixMilli())
+	if errLatest != nil {
+		return errLatest
+	}
+	r.noSuccessAfter = latest.noSuccessAfter
+	log.Debugf("quota-history: found the last reading of %d of %d accounts in %d samples", len(latest.records), len(since), latest.read)
 	for _, auth := range tracked {
-		rec, found := latest[auth.Index]
+		rec, found := latest.records[auth.Index]
 		if !found || isDisabled(auth) || !routed(auth) {
 			continue
 		}
