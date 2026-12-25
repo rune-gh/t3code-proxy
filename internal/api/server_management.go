@@ -1,11 +1,15 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"net/http"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rune-oai/t3code-proxy/internal/config"
 	"github.com/rune-oai/t3code-proxy/internal/managementasset"
 	log "github.com/sirupsen/logrus"
 )
@@ -319,9 +323,20 @@ func (s *Server) serveManagementControlPanel(c *gin.Context) {
 	// Use a detached context: when a configured panel repository must be downloaded,
 	// control panel bootstrap should not be canceled by client disconnects.
 	panel := managementasset.ResolvePanel(context.Background(), s.configFilePath, cfg)
+	html := panel.HTML
 	if panel.FilePath != "" {
-		c.File(panel.FilePath)
-		return
+		var errRead error
+		if html, errRead = os.ReadFile(panel.FilePath); errRead != nil {
+			log.Errorf("read management panel: %v", errRead)
+			c.AbortWithStatus(http.StatusInternalServerError)
+			return
+		}
 	}
-	c.Data(http.StatusOK, "text/html; charset=utf-8", panel.HTML)
+	// Browsers keep the page but ask before every use, so an unchanged panel costs a 304 and a
+	// new or rolled back one is served at once. The tag hashes the content instead of using a
+	// modification time, which can go backwards. It is weak because all encodings share it.
+	c.Header("Cache-Control", "no-cache")
+	c.Header("ETag", `W/"`+config.ComputeSourceHash(html)+`"`)
+	c.Header("Content-Type", "text/html; charset=utf-8")
+	http.ServeContent(c.Writer, c.Request, managementasset.ManagementFileName, time.Time{}, bytes.NewReader(html))
 }
