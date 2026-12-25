@@ -113,3 +113,29 @@ func TestCodexPayloadRulesRunOnceAndLastOnEveryPath(t *testing.T) {
 		})
 	}
 }
+
+// The delta transport sends the already finished HTTP body, so its messages carry the configured
+// fields too, and a rule that rewrites the conversation is never undone by a delta.
+// Not parallel: it reads the package-global payload evaluation counter.
+func TestCodexPayloadRulesRunOnceAndLastOnDeltaPath(t *testing.T) {
+	const marker = "payload-rule-marker"
+	p := newDeltaProvider(t)
+	rule := []config.PayloadModelRule{{Name: "gpt-5.6-sol"}}
+	c := newDeltaClient(t, &config.Config{Payload: config.PayloadConfig{
+		Override: []config.PayloadRule{{Models: rule, Params: map[string]any{"prompt_cache_key": marker}}},
+	}})
+	for i, want := range []struct {
+		transport string
+		delta     bool
+	}{{"http", false}, {"ws", false}, {"ws", true}} {
+		before := helps.PayloadConfigEvaluationCount()
+		c.turn(p, want.transport, want.delta)
+		c.waitSettled()
+		if got := helps.PayloadConfigEvaluationCount() - before; got != 1 {
+			t.Fatalf("turn %d: payload rules evaluated %d times, want exactly 1", i+1, got)
+		}
+		if got := p.snapshot()[i].body["prompt_cache_key"]; got != marker {
+			t.Fatalf("turn %d: upstream prompt_cache_key = %v, want the payload rule value %q", i+1, got, marker)
+		}
+	}
+}

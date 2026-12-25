@@ -42,7 +42,7 @@ export type AuthFileFieldsPatch = {
   weight?: number | null;
   disable_cooling?: boolean;
   'disable-cooling'?: boolean;
-  websockets?: boolean;
+  websockets?: boolean | null;
   using_api?: boolean;
   use_siwc?: boolean;
   note?: string;

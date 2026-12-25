@@ -24,6 +24,7 @@ import {
   readAuthFileUseSiwc,
   supportsAuthFileSiwc,
   supportsAuthFileWebsockets,
+  usesWebsocketsByDefault,
   supportsAuthFileUsingApi,
 } from '@/features/authFiles/constants';
 import {
@@ -365,10 +366,11 @@ export const buildAuthFileFieldsPatch = (
   }
 
   if (supportsAuthFileWebsockets(editor.providerKey) && editor.websocketsTouched) {
-    const originalWebsockets = readAuthFileWebsockets(original);
+    const originalWebsockets = readAuthFileWebsockets(editor.providerKey, original);
     const nextWebsockets = Boolean(editor.websockets);
     if (nextWebsockets !== originalWebsockets) {
-      patch.websockets = nextWebsockets;
+      const isDefault = nextWebsockets && usesWebsocketsByDefault(editor.providerKey, original);
+      patch.websockets = isDefault ? null : nextWebsockets;
     }
   }
 
@@ -606,7 +608,7 @@ export function useAuthFilesPrefixProxyEditor(
       const weight = readCredentialWeight(json.weight);
       const disableCooling = readAuthFileDisableCooling(json);
       const websockets = supportsAuthFileWebsockets(providerKey)
-        ? readAuthFileWebsockets(json)
+        ? readAuthFileWebsockets(providerKey, json)
         : false;
       const usingApi = supportsAuthFileUsingApi(providerKey) ? readAuthFileUsingApi(json) : false;
       const note = typeof json.note === 'string' ? json.note : '';

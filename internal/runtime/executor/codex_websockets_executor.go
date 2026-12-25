@@ -115,6 +115,11 @@ func (e *CodexAutoExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.
 }
 
 func (e *CodexAutoExecutor) CloseExecutionSession(sessionID string) {
+	if sessionID = strings.TrimSpace(sessionID); sessionID == cliproxyauth.CloseAllExecutionSessionsID {
+		globalCodexDeltaStore.closeMatching("", "")
+	} else if sessionID != "" {
+		globalCodexDeltaStore.closeMatching(sessionID, "")
+	}
 	if e == nil || e.wsExec == nil {
 		return
 	}
@@ -129,6 +134,9 @@ func (e *CodexAutoExecutor) SharesExecutionSessionsWith(other cliproxyauth.Provi
 }
 
 func (e *CodexAutoExecutor) CloseAuthExecutionSessions(authID string) {
+	if authID = strings.TrimSpace(authID); authID != "" {
+		globalCodexDeltaStore.closeMatching("", authID)
+	}
 	if e == nil || e.wsExec == nil {
 		return
 	}
@@ -142,36 +150,31 @@ func (e *CodexAutoExecutor) UpstreamDisconnectChan(sessionID string) <-chan erro
 	return e.wsExec.UpstreamDisconnectChan(sessionID)
 }
 
+// codexWebsocketsEnabled reports whether the account passes a client's socket straight through.
 func codexWebsocketsEnabled(auth *cliproxyauth.Auth) bool {
+	enabled, _ := codexWebsocketsSetting(auth)
+	return enabled
+}
+
+// codexWebsocketsSetting returns the account's own websockets value and whether it has one.
+func codexWebsocketsSetting(auth *cliproxyauth.Auth) (enabled, explicit bool) {
 	if auth == nil {
-		return false
+		return false, false
 	}
-	if len(auth.Attributes) > 0 {
-		if raw := strings.TrimSpace(auth.Attributes["websockets"]); raw != "" {
-			parsed, errParse := strconv.ParseBool(raw)
-			if errParse == nil {
-				return parsed
-			}
+	if raw := strings.TrimSpace(auth.Attributes["websockets"]); raw != "" {
+		if parsed, errParse := strconv.ParseBool(raw); errParse == nil {
+			return parsed, true
 		}
 	}
-	if len(auth.Metadata) == 0 {
-		return false
-	}
-	raw, ok := auth.Metadata["websockets"]
-	if !ok || raw == nil {
-		return false
-	}
-	switch v := raw.(type) {
+	switch v := auth.Metadata["websockets"].(type) {
 	case bool:
-		return v
+		return v, true
 	case string:
-		parsed, errParse := strconv.ParseBool(strings.TrimSpace(v))
-		if errParse == nil {
-			return parsed
+		if parsed, errParse := strconv.ParseBool(strings.TrimSpace(v)); errParse == nil {
+			return parsed, true
 		}
-	default:
 	}
-	return false
+	return false, false
 }
 
 // SupportsApplyPatch requires both selectable transports to support the tool.

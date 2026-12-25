@@ -86,8 +86,9 @@ The hub learns about scoped caps from Claude's response headers and, when
 [quota history](quota-history.md) is enabled, from the usage readings the recorder takes. With the
 recorder on, the hub can see a spent cap before it sends a request to that account.
 
-For Codex, accounts that support the WebSocket transport are preferred when the request arrives
-over a WebSocket.
+For Codex, accounts whose login file says `websockets: true` are preferred when the request arrives
+over a WebSocket. The [automatic WebSocket](providers.md#codex-over-websockets) of other accounts does
+not affect which account is chosen.
 
 ### Plan capacity
 
