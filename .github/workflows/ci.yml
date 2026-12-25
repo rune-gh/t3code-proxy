@@ -17,12 +17,33 @@ jobs:
   go:
     name: go
     runs-on: ubuntu-latest
+    env:
+      # The release build uses -trimpath. Without it here, vet and test compile every package again.
+      GOFLAGS: -trimpath
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-          cache: true
+          # setup-go's cache is written once per go.sum, so the packages in this repository go
+          # stale in it. The steps below refresh it from main instead.
+          cache: false
+      - name: cache paths
+        id: go-cache
+        run: |
+          {
+            echo "build=$(go env GOCACHE)"
+            echo "mod=$(go env GOMODCACHE)"
+            echo "key=go-$(go env GOVERSION)-${{ runner.os }}-${{ hashFiles('go.sum') }}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ steps.go-cache.outputs.build }}
+            ${{ steps.go-cache.outputs.mod }}
+          key: ${{ steps.go-cache.outputs.key }}-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.go-cache.outputs.key }}-
       - name: gofmt
         run: make fmt-check
       - name: go vet
@@ -32,7 +53,15 @@ jobs:
       - name: OAuth login exit status and log redaction
         run: python3 test/login_cli.py bin/t3code-proxy
       - name: test
-        run: go test ./...
+        # -count=1: reuse compiled packages, but still run every test.
+        run: go test -count=1 ./...
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: |
+            ${{ steps.go-cache.outputs.build }}
+            ${{ steps.go-cache.outputs.mod }}
+          key: ${{ steps.go-cache.outputs.key }}-${{ github.sha }}
 
   web:
     name: web
