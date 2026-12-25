@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -108,8 +109,8 @@ func (w *Watcher) processEvents(ctx context.Context) {
 	defer settle.Stop()
 	for {
 		var graceOver <-chan time.Time
-		if len(w.removalQueue) > 0 {
-			settle.Reset(time.Until(w.removalQueue[0].due))
+		if len(w.pendingRemovals) > 0 {
+			settle.Reset(time.Until(w.pendingRemovals[0].due))
 			graceOver = settle.C
 		}
 		select {
@@ -127,6 +128,9 @@ func (w *Watcher) processEvents(ctx context.Context) {
 				return
 			}
 			log.Errorf("file watcher error: %v", errWatch)
+			if errors.Is(errWatch, fsnotify.ErrEventOverflow) {
+				w.refreshAuthState(false) // Events were lost, so compare the accounts with the directory.
+			}
 		}
 	}
 }
@@ -164,7 +168,7 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 	w.observeAuthFile(event.Name)
 
 	if event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
-		w.deferRemovalLocked(event.Name)
+		w.deferRemoval(event.Name)
 		return
 	}
 	if event.Op&(fsnotify.Create|fsnotify.Write) != 0 {
@@ -172,37 +176,18 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 	}
 }
 
-// pendingRemoval is a removed auth file whose grace period is running.
+// pendingRemoval is a removed auth file that may still come back until due.
 type pendingRemoval struct {
 	path string
 	due  time.Time
 }
 
-// deferRemovalLocked starts the grace period of a removed auth file, or starts it
-// again. Each file waits on its own deadline and nothing blocks meanwhile, so
-// removing many files takes one grace period in total. Callers hold authRescanMu.
-func (w *Watcher) deferRemovalLocked(path string) {
-	removal := pendingRemoval{path: path, due: time.Now().Add(removalGrace)}
-	w.removalQueue = append(w.removalQueue, removal)
-	w.clientsMutex.Lock()
-	defer w.clientsMutex.Unlock()
-	if w.pendingRemovals == nil {
-		w.pendingRemovals = make(map[string]time.Time)
-	}
-	w.pendingRemovals[w.normalizeAuthPath(path)] = removal.due
-}
-
-// takeRemoval ends a grace period. It reports false if the file came back or was
-// removed again since, so that this deadline no longer counts.
-func (w *Watcher) takeRemoval(removal pendingRemoval) bool {
-	normalized := w.normalizeAuthPath(removal.path)
-	w.clientsMutex.Lock()
-	defer w.clientsMutex.Unlock()
-	if due, pending := w.pendingRemovals[normalized]; !pending || !due.Equal(removal.due) {
-		return false
-	}
-	delete(w.pendingRemovals, normalized)
-	return true
+// deferRemoval gives a removed auth file its grace period. Every file waits on its
+// own deadline and nothing blocks meanwhile, so removing many files takes one grace
+// period in total. Removing a file again starts its grace period again.
+func (w *Watcher) deferRemoval(path string) {
+	w.pendingRemovals = slices.DeleteFunc(w.pendingRemovals, func(p pendingRemoval) bool { return p.path == path })
+	w.pendingRemovals = append(w.pendingRemovals, pendingRemoval{path: path, due: time.Now().Add(removalGrace)})
 }
 
 // settleRemovals looks again at every file whose grace period is over by now.
@@ -210,32 +195,25 @@ func (w *Watcher) takeRemoval(removal pendingRemoval) bool {
 func (w *Watcher) settleRemovals(now time.Time) {
 	w.authRescanMu.Lock()
 	defer w.authRescanMu.Unlock()
-	for len(w.removalQueue) > 0 && !w.removalQueue[0].due.After(now) {
-		removal := w.removalQueue[0]
-		w.removalQueue = w.removalQueue[1:]
-		// A scan that is running now may have missed the file; make it defer to us.
-		w.observeAuthFile(removal.path)
-		if !w.takeRemoval(removal) {
-			continue
-		}
-		_, errStat := os.Stat(removal.path)
-		// Stat can hang on a network folder, so check for Stop after it.
+	for len(w.pendingRemovals) > 0 && !w.pendingRemovals[0].due.After(now) {
+		path := w.pendingRemovals[0].path
+		w.pendingRemovals = w.pendingRemovals[1:]
+		_, errStat := os.Stat(path)
 		if w.stopped.Load() {
 			return
 		}
-		name := filepath.Base(removal.path)
 		switch {
 		case errStat == nil:
-			w.applyAuthFileLocked(removal.path, "replaced")
-		case !w.isKnownAuthFile(removal.path):
-			log.Debugf("ignoring remove for unknown auth file: %s", name)
+			w.applyAuthFileLocked(path, "replaced")
+		case !w.isKnownAuthFile(path):
+			log.Debugf("ignoring remove for unknown auth file: %s", filepath.Base(path))
 		case errors.Is(errStat, fs.ErrNotExist):
-			log.Infof("auth file removed: %s, processing incrementally", name)
-			w.removeClientLocked(removal.path)
+			log.Infof("auth file removed: %s, processing incrementally", filepath.Base(path))
+			w.removeClientLocked(path)
 		default:
-			// Unreadable is not gone. Keep the account and look again later.
-			log.Debugf("cannot tell whether auth file %s was removed: %v", name, errStat)
-			w.deferRemovalLocked(removal.path)
+			// Not readable is not gone, for example while another program on Windows
+			// still has the deleted file open. Look again later.
+			w.deferRemoval(path)
 		}
 	}
 }
@@ -243,16 +221,9 @@ func (w *Watcher) settleRemovals(now time.Time) {
 // applyAuthFileLocked loads an auth file that exists, unless its content is the
 // one already loaded. Callers hold authRescanMu.
 func (w *Watcher) applyAuthFileLocked(path, change string) {
-	unchanged, errSame := w.authFileUnchanged(path)
-	if errSame == nil {
-		// The file is back, so a removal that is still waiting is void.
-		w.clientsMutex.Lock()
-		delete(w.pendingRemovals, w.normalizeAuthPath(path))
-		w.clientsMutex.Unlock()
-		if unchanged {
-			log.Debugf("auth file unchanged (hash match), skipping reload: %s", filepath.Base(path))
-			return
-		}
+	if unchanged, errSame := w.authFileUnchanged(path); errSame == nil && unchanged {
+		log.Debugf("auth file unchanged (hash match), skipping reload: %s", filepath.Base(path))
+		return
 	}
 	log.Infof("auth file changed (%s): %s, processing incrementally", change, filepath.Base(path))
 	w.addOrUpdateClientLocked(path)
@@ -309,7 +280,7 @@ func (w *Watcher) isKnownAuthFile(path string) bool {
 	w.clientsMutex.RLock()
 	defer w.clientsMutex.RUnlock()
 	_, ok := w.lastAuthHashes[normalized]
-	return ok
+	return ok || len(w.fileAuthsByPath[normalized]) > 0
 }
 
 func (w *Watcher) normalizeAuthPath(path string) string {

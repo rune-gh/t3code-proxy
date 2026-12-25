@@ -176,14 +176,6 @@ func (w *Watcher) refreshAuthState(force bool) {
 		}
 		w.clientsMutex.Unlock()
 	}
-	// A removed file that may still come back is not gone yet, so leave it to its
-	// grace period, like a file the scan could not read.
-	if len(w.pendingRemovals) > 0 && incompleteFiles == nil {
-		incompleteFiles = make(map[string]struct{}, len(w.pendingRemovals))
-	}
-	for path := range w.pendingRemovals {
-		incompleteFiles[path] = struct{}{}
-	}
 	var incompletePaths map[string]struct{}
 	if len(incompleteFiles) > 0 {
 		incompletePaths = make(map[string]struct{}, len(incompleteFiles)*2)
@@ -468,7 +460,7 @@ func (w *Watcher) prepareAuthUpdatesLocked(auths []*coreauth.Auth, force bool) [
 		}
 		if len(pathAuths) == 0 {
 			delete(w.fileAuthsByPath, path)
-			// The file may come back with the same content; load it then.
+			// If the file comes back, load it even with the content it had before.
 			if _, known := w.lastAuthHashes[path]; known {
 				w.lastAuthHashes[path] = ""
 			}

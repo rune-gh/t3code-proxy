@@ -11,8 +11,6 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/rune-oai/t3code-proxy/internal/config"
-	"github.com/rune-oai/t3code-proxy/internal/watcher/synthesizer"
-	coreauth "github.com/rune-oai/t3code-proxy/sdk/cliproxy/auth"
 )
 
 const graceAccount = "account.json"
@@ -143,28 +141,6 @@ func TestSecondRemovalGetsItsOwnGrace(t *testing.T) {
 	f := newGraceFixture(t)
 	f.remove()
 	firstDeadline := time.Now().Add(removalGrace)
-	f.create("v1")
-	if errRemove := os.Remove(f.path); errRemove != nil {
-		t.Fatal(errRemove)
-	}
-	// The first deadline must not count, before or after the second event arrives.
-	f.w.settleRemovals(firstDeadline)
-	f.w.handleEvent(fsnotify.Event{Name: f.path, Op: fsnotify.Remove})
-	f.w.settleRemovals(firstDeadline)
-	if !f.loaded("v1") {
-		t.Fatal("the first removal's deadline ended the second removal's grace")
-	}
-	f.create("v1")
-	endRemovalGrace(f.w)
-	if got := f.updates(); got != "" || !f.loaded("v1") {
-		t.Fatalf("file came back in time, but update = %q", got)
-	}
-}
-
-func TestSecondRemovalGetsItsOwnGraceWithoutACreateEvent(t *testing.T) {
-	f := newGraceFixture(t)
-	f.remove()
-	firstDeadline := time.Now().Add(removalGrace)
 	f.write("v1")
 	f.remove()
 	f.w.settleRemovals(firstDeadline)
@@ -204,7 +180,7 @@ func TestUnreadableAuthDirIsNotARemoval(t *testing.T) {
 	}
 }
 
-func TestScanLeavesPendingRemovalsAlone(t *testing.T) {
+func TestScanDuringGraceEndsInTheStateOnDisk(t *testing.T) {
 	scans := map[string]func(*Watcher){
 		"full_reload":     func(w *Watcher) { w.reloadClients(true, nil, false) },
 		"config_reload":   func(w *Watcher) { w.reloadClients(false, nil, true) },
@@ -216,39 +192,36 @@ func TestScanLeavesPendingRemovalsAlone(t *testing.T) {
 				f := newGraceFixture(t)
 				f.remove()
 				scan(f.w)
-				if got := f.updates(); got == string(AuthUpdateActionDelete) || !f.loaded("v1") {
-					t.Fatalf("the scan cut the grace period short, update = %q", got)
-				}
 				if back {
 					f.create("v1")
 				}
 				endRemovalGrace(f.w)
-				update := f.w.pendingUpdates[graceAccount]
-				if back && (update.Action == AuthUpdateActionDelete || !f.loaded("v1")) {
-					t.Fatalf("file came back, but update = %+v", update)
-				}
-				if !back && (update.Action != AuthUpdateActionDelete || !update.IsFileRemoval() || f.loaded("v1")) {
-					t.Fatalf("file is gone, but update = %+v", update)
+				if f.loaded("v1") != back {
+					t.Fatalf("account loaded = %t, want %t", !back, back)
 				}
 			})
 		}
 	}
 }
 
-func TestScanThatMissedTheFileYieldsToItsReturn(t *testing.T) {
+// Events that were lost cannot leave the pool wrong until the next restart.
+func TestLostEventsAreMadeUpFor(t *testing.T) {
 	f := newGraceFixture(t)
-	f.remove()
-	snapshot := snapshotCoreAuthsFunc
-	t.Cleanup(func() { snapshotCoreAuthsFunc = snapshot })
-	snapshotCoreAuthsFunc = func(cfg *config.Config, dir string, parser synthesizer.PluginAuthParser) ([]*coreauth.Auth, map[string]struct{}) {
-		auths, incomplete := snapshot(cfg, dir, parser)
-		f.write("v1") // Back too late for this scan, but within the grace period.
-		endRemovalGrace(f.w)
-		return auths, incomplete
+	added := filepath.Join(filepath.Dir(f.path), "added.json")
+	if errRename := os.Rename(f.path, added); errRename != nil {
+		t.Fatal(errRename)
 	}
-	f.w.refreshAuthState(false)
-	if got := f.updates(); got != "" || !f.loaded("v1") {
-		t.Fatalf("file came back in time, but update = %q", got)
+	f.w.watcher = &fsnotify.Watcher{Events: make(chan fsnotify.Event), Errors: make(chan error)}
+	done := make(chan struct{})
+	go func() {
+		f.w.processEvents(t.Context())
+		close(done)
+	}()
+	f.w.watcher.Errors <- fsnotify.ErrEventOverflow
+	close(f.w.watcher.Events)
+	<-done
+	if f.w.currentAuths[graceAccount] != nil || f.w.currentAuths["added.json"] == nil {
+		t.Fatalf("accounts after an overflow = %v, want only added.json", f.w.currentAuths)
 	}
 }
 

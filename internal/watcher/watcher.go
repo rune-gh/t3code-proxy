@@ -54,8 +54,7 @@ type Watcher struct {
 	lastAuthHashes             map[string]string
 	lastAuthContents           map[string]*coreauth.Auth
 	fileAuthsByPath            map[string]map[string]*coreauth.Auth
-	removalQueue               []pendingRemoval     // In deadline order; used by the event loop only.
-	pendingRemovals            map[string]time.Time // Deadline per path, so scans can leave those files alone; guarded by clientsMutex.
+	pendingRemovals            []pendingRemoval // In deadline order; used by the event loop only.
 	lastConfigHash             string
 	authQueue                  chan<- AuthUpdate
 	currentAuths               map[string]*coreauth.Auth

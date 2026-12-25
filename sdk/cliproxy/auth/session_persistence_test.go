@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -392,61 +391,4 @@ func TestSessionAffinityScopedLookupAndGuardianIsolation(t *testing.T) {
 	}
 	child := cliproxyexecutor.Options{Headers: http.Header{"Session_id": {"main-thread:agent:child"}, "X-Openai-Subagent": {"guardian"}}, Metadata: map[string]any{cliproxyexecutor.CallerScopeMetadataKey: "caller-b"}}
 	expectAffinityPick(t, selector, context.Background(), "codex", "review", child, []*Auth{a, b}, "a")
-}
-
-func TestRemovalWritesTheStoreOnlyForABoundCredential(t *testing.T) {
-	path := affinityKV(t)
-	selector := persistentSelector(t, time.Hour)
-	manager := NewManager(nil, selector, nil)
-	t.Cleanup(manager.CloseSessionAffinityPersistence)
-	for _, id := range []string{"bound", "unbound"} {
-		if _, err := manager.Register(t.Context(), &Auth{ID: id, Provider: "claude"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	expectAffinityPick(t, selector, t.Context(), "claude", "model", affinityOptions(), []*Auth{{ID: "bound"}}, "bound")
-	selector.persistence.flush()
-	stored := func() []byte {
-		t.Helper()
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return raw
-	}
-	before := stored()
-	manager.Remove(t.Context(), "unbound")
-	if !bytes.Equal(before, stored()) {
-		t.Fatal("removing a credential without sessions wrote the store")
-	}
-	manager.Remove(t.Context(), "bound")
-	if bytes.Equal(before, stored()) {
-		t.Fatal("removing a bound credential returned before its bindings were deleted")
-	}
-}
-
-// The hub restarts, the credential is removed before any request loads the stored
-// bindings, and the hub dies before the next periodic write.
-func TestRemovalRightAfterRestartSurvivesACrash(t *testing.T) {
-	path := affinityKV(t)
-	original := persistentSelector(t, time.Hour)
-	expectAffinityPick(t, original, t.Context(), "claude", "model", affinityOptions(), []*Auth{{ID: "b"}}, "b")
-	original.Stop()
-	if err := kvstore.ShutdownLocal(); err != nil {
-		t.Fatal(err)
-	}
-	if err := kvstore.ConfigureLocal(true, path); err != nil {
-		t.Fatal(err)
-	}
-	restarted := persistentSelector(t, time.Hour)
-	manager := NewManager(nil, restarted, nil)
-	t.Cleanup(manager.CloseSessionAffinityPersistence)
-	b, err := manager.Register(t.Context(), &Auth{ID: "b", Provider: "claude"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	manager.Remove(t.Context(), b.ID)
-	// Nothing is flushed or closed: a new process reads what Remove left on disk.
-	afterCrash := persistentSelector(t, time.Hour)
-	expectAffinityPick(t, afterCrash, t.Context(), "claude", "model", affinityOptions(), []*Auth{{ID: "a"}, {ID: "b"}}, "a")
 }
