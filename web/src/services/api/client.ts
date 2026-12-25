@@ -150,6 +150,7 @@ class ApiClient {
         if (this.managementKey) {
           config.headers.Authorization = `Bearer ${this.managementKey}`;
         }
+        hubLink.sent(config);
 
         return config;
       },
@@ -182,7 +183,7 @@ class ApiClient {
           );
         }
 
-        if (this.emitEvents()) hubLink.answered();
+        if (this.emitEvents()) hubLink.answered(response.config);
         return response;
       },
       (error) => {

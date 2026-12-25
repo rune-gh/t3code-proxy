@@ -11,10 +11,8 @@ import { CPA_VERSION_HEADER_KEYS, MANAGEMENT_API_PREFIX } from '@/utils/constant
 
 const PROBE_INTERVAL_MS = 1000;
 const PROBE_TIMEOUT_MS = 3000;
-/** Returns in quick succession are announced ever later, up to this wait. */
+/** Returns that led to no answer make the next one wait longer, up to this. */
 const MAX_ANNOUNCE_WAIT_MS = 10_000;
-/** Quiet this long, the next return is announced at once again. */
-const SETTLED_MS = 60_000;
 
 /** What a reverse proxy answers while the hub behind it is down. */
 const GATEWAY_STATUSES = [502, 503, 504];
@@ -47,7 +45,7 @@ const browserEnv: HubLinkEnv = {
     }
   },
   visible: () =>
-    document.visibilityState !== 'hidden'
+    typeof document === 'undefined' || document.visibilityState !== 'hidden'
       ? Promise.resolve()
       : new Promise((resolve) => {
           document.addEventListener('visibilitychange', () => resolve(), { once: true });
@@ -68,9 +66,11 @@ export function createHubLink(env: HubLinkEnv = browserEnv) {
   let timer: unknown = null;
   /** From the first request without an answer until its return is announced. */
   let watching = false;
-  let announcedAt = -Infinity;
+  /** How long the next return waits before it is announced. */
   let wait = 0;
   let page = { answered: false, failedRead: false };
+  /** The page each request was sent from: answers to an earlier page may still arrive. */
+  const pageOf = new WeakMap<object, typeof page>();
 
   const setReachable = (next: boolean) => {
     if (reachable === next) return;
@@ -89,7 +89,6 @@ export function createHubLink(env: HubLinkEnv = browserEnv) {
 
   const announce = () => {
     watching = false;
-    announcedAt = env.now();
     returnListeners.forEach((listener) => listener());
   };
 
@@ -103,10 +102,9 @@ export function createHubLink(env: HubLinkEnv = browserEnv) {
       later(() => void probe(), Math.max(0, PROBE_INTERVAL_MS - (env.now() - startedAt)));
       return;
     }
-    // The hub may answer probes and still fail reads, or keep going away: slow down each time.
-    const quiet = env.now() - announcedAt > SETTLED_MS;
-    wait = quiet ? 0 : Math.min(Math.max(wait * 2, PROBE_INTERVAL_MS), MAX_ANNOUNCE_WAIT_MS);
     later(announce, wait);
+    // The hub may answer probes and still fail reads: slow down until it answers one.
+    wait = Math.min(Math.max(wait * 2, PROBE_INTERVAL_MS), MAX_ANNOUNCE_WAIT_MS);
   };
 
   return {
@@ -116,7 +114,7 @@ export function createHubLink(env: HubLinkEnv = browserEnv) {
       if (timer !== null) env.clearTimer(timer);
       timer = null;
       watching = false;
-      announcedAt = -Infinity;
+      wait = 0;
       page = { answered: false, failedRead: false };
       healthUrl = apiBase
         ? `${apiBase.slice(0, apiBase.lastIndexOf(MANAGEMENT_API_PREFIX))}/healthz`
@@ -124,15 +122,23 @@ export function createHubLink(env: HubLinkEnv = browserEnv) {
       setReachable(true);
     },
 
+    /** A request leaves for the hub. */
+    sent(request: object) {
+      pageOf.set(request, page);
+    },
+
     /** The hub answered a request, with data or with an error of its own. */
-    answered() {
-      page.answered = true;
+    answered(request: object) {
+      const from = pageOf.get(request);
+      if (from) from.answered = true;
+      wait = 0;
       setReachable(true);
     },
 
     /** A request ended without an answer from the hub. */
-    unanswered(isRead: boolean) {
-      if (isRead) page.failedRead = true;
+    unanswered(request: { method?: string }) {
+      const from = pageOf.get(request);
+      if (from && request.method?.toLowerCase() === 'get') from.failedRead = true;
       if (watching || !healthUrl) return;
       watching = true;
       // Random, so tabs that lost the hub at the same moment do not all come back at once.
@@ -171,7 +177,7 @@ export const hubLink = createHubLink();
 /** Tells an outage from an error the hub itself answered with, and passes it on to the link. */
 export function noteHubFailure(error: unknown): void {
   if (!axios.isAxiosError(error) || axios.isCancel(error)) return;
-  const { config, response } = error;
+  const { config = {}, response } = error;
   // The hub sends 502 and 503 itself when a provider or plugin fails; those carry its version.
   const fromProxy =
     response !== undefined &&
@@ -179,6 +185,6 @@ export function noteHubFailure(error: unknown): void {
     !CPA_VERSION_HEADER_KEYS.some((key) =>
       AxiosHeaders.from(response.headers as AxiosHeaders | undefined).has(key)
     );
-  if (!response || fromProxy) hubLink.unanswered(config?.method?.toLowerCase() === 'get');
-  else hubLink.answered();
+  if (!response || fromProxy) hubLink.unanswered(config);
+  else hubLink.answered(config);
 }
