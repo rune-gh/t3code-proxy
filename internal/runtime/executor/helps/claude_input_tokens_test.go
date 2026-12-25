@@ -9,13 +9,31 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/synctest"
 
 	"github.com/MoeForge/moego/ojson"
 	log "github.com/sirupsen/logrus"
+	"github.com/tiktoken-go/tokenizer"
 
 	sdktranslator "github.com/rune-oai/t3code-proxy/sdk/translator"
 )
+
+type failingClaudeInputCodec struct{}
+
+func (failingClaudeInputCodec) GetName() string {
+	return "failing"
+}
+
+func (failingClaudeInputCodec) Count(string) (int, error) {
+	return 0, errors.New("count failed")
+}
+
+func (failingClaudeInputCodec) Encode(string) ([]uint, []string, error) {
+	return nil, nil, errors.New("encode failed")
+}
+
+func (failingClaudeInputCodec) Decode([]uint) (string, error) {
+	return "", errors.New("decode failed")
+}
 
 func TestCollectClaudeInputTokenSegments(t *testing.T) {
 	payload := []byte(`{
@@ -136,6 +154,11 @@ func TestCollectClaudeInputTokenSegmentsIncludesKnownToolResults(t *testing.T) {
 }
 
 func TestCountClaudeInputTokensExcludesMultimediaAndControlFields(t *testing.T) {
+	enc, err := tokenizer.Get(tokenizer.O200kBase)
+	if err != nil {
+		t.Fatalf("tokenizer.Get() error = %v", err)
+	}
+
 	base := []byte(`{
         "system":"System text.",
         "messages":[{"role":"user","content":[{"type":"text","text":"User text."}]}],
@@ -160,13 +183,13 @@ func TestCountClaudeInputTokensExcludesMultimediaAndControlFields(t *testing.T) 
         "stream":true
     }`)
 
-	baseCount, errBase := CountClaudeInputTokens(t.Context(), base)
+	baseCount, errBase := countClaudeInputTokens(enc, base)
 	if errBase != nil {
-		t.Fatalf("CountClaudeInputTokens(base) error = %v", errBase)
+		t.Fatalf("countClaudeInputTokens(base) error = %v", errBase)
 	}
-	excludedCount, errExcluded := CountClaudeInputTokens(t.Context(), withExcludedFields)
+	excludedCount, errExcluded := countClaudeInputTokens(enc, withExcludedFields)
 	if errExcluded != nil {
-		t.Fatalf("CountClaudeInputTokens(withExcludedFields) error = %v", errExcluded)
+		t.Fatalf("countClaudeInputTokens(withExcludedFields) error = %v", errExcluded)
 	}
 	if excludedCount != baseCount {
 		t.Fatalf("count with excluded fields = %d, want %d", excludedCount, baseCount)
@@ -182,7 +205,7 @@ func TestTranslateStreamWithClaudeInputTokensPatchesMessageStartOnce(t *testing.
 	})
 
 	originalRequest := []byte(`{"system":"System text.","messages":[{"role":"user","content":"Hello."}]}`)
-	state := NewClaudeInputTokenState(context.Background(), sdktranslator.FormatClaude, upstreamFormat, sdktranslator.FormatClaude, originalRequest)
+	state := NewClaudeInputTokenState(sdktranslator.FormatClaude, upstreamFormat, sdktranslator.FormatClaude, originalRequest)
 	var param any
 	combined := []byte("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n" +
 		"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0}\n\n")
@@ -230,7 +253,7 @@ data: {"type":"message_start","message":{"usage":{"input_tokens":0}}}
 
 func TestClaudeInputTokenStatePreservesCRLFAndNonTargetEvents(t *testing.T) {
 	originalRequest := []byte(`{"messages":[{"role":"user","content":"Hello."}]}`)
-	state := NewClaudeInputTokenState(context.Background(), sdktranslator.FormatClaude, sdktranslator.FormatOpenAI, sdktranslator.FormatClaude, originalRequest)
+	state := NewClaudeInputTokenState(sdktranslator.FormatClaude, sdktranslator.FormatOpenAI, sdktranslator.FormatClaude, originalRequest)
 	chunk := []byte("event: message_start\r\ndata:  {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}  \r\n\r\n" +
 		"event: ping\r\ndata: {\"type\":\"ping\",\"value\":\"keep\"}\r\n\r\n")
 
@@ -250,7 +273,7 @@ func TestClaudeInputTokenStatePatchesMissingAndPreservesNonZero(t *testing.T) {
 	originalRequest := []byte(`{"messages":[{"role":"user","content":"Hello."}]}`)
 
 	t.Run("missing", func(t *testing.T) {
-		state := NewClaudeInputTokenState(context.Background(), sdktranslator.FormatClaude, sdktranslator.FormatOpenAI, sdktranslator.FormatClaude, originalRequest)
+		state := NewClaudeInputTokenState(sdktranslator.FormatClaude, sdktranslator.FormatOpenAI, sdktranslator.FormatClaude, originalRequest)
 		chunks := [][]byte{[]byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"output_tokens\":0}}}\n\n")}
 		got := state.apply(context.Background(), chunks)
 		if tokens := messageStartInputTokens(got); tokens <= 0 {
@@ -259,7 +282,7 @@ func TestClaudeInputTokenStatePatchesMissingAndPreservesNonZero(t *testing.T) {
 	})
 
 	t.Run("non-zero", func(t *testing.T) {
-		state := NewClaudeInputTokenState(context.Background(), sdktranslator.FormatClaude, sdktranslator.FormatOpenAI, sdktranslator.FormatClaude, []byte(`not valid json`))
+		state := NewClaudeInputTokenState(sdktranslator.FormatClaude, sdktranslator.FormatOpenAI, sdktranslator.FormatClaude, []byte(`not valid json`))
 		chunks := [][]byte{[]byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":73}}}\n\n")}
 		got := state.apply(context.Background(), chunks)
 		if tokens := messageStartInputTokens(got); tokens != 73 {
@@ -286,7 +309,7 @@ func TestClaudeInputTokenStateSkipsUnsupportedFlows(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			state := NewClaudeInputTokenState(context.Background(), tc.sourceFormat, tc.upstreamFormat, tc.responseFormat, originalRequest)
+			state := NewClaudeInputTokenState(tc.sourceFormat, tc.upstreamFormat, tc.responseFormat, originalRequest)
 			chunks := [][]byte{[]byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0}}}\n\n")}
 			got := state.apply(context.Background(), chunks)
 			if tokens := messageStartInputTokens(got); tokens != 0 {
@@ -304,8 +327,13 @@ func TestClaudeInputTokenStateCountErrorKeepsZero(t *testing.T) {
 	log.SetOutput(io.Discard)
 	defer log.SetOutput(originalLogOutput)
 
-	state := &ClaudeInputTokenState{}
-	state.start(context.Background(), func(context.Context) (int64, error) { return 0, errors.New("count failed") })
+	state := NewClaudeInputTokenState(
+		sdktranslator.FormatClaude,
+		sdktranslator.FormatOpenAI,
+		sdktranslator.FormatClaude,
+		[]byte(`{"messages":[{"role":"user","content":"Hello."}]}`),
+	)
+	state.codec = failingClaudeInputCodec{}
 	chunks := [][]byte{[]byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0}}}\n\n")}
 
 	got := state.apply(context.Background(), chunks)
@@ -317,71 +345,6 @@ func TestClaudeInputTokenStateCountErrorKeepsZero(t *testing.T) {
 	}
 }
 
-func TestClaudeInputTokenStateContainsCountPanic(t *testing.T) {
-	originalLogOutput := log.StandardLogger().Out
-	var logOutput bytes.Buffer
-	log.SetOutput(&logOutput)
-	defer log.SetOutput(originalLogOutput)
-
-	state := &ClaudeInputTokenState{}
-	state.start(context.Background(), func(context.Context) (int64, error) { panic("tokenizer bug") })
-	chunk := "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0}}}\n\n"
-	if got := joinClaudeInputChunks(state.apply(context.Background(), [][]byte{[]byte(chunk)})); got != chunk {
-		t.Fatalf("output = %q, want the event unchanged", got)
-	}
-	if !strings.Contains(logOutput.String(), "tokenizer bug") {
-		t.Fatalf("panic not logged: %q", logOutput.String())
-	}
-}
-
-// synctest fails the test if a goroutine is still blocked when it ends.
-func TestClaudeInputTokenStateStopsCounting(t *testing.T) {
-	start := func(ctx context.Context) *ClaudeInputTokenState {
-		state := &ClaudeInputTokenState{}
-		state.start(ctx, func(ctx context.Context) (int64, error) {
-			<-ctx.Done()
-			return 0, ctx.Err()
-		})
-		return state
-	}
-	messageStart := func(tokens int) [][]byte {
-		return [][]byte{fmt.Appendf(nil, "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":%d}}}\n\n", tokens)}
-	}
-	for name, run := range map[string]func(*testing.T){
-		"failed attempt": func(t *testing.T) {
-			state := start(t.Context())
-			var err error
-			state.StopOnError(&err)
-			synctest.Wait()
-			if len(state.counted) != 0 {
-				t.Fatal("count stopped without an error")
-			}
-			err = errors.New("upstream failed")
-			state.StopOnError(&err)
-		},
-		"client gone while waiting": func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			state := start(t.Context())
-			go cancel()
-			if tokens := messageStartInputTokens(state.apply(ctx, messageStart(0))); tokens != 0 {
-				t.Fatalf("input_tokens = %d, want 0", tokens)
-			}
-		},
-		"request ended": func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			start(ctx)
-			cancel()
-		},
-		"upstream reported usage": func(t *testing.T) {
-			if tokens := messageStartInputTokens(start(t.Context()).apply(t.Context(), messageStart(73))); tokens != 73 {
-				t.Fatalf("input_tokens = %d, want 73", tokens)
-			}
-		},
-	} {
-		t.Run(name, func(t *testing.T) { synctest.Test(t, run) })
-	}
-}
-
 func TestClaudeInputTokenStateInvalidJSONKeepsZeroWithoutLoggingRequest(t *testing.T) {
 	originalLogOutput := log.StandardLogger().Out
 	var logOutput bytes.Buffer
@@ -390,7 +353,6 @@ func TestClaudeInputTokenStateInvalidJSONKeepsZeroWithoutLoggingRequest(t *testi
 
 	const sensitiveRequest = `{"messages":["sensitive-original-request"`
 	state := NewClaudeInputTokenState(
-		context.Background(),
 		sdktranslator.FormatClaude,
 		sdktranslator.FormatOpenAI,
 		sdktranslator.FormatClaude,
@@ -414,6 +376,18 @@ func TestClaudeInputTokenStateInvalidJSONKeepsZeroWithoutLoggingRequest(t *testi
 }
 
 func TestClaudeInputTokenizerConcurrentCount(t *testing.T) {
+	first, errFirst := claudeInputTokenizer()
+	if errFirst != nil {
+		t.Fatalf("claudeInputTokenizer() error = %v", errFirst)
+	}
+	second, errSecond := claudeInputTokenizer()
+	if errSecond != nil {
+		t.Fatalf("claudeInputTokenizer() second error = %v", errSecond)
+	}
+	if first != second {
+		t.Fatal("claudeInputTokenizer() returned different codec instances")
+	}
+
 	const workers = 32
 	const iterations = 50
 	var wg sync.WaitGroup
@@ -425,7 +399,7 @@ func TestClaudeInputTokenizerConcurrentCount(t *testing.T) {
 			defer wg.Done()
 			for iteration := 0; iteration < iterations; iteration++ {
 				payload := []byte(fmt.Sprintf(`{"messages":[{"role":"user","content":"worker %d iteration %d 你好"}]}`, worker, iteration))
-				count, errCount := CountClaudeInputTokens(context.Background(), payload)
+				count, errCount := countClaudeInputTokens(first, payload)
 				if errCount != nil {
 					errs <- errCount
 					return

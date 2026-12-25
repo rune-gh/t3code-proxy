@@ -56,7 +56,7 @@ func TestApplyPatchFinalizeOptionalCanonicalState(t *testing.T) {
 func TestApplyPatchTokenUsageHelperRetainsFailureState(t *testing.T) {
 	original := []byte(`{"tools":[{"type":"custom","name":"apply_patch"}]}`)
 	var param any
-	tokens := NewClaudeInputTokenState(context.Background(), sdktranslator.FormatOpenAIResponse, sdktranslator.FormatOpenAI, sdktranslator.FormatOpenAIResponse, original)
+	tokens := NewClaudeInputTokenState(sdktranslator.FormatOpenAIResponse, sdktranslator.FormatOpenAI, sdktranslator.FormatOpenAIResponse, original)
 	chunks := TranslateStreamWithClaudeInputTokens(context.Background(), sdktranslator.FormatOpenAI, sdktranslator.FormatOpenAIResponse, "model", original, original, []byte(`data: {"id":"r","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"apply_patch","arguments":"{\"input\":7}"}}]}}]}`), &param, tokens)
 	if ApplyPatchTranslationError(param) == nil {
 		t.Fatal("token helper discarded the same retained error state")

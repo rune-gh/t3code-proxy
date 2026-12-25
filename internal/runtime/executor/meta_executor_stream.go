@@ -41,8 +41,6 @@ func (e *MetaExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Aut
 	reporter := helps.NewExecutorUsageReporter(ctx, e, prepared.baseModel, enriched)
 	defer reporter.TrackFailure(ctx, &err)
 	reporter.SetTranslatedReasoningEffort(prepared.body, prepared.to.String())
-	claudeInputTokens := helps.NewClaudeInputTokenState(ctx, prepared.from, prepared.to, prepared.responseFormat, prepared.originalPayload)
-	defer claudeInputTokens.StopOnError(&err)
 
 	baseURL, token := metaCreds(enriched)
 	if strings.TrimSpace(baseURL) == "" {
@@ -89,6 +87,7 @@ func (e *MetaExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Aut
 		}()
 		scanner := bufio.NewScanner(httpResp.Body)
 		scanner.Buffer(nil, 52_428_800)
+		claudeInputTokens := helps.NewClaudeInputTokenState(prepared.from, prepared.to, prepared.responseFormat, prepared.originalPayload)
 		var streamUsage helps.StreamUsageBuffer
 		defer streamUsage.Publish(ctx, reporter)
 		var param any
