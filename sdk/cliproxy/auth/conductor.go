@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	baseauth "github.com/rune-oai/t3code-proxy/internal/auth"
 	internalconfig "github.com/rune-oai/t3code-proxy/internal/config"
 	cliproxyexecutor "github.com/rune-oai/t3code-proxy/sdk/cliproxy/executor"
 	"github.com/rune-oai/t3code-proxy/sdk/pluginapi"
@@ -242,6 +243,8 @@ type Manager struct {
 	// autoRefreshInFlight counts auto-refresh workers still refreshing or persisting under m.mu.
 	autoRefreshInFlight int
 	autoRefreshIdleCh   chan struct{}
+	// refreshStop abandons unsent refreshes at shutdown; replaced under m.mu on restart.
+	refreshStop *baseauth.RefreshStop
 
 	requestPrepareLocks sync.Map
 	// refreshLocks serializes credential refresh per auth ID so concurrent
@@ -280,6 +283,7 @@ func NewManager(store Store, selector Selector, hook Hook) *Manager {
 		homeSessionSelections: make(map[string]map[homeSessionSelectionKey]*HomeDispatchSelection),
 		providerOffsets:       make(map[string]int),
 		modelPoolOffsets:      make(map[string]int),
+		refreshStop:           baseauth.NewRefreshStop(),
 	}
 	if affinity, ok := selector.(*SessionAffinitySelector); ok {
 		manager.affinityPersistence = affinity.persistence
