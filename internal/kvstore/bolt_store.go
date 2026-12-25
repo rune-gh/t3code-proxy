@@ -25,6 +25,12 @@ const (
 	defaultSweepInterval        = 5 * time.Minute
 	defaultSweepBatchSize       = 256
 	defaultBoltOpenTimeout      = 5 * time.Second
+
+	// KVExpire skips its write while the stored expiry trails the requested one by at most
+	// ttl/expireSlackDivisor, capped at maxExpireSlack. An entry can expire that much early.
+	// Keep the cap below the hourly KV refresh in claude_advisor_state.go, or it would be skipped.
+	expireSlackDivisor = 10
+	maxExpireSlack     = 30 * time.Minute
 )
 
 var (
@@ -502,7 +508,45 @@ func (s *BoltStore) KVDel(ctx context.Context, keys ...string) (int64, error) {
 	return deleted, nil
 }
 
+// expiryWithinSlack reports whether key is live and already expires close enough to now+ttl
+// that KVExpire can skip its write. Every other case, including errors, is left to the write
+// transaction, which checks the entry again.
+func (s *BoltStore) expiryWithinSlack(keyBytes []byte, ttl time.Duration) bool {
+	if ttl <= 0 {
+		return false
+	}
+	var within bool
+	errView := s.view(func(tx *bbolt.Tx, now time.Time) error {
+		b := tx.Bucket(boltKVBucket)
+		if b == nil {
+			return nil
+		}
+		raw := b.Get(keyBytes)
+		if raw == nil {
+			return nil
+		}
+		_, stored, expired, errDecode := decodeEnvelope(raw, now.UnixNano())
+		if errDecode != nil {
+			return errDecode
+		}
+		if expired || stored == 0 {
+			return nil
+		}
+		requested, errExp := computeExpiresAtUnixNano(now, ttl)
+		if errExp != nil {
+			return errExp
+		}
+		slack := min(ttl/expireSlackDivisor, maxExpireSlack)
+		within = stored <= requested && requested-stored <= int64(slack)
+		return nil
+	})
+	return errView == nil && within
+}
+
 // KVExpire updates the TTL of an existing unexpired key, or immediately deletes it if ttl <= 0.
+// Sliding a TTL forward is approximate: a stored expiry within a small slack of the requested
+// one is kept, so refreshing a cache entry on every read does not cost a synced write each time.
+// Shortening a TTL is always exact. Do not use it to renew locks or leases.
 func (s *BoltStore) KVExpire(ctx context.Context, key string, ttl time.Duration) (bool, error) {
 	if errCtx := checkContext(ctx); errCtx != nil {
 		return false, errCtx
@@ -515,6 +559,9 @@ func (s *BoltStore) KVExpire(ctx context.Context, key string, ttl time.Duration)
 		return false, fmt.Errorf("home kv: key is empty")
 	}
 	keyBytes := []byte(key)
+	if s.expiryWithinSlack(keyBytes, ttl) {
+		return true, nil
+	}
 	var updated bool
 	errUpdate := s.update(func(tx *bbolt.Tx, now time.Time) error {
 		nowNano := now.UnixNano()
