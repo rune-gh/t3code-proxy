@@ -41,7 +41,7 @@ Run `make` or `make help` for the list:
 | --- | --- |
 | `make build` | Build `bin/t3code-proxy` for this machine. Embeds the panel if one is staged. |
 | `make web` | Build the web panel and stage it for embedding. |
-| `make test` | Run the Go tests. |
+| `make test` | Run the Go tests. Limit them with `PKG=./internal/api` and `RUN=TestName`. |
 | `make test-web` | Run the panel's tests, lint and build (`bun run verify`). |
 | `make lint` | Check `gofmt`, run `go vet`, and run `shellcheck` on the scripts. |
 | `make fmt` | Format the Go code with `gofmt`. |
@@ -90,8 +90,12 @@ Before you push panel changes, run `make test-web`.
 
 ```sh
 make test
-go test -v -run <TestName> ./<path/to/package>
+make test PKG=./<path/to/package> RUN=<TestName>
 ```
+
+The Makefile sets `GOFLAGS=-trimpath`, which lets every checkout and worktree share Go's build and
+test caches. A bare `go test` in a new worktree compiles and runs everything again. To get the same
+sharing there, run `go env -w GOFLAGS=-trimpath` once.
 
 `test/t3code_contract_test.go` pins the three `/v0/management` endpoints T3 Code depends on. If it
 fails, the change breaks T3 Code.

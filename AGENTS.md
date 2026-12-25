@@ -6,7 +6,8 @@ GitHub: `rune-gh/t3code-proxy` (a fork; pass `-R rune-gh/t3code-proxy` to `gh`).
 is `github.com/rune-oai/t3code-proxy`.
 
 Run `make help` to list targets. Run `make fmt` after Go changes and `make verify` (what CI runs)
-before handoff. `internal/repolint` and `internal/api` tests enforce the mechanical rules: banned
+before handoff. Test with `make test PKG=./path RUN=TestName`, not bare `go test`: it shares cached
+results between worktrees. `internal/repolint` and `internal/api` tests enforce the mechanical rules: banned
 imports, `log.Fatal`, English comments, executor package layout, the frozen `/v0/management`
 surface, raw ojson writes, post-connect timeouts and sleeps in tests. `web/tests/repoRules.test.ts`
 does the same for the panel: the v8-only API boundary, untranslated copy and design tokens. Their
