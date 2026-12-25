@@ -228,6 +228,21 @@ can therefore be returned as follows.
 When the recorder is off the response is `200` with `"enabled": false` and empty arrays. A bad
 `since` or `until` returns `400`.
 
+Under `/v8/management` the response also carries what a client needs to keep a history up to date
+without reading it all again:
+
+```json
+"delta": { "revision": "<opaque>", "oldest": 1760140800000, "max_samples": 2000 }
+```
+
+Ask again with `since` set to the newest `t` you hold. If `revision` is unchanged, replace your
+samples from that time on with the ones returned, and drop samples older than `oldest` (`null`: the
+hub stores none). Read the whole range again when `revision` differs, when `delta` is missing, or
+when an account would hold more than `max_samples`: past that the hub thins out an account's samples
+and leaves `delta` out. The revision changes when the hub restarts or opens another database, when
+samples are stored behind the newest one (the hub's clock was set back), and when a duplicate
+Mistral key is hidden or shown. The Overview polls this way.
+
 ### Poll now
 
 ```sh
