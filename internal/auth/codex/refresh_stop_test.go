@@ -80,7 +80,7 @@ func TestShutdownDuringClaimReleasesItForTheNextStart(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`{"access_token":"access","refresh_token":"rotated","expires_in":3600}`))}, nil
 			})}
-			stop := baseauth.NewRefreshStop()
+			stop := new(baseauth.RefreshStop)
 			journal := &stoppedDuringClaim{stop: stop, t: t}
 			ctx, finish := stop.Track(context.Background())
 			_, err := refresh(ctx, &CodexAuth{httpClient: client, refreshJournal: journal}, "grant")

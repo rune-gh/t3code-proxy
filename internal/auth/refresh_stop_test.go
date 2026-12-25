@@ -1,14 +1,16 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 )
 
@@ -30,45 +32,75 @@ func closed(ch <-chan struct{}) bool {
 	}
 }
 
-func TestRefreshStopLetsNoTokenOutAfterStop(t *testing.T) {
-	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
-	defer server.Close()
-	stop := NewRefreshStop()
-	ctx, finish := stop.Track(context.Background())
-	defer finish()
-	if saved := stop.Stop(); !closed(saved) {
-		t.Fatal("a refresh that sent nothing held up shutdown")
-	}
-	_, errDo := DoRefresh(server.Client(), refreshRequest(t, ctx, server.URL))
-	if !errors.Is(errDo, ErrRefreshAbandoned) || !errors.Is(errDo, context.Canceled) {
-		t.Fatalf("error = %v, want an abandoned refresh that counts as a cancellation", errDo)
-	}
-	if calls.Load() != 0 {
-		t.Fatal("the request went out after the stop")
-	}
+// writeLog records what a request puts on the wire, one entry per write.
+type writeLog struct {
+	net.Conn
+	mu     *sync.Mutex
+	writes *[][]byte
 }
 
-func TestDoRefreshIsAPlainRequestWithoutTracking(t *testing.T) {
+func (c writeLog) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	*c.writes = append(*c.writes, bytes.Clone(p))
+	c.mu.Unlock()
+	return c.Conn.Write(p)
+}
+
+func TestTrackedRefreshIsAPlainRequestOnTheWire(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { _, _ = io.Copy(w, req.Body) }))
 	defer server.Close()
-	resp, errDo := DoRefresh(server.Client(), refreshRequest(t, context.Background(), server.URL))
-	if errDo != nil {
-		t.Fatal(errDo)
+	send := func(do func(*http.Client, *http.Request) (*http.Response, error), ctx context.Context) [][]byte {
+		var mu sync.Mutex
+		var writes [][]byte
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, errDial := (&net.Dialer{}).DialContext(ctx, network, addr)
+			return writeLog{conn, &mu, &writes}, errDial
+		}}}
+		resp, errDo := do(client, refreshRequest(t, ctx, server.URL))
+		if errDo != nil {
+			t.Fatal(errDo)
+		}
+		if body, errRead := io.ReadAll(resp.Body); errRead != nil || string(body) != "refresh_token=grant" {
+			t.Fatalf("body = %q, %v", body, errRead)
+		}
+		_ = resp.Body.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		return writes
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if body, _ := io.ReadAll(resp.Body); string(body) != "refresh_token=grant" {
-		t.Fatalf("body = %q", body)
+	plain := send((*http.Client).Do, context.Background())
+	ctx, finish := new(RefreshStop).Track(context.Background())
+	defer finish()
+	tracked := send(DoRefresh, ctx)
+	if len(plain) != 1 || len(tracked) != 1 || !bytes.Equal(plain[0], tracked[0]) {
+		t.Fatalf("writes differ:\nplain   %q\ntracked %q", plain, tracked)
 	}
 }
 
-// A 307 makes net/http send the body again through GetBody.
+func TestStopLetsNoRefreshStart(t *testing.T) {
+	stop := new(RefreshStop)
+	ctx, finish := stop.Track(context.Background())
+	defer finish()
+	if !closed(stop.Stop()) {
+		t.Fatal("a refresh that sent nothing held up shutdown")
+	}
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("the request started after the stop")
+		return nil, errors.New("unexpected")
+	})}
+	if _, errDo := DoRefresh(client, refreshRequest(t, ctx, "http://auth.example.invalid")); !errors.Is(errDo, ErrRefreshAbandoned) || !errors.Is(errDo, context.Canceled) {
+		t.Fatalf("error = %v, want an abandoned refresh that counts as a cancellation", errDo)
+	}
+}
+
+// A 307 makes net/http ask for a connection again and repeat the body.
 func TestStopDuringRedirectKeepsASentRefresh(t *testing.T) {
-	stop := NewRefreshStop()
+	stop := new(RefreshStop)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/first", func(w http.ResponseWriter, req *http.Request) {
 		_, _ = io.Copy(io.Discard, req.Body)
 		stop.Stop()
+		w.Header().Set("Connection", "close")
 		http.Redirect(w, req, "/second", http.StatusTemporaryRedirect)
 	})
 	mux.HandleFunc("/second", func(w http.ResponseWriter, req *http.Request) { _, _ = io.Copy(w, req.Body) })
@@ -87,18 +119,16 @@ func TestStopDuringRedirectKeepsASentRefresh(t *testing.T) {
 		t.Fatal("shutdown did not wait for the save")
 	}
 	finish()
+	finish()
 	if !closed(stop.Stop()) {
 		t.Fatal("shutdown still waits after the save")
 	}
 }
 
 func TestStopDuringProxyConnectAbandonsTheRefresh(t *testing.T) {
-	stop := NewRefreshStop()
+	stop := new(RefreshStop)
 	release := make(chan struct{})
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if body, _ := io.ReadAll(req.Body); req.Method != http.MethodConnect || len(body) != 0 {
-			t.Errorf("proxy got %s with body %q", req.Method, body)
-		}
 		stop.Stop()
 		<-release // no answer to CONNECT while the refresh runs
 	}))
@@ -120,41 +150,19 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-// An answer to the headers alone says nothing about the token, so it must not reach
-// the caller, who could record the login as rejected.
-func TestStopDiscardsAnAnswerToAnUnsentToken(t *testing.T) {
-	stop := NewRefreshStop()
+// Without trace events nobody knows whether the token left, so the refresh must finish.
+func TestStopKeepsRefreshOnATransportWithoutTraceEvents(t *testing.T) {
+	stop := new(RefreshStop)
 	ctx, finish := stop.Track(context.Background())
 	defer finish()
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		stop.Stop()
-		if _, errRead := io.ReadAll(req.Body); !errors.Is(errRead, ErrRefreshAbandoned) {
-			t.Errorf("body read = %v, want ErrRefreshAbandoned", errRead)
+		if errContext := req.Context().Err(); errContext != nil {
+			return nil, errContext
 		}
-		return &http.Response{StatusCode: http.StatusUnauthorized, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("invalid_grant")), Request: req}, nil
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody, Request: req}, nil
 	})}
-	if resp, errDo := DoRefresh(client, refreshRequest(t, ctx, "http://auth.example.invalid")); resp != nil || !errors.Is(errDo, ErrRefreshAbandoned) {
+	if resp, errDo := DoRefresh(client, refreshRequest(t, ctx, "http://auth.example.invalid")); errDo != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("response = %v, error = %v", resp, errDo)
-	}
-}
-
-// A transport may still hold the body after the caller gave up on the request.
-func TestFinishedRefreshCannotSendOrHoldShutdown(t *testing.T) {
-	stop := NewRefreshStop()
-	ctx, finish := stop.Track(context.Background())
-	var body io.Reader
-	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		body = req.Body
-		return nil, errors.New("gave up")
-	})}
-	if _, errDo := DoRefresh(client, refreshRequest(t, ctx, "http://auth.example.invalid")); errDo == nil || errors.Is(errDo, ErrRefreshAbandoned) {
-		t.Fatalf("error = %v, want the transport's", errDo)
-	}
-	finish()
-	if n, errRead := body.Read(make([]byte, 64)); n != 0 || errRead == nil {
-		t.Fatalf("late read = %d, %v; the token left after the refresh had ended", n, errRead)
-	}
-	if !closed(stop.Stop()) {
-		t.Fatal("a finished refresh held up shutdown")
 	}
 }

@@ -963,53 +963,6 @@ func TestAPICallRefreshesExpiredXAIOAuthToken(t *testing.T) {
 	}
 }
 
-// The panel refreshes an expired xAI login itself, outside the manager's refresh path.
-func TestShutdownWaitsForPanelXAIRefreshToBeSaved(t *testing.T) {
-	t.Parallel()
-
-	sent, answer := make(chan struct{}), make(chan struct{})
-	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
-		close(sent)
-		<-answer
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"access_token":"access-new","refresh_token":"refresh-new","expires_in":3600}`)
-	}))
-	defer tokenServer.Close()
-	store := &memoryAuthStore{}
-	manager := coreauth.NewManager(store, nil, nil)
-	auth := &coreauth.Auth{ID: "xai-stop.json", FileName: "xai-stop.json", Provider: "xai", Metadata: map[string]any{
-		"type": "xai", "access_token": "access-old", "refresh_token": "refresh-old", "token_endpoint": tokenServer.URL,
-		"expired": time.Now().Add(-time.Hour).Format(time.RFC3339),
-	}}
-	if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {
-		t.Fatal(errRegister)
-	}
-	h := &Handler{cfg: &config.Config{}, authManager: manager, tokenStore: store}
-	resolved := make(chan error, 1)
-	go func() {
-		_, errResolve := h.resolveXAIToken(context.Background(), auth.Clone(), "")
-		resolved <- errResolve
-	}()
-	<-sent
-	expired, cancel := context.WithCancel(context.Background())
-	cancel()
-	if errStop := manager.StopAutoRefreshContext(expired); errStop == nil {
-		t.Fatal("shutdown did not wait for a token that was already sent")
-	}
-	close(answer)
-	if errStop := manager.StopAutoRefreshContext(context.Background()); errStop != nil {
-		t.Fatal(errStop)
-	}
-	if errResolve := <-resolved; errResolve != nil {
-		t.Fatal(errResolve)
-	}
-	live, _ := manager.GetByID(auth.ID)
-	if got, _ := live.Metadata["refresh_token"].(string); got != "refresh-new" {
-		t.Fatalf("refresh_token after shutdown = %q, want the rotated one", got)
-	}
-}
-
 func TestAPICallUsesXAITokenStorageWithoutRefresh(t *testing.T) {
 	t.Parallel()
 

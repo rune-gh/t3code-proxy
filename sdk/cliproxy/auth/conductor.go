@@ -243,7 +243,7 @@ type Manager struct {
 	// autoRefreshInFlight counts auto-refresh workers still refreshing or persisting under m.mu.
 	autoRefreshInFlight int
 	autoRefreshIdleCh   chan struct{}
-	// refreshStop abandons unsent refreshes at shutdown; replaced under m.mu on restart.
+	// refreshStop is nil until StartAutoRefresh. Guarded by m.mu.
 	refreshStop *baseauth.RefreshStop
 
 	requestPrepareLocks sync.Map
@@ -283,7 +283,6 @@ func NewManager(store Store, selector Selector, hook Hook) *Manager {
 		homeSessionSelections: make(map[string]map[homeSessionSelectionKey]*HomeDispatchSelection),
 		providerOffsets:       make(map[string]int),
 		modelPoolOffsets:      make(map[string]int),
-		refreshStop:           baseauth.NewRefreshStop(),
 	}
 	if affinity, ok := selector.(*SessionAffinitySelector); ok {
 		manager.affinityPersistence = affinity.persistence

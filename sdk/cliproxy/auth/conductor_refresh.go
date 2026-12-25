@@ -54,9 +54,6 @@ func (m *Manager) StartAutoRefresh(parent context.Context, interval time.Duratio
 	cancelPrev := m.refreshCancel
 	m.refreshCancel = nil
 	m.refreshLoop = nil
-	if m.refreshStop.Stopped() {
-		m.refreshStop = baseauth.NewRefreshStop()
-	}
 	m.mu.Unlock()
 	if cancelPrev != nil {
 		cancelPrev()
@@ -69,6 +66,7 @@ func (m *Manager) StartAutoRefresh(parent context.Context, interval time.Duratio
 	m.mu.Lock()
 	m.refreshCancel = cancelCtx
 	m.refreshLoop = loop
+	m.refreshStop = new(baseauth.RefreshStop)
 	m.mu.Unlock()
 
 	loop.rebuild(time.Now())
@@ -96,10 +94,8 @@ func (m *Manager) StopAutoRefresh() {
 	}
 }
 
-// StopAutoRefreshContext prepares for shutdown. It cancels the background refresh loop,
-// abandons every refresh that has not sent its token yet, and waits, within ctx, for the
-// others to persist refreshed credentials. No refresh token is sent afterwards, also not
-// for client requests, until StartAutoRefresh runs again.
+// StopAutoRefreshContext cancels the background refresh loop and waits, within ctx,
+// for in-flight auto-refresh workers to finish persisting refreshed credentials.
 func (m *Manager) StopAutoRefreshContext(ctx context.Context) error {
 	if m == nil {
 		return nil
@@ -110,35 +106,47 @@ func (m *Manager) StopAutoRefreshContext(ctx context.Context) error {
 	m.StopAutoRefresh()
 
 	m.mu.Lock()
-	sentSaved := m.refreshStop.Stop()
-	workersIdle := m.autoRefreshIdleCh // nil when no worker is busy
+	if m.autoRefreshInFlight == 0 {
+		m.mu.Unlock()
+		return nil
+	}
+	idleCh := m.autoRefreshIdleCh
 	m.mu.Unlock()
 
-	for _, idle := range []<-chan struct{}{workersIdle, sentSaved} {
-		if idle == nil {
-			continue
-		}
-		select {
-		case <-idle:
-			continue
-		default:
-		}
-		select {
-		case <-idle:
-		case <-ctx.Done():
-			return fmt.Errorf("stop auth auto-refresh: %w", ctx.Err())
-		}
+	select {
+	case <-idleCh:
+		return nil
+	default:
 	}
-	return nil
+
+	select {
+	case <-idleCh:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("stop auth auto-refresh: %w", ctx.Err())
+	}
 }
 
-// TrackRefresh lets shutdown abandon a refresh until its token is sent, and makes it
-// wait for the save after that. Call the returned function once the save is done.
-func (m *Manager) TrackRefresh(ctx context.Context) (context.Context, func()) {
+// ShutdownRefreshes is StopAutoRefreshContext for a process about to exit. It also ends every
+// refresh that is still waiting for a connection, starts no new one, not even for a client
+// request, and waits for client refreshes that got a connection. StartAutoRefresh undoes it.
+func (m *Manager) ShutdownRefreshes(ctx context.Context) error {
 	m.mu.RLock()
 	stop := m.refreshStop
 	m.mu.RUnlock()
-	return stop.Track(ctx)
+	if stop == nil {
+		return m.StopAutoRefreshContext(ctx)
+	}
+	saved := stop.Stop()
+	if errStop := m.StopAutoRefreshContext(ctx); errStop != nil {
+		return errStop
+	}
+	select {
+	case <-saved:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("save refreshed credentials: %w", ctx.Err())
+	}
 }
 
 func (m *Manager) queueRefreshReschedule(authID string) {
@@ -1377,16 +1385,6 @@ func (m *Manager) refreshAuthForRequestAtEpoch(ctx context.Context, id, failedAc
 	if forceRefresh {
 		ctx = withForceRefresh(ctx)
 	}
-	ctx, finishRefresh := m.TrackRefresh(ctx)
-	defer finishRefresh()
-	workerDone := onPersistDone
-	// Hooks run after the save and may stop the manager, so they must not hold it up.
-	onPersistDone = func() {
-		finishRefresh()
-		if workerDone != nil {
-			workerDone()
-		}
-	}
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, errors.New("auth id is empty")
@@ -1553,7 +1551,11 @@ func (m *Manager) refreshAuthForRequestAtEpoch(ctx context.Context, id, failedAc
 	}
 
 	base := auth.Clone()
-	updated, err := exec.Refresh(ctx, base.Clone())
+	m.mu.RLock()
+	trackedCtx, finishRefresh := m.refreshStop.Track(ctx)
+	m.mu.RUnlock()
+	defer finishRefresh()
+	updated, err := exec.Refresh(trackedCtx, base.Clone())
 	now := time.Now()
 	isRefreshDeferred := errors.Is(err, baseauth.ErrRefreshDeferred) || errors.Is(err, codex.ErrSIWCRefreshDeferred)
 	refreshCanceled := (errors.Is(err, context.Canceled) || isRefreshDeferred) && !codex.IsRefreshOutcomeUnknown(err)
@@ -1878,7 +1880,12 @@ func (m *Manager) refreshAuthForRequestAtEpoch(ctx context.Context, id, failedAc
 	}
 	// A successful refresh may have rotated upstream tokens after cancellation.
 	// Commit its result with context values intact; keep epoch checks and save ordering.
-	commitCtx := withAutoRefreshPersistDone(context.WithoutCancel(ctx), onPersistDone)
+	commitCtx := withAutoRefreshPersistDone(context.WithoutCancel(ctx), func() {
+		finishRefresh() // before hooks run: one of them may shut the hub down
+		if onPersistDone != nil {
+			onPersistDone()
+		}
+	})
 	saved, errUpdate := m.UpdateRefreshedAuth(commitCtx, base, updated)
 	if errUpdate != nil {
 		// Warn, not debug: a restart after a lost persist fails with invalid_grant.
