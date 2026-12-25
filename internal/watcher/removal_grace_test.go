@@ -140,10 +140,10 @@ func TestRemovalGraceEndsInTheStateOnDisk(t *testing.T) {
 func TestSecondRemovalGetsItsOwnGrace(t *testing.T) {
 	f := newGraceFixture(t)
 	f.remove()
-	firstDeadline := time.Now().Add(removalGrace)
+	f.w.pendingRemovals[0].due = time.Now()
 	f.write("v1")
 	f.remove()
-	f.w.settleRemovals(firstDeadline)
+	f.w.settleRemovals(time.Now())
 	if !f.loaded("v1") {
 		t.Fatal("the first removal's deadline ended the second removal's grace")
 	}
@@ -207,21 +207,23 @@ func TestScanDuringGraceEndsInTheStateOnDisk(t *testing.T) {
 // Events that were lost cannot leave the pool wrong until the next restart.
 func TestLostEventsAreMadeUpFor(t *testing.T) {
 	f := newGraceFixture(t)
+	queue := make(chan AuthUpdate, 4)
+	f.w.SetAuthUpdateQueue(queue)
+	defer f.w.stopDispatch()
 	added := filepath.Join(filepath.Dir(f.path), "added.json")
 	if errRename := os.Rename(f.path, added); errRename != nil {
 		t.Fatal(errRename)
 	}
 	f.w.watcher = &fsnotify.Watcher{Events: make(chan fsnotify.Event), Errors: make(chan error)}
-	done := make(chan struct{})
-	go func() {
-		f.w.processEvents(t.Context())
-		close(done)
-	}()
+	go f.w.processEvents(t.Context())
 	f.w.watcher.Errors <- fsnotify.ErrEventOverflow
-	close(f.w.watcher.Events)
-	<-done
-	if f.w.currentAuths[graceAccount] != nil || f.w.currentAuths["added.json"] == nil {
-		t.Fatalf("accounts after an overflow = %v, want only added.json", f.w.currentAuths)
+	got := map[string]AuthUpdateAction{}
+	for range 2 {
+		update := <-queue
+		got[update.ID] = update.Action
+	}
+	if got[graceAccount] != AuthUpdateActionDelete || got["added.json"] != AuthUpdateActionAdd {
+		t.Fatalf("updates after an overflow = %v", got)
 	}
 }
 

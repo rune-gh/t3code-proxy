@@ -121,7 +121,11 @@ const (
 	// removalGrace is how long a removed auth file may take to come back before its
 	// account is dropped. Editors and atomic replaces remove the old file first, and
 	// on macOS or under disk pressure the new one can take a moment to show up.
-	removalGrace         = 125 * time.Millisecond
+	removalGrace = 125 * time.Millisecond
+	// lostEventsDelay is how long after the last report of lost file events the pool is
+	// compared with the auth directory. Reading files during a bulk delete would make
+	// Windows refuse to delete them.
+	lostEventsDelay      = 1 * time.Second
 	configReloadDebounce = 150 * time.Millisecond
 	serverUpdateDebounce = 1 * time.Second
 )

@@ -107,6 +107,7 @@ func (w *Watcher) syncAuthDirWatch() {
 func (w *Watcher) processEvents(ctx context.Context) {
 	settle := time.NewTimer(removalGrace)
 	defer settle.Stop()
+	var rescan <-chan time.Time
 	for {
 		var graceOver <-chan time.Time
 		if len(w.pendingRemovals) > 0 {
@@ -129,8 +130,11 @@ func (w *Watcher) processEvents(ctx context.Context) {
 			}
 			log.Errorf("file watcher error: %v", errWatch)
 			if errors.Is(errWatch, fsnotify.ErrEventOverflow) {
-				w.refreshAuthState(false) // Events were lost, so compare the accounts with the directory.
+				rescan = time.After(lostEventsDelay)
 			}
+		case <-rescan:
+			rescan = nil
+			w.refreshAuthState(false)
 		}
 	}
 }
