@@ -13,7 +13,7 @@ import (
 // so neither value limits how long it may stay silent.
 const (
 	http2PingAfterSilence = 15 * time.Second
-	http2PingAnswerWithin = 15 * time.Second
+	http2PingAnswerWithin = 60 * time.Second
 )
 
 // init runs before anything dials or clones http.DefaultTransport: the transport reads
