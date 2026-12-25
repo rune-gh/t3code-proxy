@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "test": "bun test",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives",
-    "verify": "bun run test && bun run lint && bun run build",
+    "verify": "bun run --parallel test lint build",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,scss}\"",
     "type-check": "tsc --noEmit"
   },
