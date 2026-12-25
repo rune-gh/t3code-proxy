@@ -1658,3 +1658,32 @@ func TestDeferredRequestBodyCaptureCloseDuringBlockedRead(t *testing.T) {
 		t.Fatalf("late read changed the finalized capture: %q, %v", payload, errRead)
 	}
 }
+
+func TestDeferredRequestBodyCaptureBoundsItsBuffer(t *testing.T) {
+	const declared = int64(1) << 40
+	logger := logging.NewFileRequestLogger(false, t.TempDir(), "", 0)
+	want := bytes.Repeat([]byte("x"), int(maxErrorOnlyCapturedRequestBodyBytes)+4096)
+	capture := &deferredRequestBodyCapture{
+		body:          io.NopCloser(bytes.NewReader(want)),
+		factory:       logger,
+		contentLength: declared,
+	}
+	t.Cleanup(capture.Cleanup)
+
+	if _, errRead := io.ReadFull(capture, make([]byte, 10)); errRead != nil {
+		t.Fatal(errRead)
+	}
+	if got := int64(capture.memBuf.Cap()); got < maxErrorOnlyCapturedRequestBodyBytes || got > 2*maxErrorOnlyCapturedRequestBodyBytes {
+		t.Fatalf("buffer capacity = %d for a declared length of %d", got, declared)
+	}
+	if _, errCopy := io.Copy(io.Discard, capture); errCopy != nil {
+		t.Fatal(errCopy)
+	}
+	if capture.source == nil || capture.memBuf.Cap() != 0 {
+		t.Fatalf("spooled capture still holds a %d byte buffer", capture.memBuf.Cap())
+	}
+	body, _, errBytes := capture.Bytes()
+	if errBytes != nil || !bytes.Equal(body, want) {
+		t.Fatalf("captured %d bytes, %v; want %d", len(body), errBytes, len(want))
+	}
+}
