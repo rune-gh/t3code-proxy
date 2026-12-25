@@ -13,6 +13,11 @@ import (
 // so neither value limits how long it may stay silent.
 const (
 	http2PingAfterSilence = 15 * time.Second
+
+	// The PING queues behind request bytes already in the socket buffer. On a slow
+	// uplink, to a server that sends no frames during an upload, that takes a while:
+	// measured healthy uploads were cut with 15s here at 1 Mbit/s, with 30s at
+	// 0.5 Mbit/s and with 45s at 0.125 Mbit/s, and none with 60s.
 	http2PingAnswerWithin = 60 * time.Second
 )
 
