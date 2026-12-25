@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -28,8 +29,22 @@ func testHostCallbackID(t *testing.T, client *dynamicLibraryClient) uintptr {
 	return *(*uintptr)(client.hostCtx)
 }
 
+var reloadTestPlugins struct {
+	sync.Mutex
+	images map[int][]byte
+}
+
+// buildReloadTestPlugin writes the test plugin to outPath, linking each version once per test run.
 func buildReloadTestPlugin(t *testing.T, version int, outPath string) {
 	t.Helper()
+	reloadTestPlugins.Lock()
+	defer reloadTestPlugins.Unlock()
+	if image, built := reloadTestPlugins.images[version]; built {
+		if errWrite := os.WriteFile(outPath, image, 0o755); errWrite != nil {
+			t.Fatalf("copy test plugin (v%d): %v", version, errWrite)
+		}
+		return
+	}
 	goTool, errGo := exec.LookPath("go")
 	if errGo != nil {
 		t.Skipf("go toolchain unavailable: %v", errGo)
@@ -45,6 +60,14 @@ func buildReloadTestPlugin(t *testing.T, version int, outPath string) {
 	if output, errBuild := cmd.CombinedOutput(); errBuild != nil {
 		t.Fatalf("build test plugin (v%d): %v\n%s", version, errBuild, output)
 	}
+	image, errRead := os.ReadFile(outPath)
+	if errRead != nil {
+		t.Fatalf("read test plugin (v%d): %v", version, errRead)
+	}
+	if reloadTestPlugins.images == nil {
+		reloadTestPlugins.images = make(map[int][]byte)
+	}
+	reloadTestPlugins.images[version] = image
 }
 
 func TestUnixPluginReloadAfterShutdownUsesReplacedFile(t *testing.T) {

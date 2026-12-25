@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/rune-oai/t3code-proxy/internal/benchtest"
 )
 
 func TestDeleteJSONBytesIfExistsMatchesSJSON(t *testing.T) {
@@ -35,7 +36,7 @@ func TestDeleteJSONBytesIfExistsMissingPathReturnsInput(t *testing.T) {
 	if errDelete != nil || &got[0] != &doc[0] || len(got) != len(doc) {
 		t.Fatalf("missing path must return the input slice unchanged")
 	}
-	allocated := testing.Benchmark(func(b *testing.B) {
+	allocated := benchtest.Run(100, func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			_, _ = DeleteJSONBytesIfExists(doc, path)
@@ -58,14 +59,14 @@ func TestDeleteJSONBytesIfExistsPresentLargeValueAllocation(t *testing.T) {
 		t.Fatalf("delete result differs from sjson: got %q (%v), want %q (%v)", got, errGot, want, errWant)
 	}
 
-	sjsonAllocs := testing.Benchmark(func(b *testing.B) {
+	sjsonAllocs := benchtest.Run(100, func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			_, _ = ojson.DeleteBytes(doc, path)
 		}
 	}).AllocedBytesPerOp()
 
-	helperAllocs := testing.Benchmark(func(b *testing.B) {
+	helperAllocs := benchtest.Run(100, func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			_, _ = DeleteJSONBytesIfExists(doc, path)

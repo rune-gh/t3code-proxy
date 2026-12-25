@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rune-oai/t3code-proxy/internal/benchtest"
 	"github.com/rune-oai/t3code-proxy/internal/util"
 )
 
@@ -12,10 +13,10 @@ import (
 func fastestNsPerOp(rounds int, a, b func(*testing.B)) (int64, int64) {
 	var bestA, bestB int64
 	for i := 0; i < rounds; i++ {
-		if ns := testing.Benchmark(a).NsPerOp(); bestA == 0 || ns < bestA {
+		if ns := benchtest.Run(20, a).NsPerOp(); bestA == 0 || ns < bestA {
 			bestA = ns
 		}
-		if ns := testing.Benchmark(b).NsPerOp(); bestB == 0 || ns < bestB {
+		if ns := benchtest.Run(20, b).NsPerOp(); bestB == 0 || ns < bestB {
 			bestB = ns
 		}
 	}
@@ -39,7 +40,7 @@ func singleLookupBenchmark(payload []byte) func(*testing.B) {
 
 func TestHasExplicitSessionDoesNotRescanLargePayload(t *testing.T) {
 	payload := largeSessionlessPayload()
-	single, detection := fastestNsPerOp(3, singleLookupBenchmark(payload), func(b *testing.B) {
+	single, detection := fastestNsPerOp(5, singleLookupBenchmark(payload), func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			if hasExplicitSession(nil, payload) {
 				b.Fatal("unexpected explicit session")
@@ -54,7 +55,7 @@ func TestHasExplicitSessionDoesNotRescanLargePayload(t *testing.T) {
 
 func TestExtractSessionInfoDoesNotRescanLargePayload(t *testing.T) {
 	payload := largeSessionlessPayload()
-	single, extraction := fastestNsPerOp(3, singleLookupBenchmark(payload), func(b *testing.B) {
+	single, extraction := fastestNsPerOp(5, singleLookupBenchmark(payload), func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			if info, ok := ExtractSessionInfo(nil, payload, nil); ok {
 				b.Fatalf("unexpected session: %q", info.SessionID)

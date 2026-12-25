@@ -59,6 +59,8 @@ func TestIssue7431_LargeWeightedPoolRotatesAcrossTransientExclusionsAndCooldowns
 			manager.SetRetryConfig(retryCount, 0, 0)
 
 			reg := registry.GetGlobalRegistry()
+			// Register as a bulk load does: rebuilding the alias table per credential is quadratic.
+			registerCtx := WithDeferredAPIKeyModelAliasRebuild(WithSkipPersist(t.Context()))
 			authIDs := make([]string, totalCreds)
 			failSet := make(map[string]bool)
 			for i := 0; i < totalCreds; i++ {
@@ -80,10 +82,11 @@ func TestIssue7431_LargeWeightedPoolRotatesAcrossTransientExclusionsAndCooldowns
 					},
 				}
 				reg.RegisterClient(id, providerKey, []*registry.ModelInfo{{ID: model}})
-				if _, errReg := manager.Register(WithSkipPersist(t.Context()), auth); errReg != nil {
+				if _, errReg := manager.Register(registerCtx, auth); errReg != nil {
 					t.Fatalf("register %s: %v", id, errReg)
 				}
 			}
+			manager.RefreshAPIKeyModelAlias()
 			t.Cleanup(func() {
 				for _, id := range authIDs {
 					reg.UnregisterClient(id)

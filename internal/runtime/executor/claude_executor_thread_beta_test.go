@@ -430,12 +430,20 @@ func TestClaudeThreadCallerProfileSurvivesMissingCache(t *testing.T) {
 				}
 				executor = NewClaudeExecutor(&config.Config{})
 			} else {
+				// Only the in-memory cache needs filling. With the store attached, every
+				// request would also fsync a profile that this test never reads.
+				if errShutdown := kvstore.ShutdownLocal(); errShutdown != nil {
+					t.Fatal(errShutdown)
+				}
 				otherOpts := opts
 				otherOpts.Metadata = map[string]any{cliproxyexecutor.CallerScopeMetadataKey: "other-caller"}
 				for range 1024 {
 					if _, errExecute := executor.Execute(ctx, auth, request, otherOpts); errExecute != nil {
 						t.Fatal(errExecute)
 					}
+				}
+				if errConfigure := kvstore.ConfigureLocal(true, dbPath); errConfigure != nil {
+					t.Fatal(errConfigure)
 				}
 			}
 			request.Payload = []byte(`{` + bodyField + `"model":"claude-opus-5","thread":{"type":"continue","previous_message_id":"msg_thread_1"},"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"second"}]}`)

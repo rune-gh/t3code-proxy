@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/rune-oai/t3code-proxy/internal/benchtest"
 )
 
 var (
@@ -20,7 +21,7 @@ func TestEnsureGeminiLeadingUserContentReusesLargeValidPayload(t *testing.T) {
 		t.Fatal("valid request should reuse the input payload")
 	}
 
-	result := testing.Benchmark(func(b *testing.B) {
+	result := benchtest.Run(100, func(b *testing.B) {
 		for b.Loop() {
 			leadingGeminiUserContentOutput = EnsureGeminiLeadingUserContent(input, "contents")
 		}
@@ -109,7 +110,7 @@ func TestEnsureGeminiTrailingUserContentReusesLargeValidPayload(t *testing.T) {
 		t.Fatal("valid request should reuse the input payload")
 	}
 
-	result := testing.Benchmark(func(b *testing.B) {
+	result := benchtest.Run(100, func(b *testing.B) {
 		for b.Loop() {
 			trailingGeminiUserContentOutput = EnsureGeminiTrailingUserContent(input, "contents")
 		}

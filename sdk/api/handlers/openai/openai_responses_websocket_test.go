@@ -25,6 +25,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/rune-oai/t3code-proxy/internal/benchtest"
 	internalconfig "github.com/rune-oai/t3code-proxy/internal/config"
 	"github.com/rune-oai/t3code-proxy/internal/interfaces"
 	requestlogging "github.com/rune-oai/t3code-proxy/internal/logging"
@@ -1267,7 +1268,7 @@ func TestNormalizeResponseSubsequentRequestBoundsTranscriptAllocations(t *testin
 	raw := []byte(`{"type":"response.create","input":[{"type":"message","role":"user","id":"user-next","content":"continue"}]}`)
 	inputBytes := len(lastRequest) + len(lastResponseOutput) + len(raw)
 
-	result := testing.Benchmark(func(b *testing.B) {
+	result := benchtest.Run(100, func(b *testing.B) {
 		b.ReportAllocs()
 		for index := 0; index < b.N; index++ {
 			normalized, next, errMsg := normalizeResponsesWebsocketRequestWithMode(raw, lastRequest, lastResponseOutput, false, false)
@@ -1311,7 +1312,7 @@ func TestResponsesWebsocketFallbackTurnBoundsTranscriptAllocations(t *testing.T)
 	raw := []byte(`{"type":"response.create","input":[{"type":"message","role":"user","id":"user-next","content":"continue"}]}`)
 	inputBytes := len(lastRequest) + len(lastResponseOutput) + len(raw)
 
-	result := testing.Benchmark(func(b *testing.B) {
+	result := benchtest.Run(100, func(b *testing.B) {
 		b.ReportAllocs()
 		for index := 0; index < b.N; index++ {
 			requestJSON, _, errMsg := normalizeResponsesWebsocketRequestWithMode(raw, lastRequest, lastResponseOutput, false, false)
@@ -1341,7 +1342,7 @@ func TestResponsesWebsocketToolCacheScansDoNotCopyLargePayloads(t *testing.T) {
 		padding,
 	))
 	t.Run("request", func(t *testing.T) {
-		result := testing.Benchmark(func(b *testing.B) {
+		result := benchtest.Run(100, func(b *testing.B) {
 			b.ReportAllocs()
 			for index := 0; index < b.N; index++ {
 				payload, turn := prepareResponsesWebsocketFallbackTurn("large-request-session", requestPayload)
@@ -1361,7 +1362,7 @@ func TestResponsesWebsocketToolCacheScansDoNotCopyLargePayloads(t *testing.T) {
 	))
 	t.Run("response", func(t *testing.T) {
 		turn := newResponsesWebsocketToolCacheTurn("large-response-session")
-		result := testing.Benchmark(func(b *testing.B) {
+		result := benchtest.Run(100, func(b *testing.B) {
 			b.ReportAllocs()
 			for index := 0; index < b.N; index++ {
 				turn.recordResponse(responsePayload)
