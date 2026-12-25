@@ -3168,6 +3168,8 @@ func resultErrorFromError(err error) *Error {
 		// Preserve the local truncation classification alongside the public
 		// 502 status so MarkResult can skip credential cooldown.
 		resultErr.Code = streamTruncatedErrorCode
+	case isHTTP2ConnectionLostError(err):
+		resultErr.Code = connectionLifecycleErrorCode
 	case isTransientRateLimitError(err):
 		// Preserve the transient capacity classification alongside the public
 		// 429 status so MarkResult cools only the reporting model until the
@@ -3283,6 +3285,22 @@ func isHTTP2ClosedConnectionMessage(lower string) bool {
 	// x/net/http2 keeps these errors unexported; allow common wrappers such as url.Error.
 	return strings.Contains(lower, "http2: client connection force closed via clientconn.close") ||
 		strings.Contains(lower, "http2: client conn is closed")
+}
+
+// isHTTP2ConnectionLostError reports that the shared HTTP/2 connection went away under a
+// request because of a liveness PING: the peer never answered it, or refused further PINGs.
+// The network or the server's PING policy failed, not the credential. net/http exports
+// neither error, so each error in the chain is compared with net/http's own text; wrappers
+// and upstream response bodies that merely quote it do not match.
+func isHTTP2ConnectionLostError(err error) bool {
+	for ; err != nil; err = errors.Unwrap(err) {
+		message := err.Error()
+		if message == "http2: client connection lost" ||
+			strings.HasPrefix(message, "http2: server sent GOAWAY and closed the connection;") && strings.Contains(message, "ErrCode=ENHANCE_YOUR_CALM") {
+			return statusCodeFromError(err) == 0
+		}
+	}
+	return false
 }
 
 // isConfiguredTLSHandshakeTimeoutError identifies the typed internal
@@ -4239,6 +4257,11 @@ func isRequestInvalidError(err error) bool {
 	if isStreamTruncatedError(err) {
 		// A truncated accepted stream must stop here: the generation was
 		// already submitted and must not be replayed on another credential.
+		return true
+	}
+	if isHTTP2ConnectionLostError(err) {
+		// The request was already on the lost connection, so the upstream may be
+		// working on it.
 		return true
 	}
 	if isRequestScopedError(err) {
