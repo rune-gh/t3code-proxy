@@ -317,9 +317,10 @@ func TestHasActionableError(t *testing.T) {
 }
 
 type recordingRequestLogger struct {
-	loggedCalls  []int
-	apiResponses [][]byte
-	enabled      bool
+	loggedCalls     []int
+	apiResponses    [][]byte
+	responseHeaders map[string][]string
+	enabled         bool
 }
 
 func (l *recordingRequestLogger) LogRequest(url, method string, requestHeaders map[string][]string, body []byte, statusCode int, responseHeaders map[string][]string, response, websocketTimeline, apiRequest, apiResponse, apiWebsocketTimeline []byte, apiResponseErrors []*interfaces.ErrorMessage, requestID string, requestTimestamp, apiResponseTimestamp time.Time) error {
@@ -340,6 +341,7 @@ func (l *recordingRequestLogger) LogRequestWithOptions(url, method string, reque
 	if force || l.enabled {
 		l.loggedCalls = append(l.loggedCalls, statusCode)
 		l.apiResponses = append(l.apiResponses, bytes.Clone(apiResponse))
+		l.responseHeaders = responseHeaders
 	}
 	return nil
 }
@@ -640,4 +642,124 @@ func TestFinalizeLogsUnrouted404WhenUpstreamEvidenceOrPanicExists(t *testing.T) 
 			t.Fatalf("expected 1 logged call when panicked=true, got: %v", logger.loggedCalls)
 		}
 	})
+}
+
+// headerCommitWriter adds a header while committing, like the trace and body-tracking writers.
+type headerCommitWriter struct {
+	gin.ResponseWriter
+}
+
+func (w *headerCommitWriter) Write(data []byte) (int, error) {
+	if !w.Written() {
+		w.Header().Set("X-Commit", "inner")
+	}
+	return w.ResponseWriter.Write(data)
+}
+
+func TestErrorLogKeepsResponseHeadersAcrossCommitOrders(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tests := []struct {
+		name    string
+		handler func(c *gin.Context)
+		want    map[string]string
+	}{
+		{
+			name: "implicit commit by first write",
+			handler: func(c *gin.Context) {
+				c.Header("X-Early", "a")
+				_, _ = c.Writer.Write([]byte("one"))
+				_, _ = c.Writer.WriteString("two")
+			},
+			want: map[string]string{"X-Early": "a", "X-Commit": "inner"},
+		},
+		{
+			name: "header added after explicit status",
+			handler: func(c *gin.Context) {
+				c.Header("X-Early", "a")
+				c.Writer.WriteHeader(http.StatusOK)
+				c.Header("X-Early", "b")
+				c.Header("X-Staged", "c")
+				_, _ = c.Writer.WriteString("one")
+			},
+			want: map[string]string{"X-Early": "b", "X-Staged": "c"},
+		},
+		{
+			name: "flush before first write",
+			handler: func(c *gin.Context) {
+				c.Header("X-Early", "a")
+				c.Writer.Flush()
+				_, _ = c.Writer.Write([]byte("one"))
+			},
+			want: map[string]string{"X-Early": "a"},
+		},
+		{
+			name: "informational response before final headers",
+			handler: func(c *gin.Context) {
+				c.Header("Link", "</a>")
+				c.Writer.WriteHeader(http.StatusEarlyHints)
+				c.Writer.WriteHeaderNow()
+				c.Header("X-Final", "b")
+				_, _ = c.Writer.Write([]byte("one"))
+			},
+			want: map[string]string{"Link": "</a>", "X-Final": "b"},
+		},
+		{
+			name: "trailer set after the body",
+			handler: func(c *gin.Context) {
+				c.Header("Trailer", "X-Trailer")
+				_, _ = c.Writer.Write([]byte("one"))
+				_, _ = c.Writer.Write([]byte("two"))
+				c.Header("X-Trailer", "sum")
+			},
+			want: map[string]string{"Trailer": "X-Trailer", "X-Trailer": "sum"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			logger := &recordingRequestLogger{}
+			router := gin.New()
+			router.Use(func(c *gin.Context) { c.Writer = &headerCommitWriter{ResponseWriter: c.Writer} })
+			router.Use(RequestLoggingMiddleware(logger))
+			router.POST("/v1/messages", func(c *gin.Context) {
+				c.Set("API_RESPONSE_ERROR", []*interfaces.ErrorMessage{{StatusCode: http.StatusBadGateway, Error: errors.New("upstream failed")}})
+				tc.handler(c)
+			})
+			router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
+
+			if len(logger.loggedCalls) != 1 {
+				t.Fatalf("logged calls = %v, want one error log", logger.loggedCalls)
+			}
+			for key, want := range tc.want {
+				if got := http.Header(logger.responseHeaders).Get(key); got != want {
+					t.Errorf("logged header %s = %q, want %q (all: %v)", key, got, want, logger.responseHeaders)
+				}
+			}
+		})
+	}
+}
+
+type discardHTTPWriter struct{ header http.Header }
+
+func (w *discardHTTPWriter) Header() http.Header               { return w.header }
+func (w *discardHTTPWriter) WriteHeader(int)                   {}
+func (w *discardHTTPWriter) Write(p []byte) (int, error)       { return len(p), nil }
+func (w *discardHTTPWriter) WriteString(s string) (int, error) { return len(s), nil }
+
+func TestStreamWritesAfterCommitDoNotCopyHeaders(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(&discardHTTPWriter{header: http.Header{}})
+	wrapper := NewResponseWriterWrapper(c.Writer, &recordingRequestLogger{}, &RequestInfo{})
+	wrapper.logOnErrorOnly = true
+	wrapper.ginContext = c
+	wrapper.Header().Set("Content-Type", "text/event-stream")
+	wrapper.WriteHeader(http.StatusOK)
+
+	chunk := []byte("data: {}\n\n")
+	_, _ = wrapper.Write(chunk)
+	if allocs := testing.AllocsPerRun(100, func() {
+		_, _ = wrapper.Write(chunk)
+		_, _ = wrapper.WriteString("data: {}\n\n")
+	}); allocs != 0 {
+		t.Fatalf("allocations per committed write pair = %v, want 0", allocs)
+	}
 }

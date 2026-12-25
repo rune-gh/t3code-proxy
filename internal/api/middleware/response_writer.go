@@ -270,11 +270,14 @@ func (w *ResponseWriterWrapper) WriteHeader(statusCode int) {
 	w.ResponseWriter.WriteHeader(statusCode)
 }
 
-// ensureHeadersCaptured is a helper function to make sure response headers are captured.
-// It is safe to call this method multiple times; it will always refresh the headers
-// with the latest state from the underlying ResponseWriter.
+// ensureHeadersCaptured refreshes the captured headers until the response is committed.
+// Later writes cannot change the headers on the wire, so streams skip the copy per chunk.
+// cloneHeaders captures once more for the log, which picks up trailers and headers that
+// inner writers add while committing.
 func (w *ResponseWriterWrapper) ensureHeadersCaptured() {
-	// Always capture the current headers to ensure we have the latest state
+	if w.ResponseWriter.Written() {
+		return
+	}
 	w.captureCurrentHeaders()
 }
 
@@ -504,7 +507,7 @@ func (w *ResponseWriterWrapper) Finalize(c *gin.Context) error {
 }
 
 func (w *ResponseWriterWrapper) cloneHeaders() map[string][]string {
-	w.ensureHeadersCaptured()
+	w.captureCurrentHeaders()
 
 	finalHeaders := make(map[string][]string, len(w.headers))
 	for key, values := range w.headers {
