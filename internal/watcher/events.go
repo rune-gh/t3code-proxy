@@ -215,8 +215,7 @@ func (w *Watcher) settleRemovals(now time.Time) {
 			log.Infof("auth file removed: %s, processing incrementally", filepath.Base(path))
 			w.removeClientLocked(path)
 		default:
-			// Not readable is not gone, for example while another program on Windows
-			// still has the deleted file open. Look again later.
+			// A permission or I/O error does not mean the file is gone. Look again later.
 			w.deferRemoval(path)
 		}
 	}
