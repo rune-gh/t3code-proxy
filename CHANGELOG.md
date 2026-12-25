@@ -152,6 +152,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   account's model list declares a thinking group the catalog lacks, such as `gemini-helium` on
   2026-12-18, the hub lists it as `gemini-helium-xhigh` with its effort levels, using the closest
   catalog model's limits. Exclusions still apply, and the catalog's own entry wins once it exists.
+- A hub with thousands of accounts lists its models and goes quiet much sooner after a start or a
+  config change. Registering each account's executor, and each wake of the Antigravity model
+  refresh, went over the whole account pool.
 - Antigravity accounts' model lists refresh every 30 minutes (spread by ±20% per account)
   instead of every 3 hours, so a model Google enables reaches the hub sooner. A read that finds
   the same models, thinking groups and web search support changes nothing: it is not saved to
