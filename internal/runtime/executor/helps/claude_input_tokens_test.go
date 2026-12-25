@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/MoeForge/moego/ojson"
 	log "github.com/sirupsen/logrus"
@@ -313,6 +314,71 @@ func TestClaudeInputTokenStateCountErrorKeepsZero(t *testing.T) {
 	}
 	if !state.handled {
 		t.Fatal("state.handled = false, want true after failed estimate")
+	}
+}
+
+func TestClaudeInputTokenStateContainsCountPanic(t *testing.T) {
+	originalLogOutput := log.StandardLogger().Out
+	var logOutput bytes.Buffer
+	log.SetOutput(&logOutput)
+	defer log.SetOutput(originalLogOutput)
+
+	state := &ClaudeInputTokenState{}
+	state.start(context.Background(), func(context.Context) (int64, error) { panic("tokenizer bug") })
+	chunk := "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0}}}\n\n"
+	if got := joinClaudeInputChunks(state.apply(context.Background(), [][]byte{[]byte(chunk)})); got != chunk {
+		t.Fatalf("output = %q, want the event unchanged", got)
+	}
+	if !strings.Contains(logOutput.String(), "tokenizer bug") {
+		t.Fatalf("panic not logged: %q", logOutput.String())
+	}
+}
+
+// synctest fails the test if a goroutine is still blocked when it ends.
+func TestClaudeInputTokenStateStopsCounting(t *testing.T) {
+	start := func(ctx context.Context) *ClaudeInputTokenState {
+		state := &ClaudeInputTokenState{}
+		state.start(ctx, func(ctx context.Context) (int64, error) {
+			<-ctx.Done()
+			return 0, ctx.Err()
+		})
+		return state
+	}
+	messageStart := func(tokens int) [][]byte {
+		return [][]byte{fmt.Appendf(nil, "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":%d}}}\n\n", tokens)}
+	}
+	for name, run := range map[string]func(*testing.T){
+		"failed attempt": func(t *testing.T) {
+			state := start(t.Context())
+			var err error
+			state.StopOnError(&err)
+			synctest.Wait()
+			if len(state.counted) != 0 {
+				t.Fatal("count stopped without an error")
+			}
+			err = errors.New("upstream failed")
+			state.StopOnError(&err)
+		},
+		"client gone while waiting": func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			state := start(t.Context())
+			go cancel()
+			if tokens := messageStartInputTokens(state.apply(ctx, messageStart(0))); tokens != 0 {
+				t.Fatalf("input_tokens = %d, want 0", tokens)
+			}
+		},
+		"request ended": func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			start(ctx)
+			cancel()
+		},
+		"upstream reported usage": func(t *testing.T) {
+			if tokens := messageStartInputTokens(start(t.Context()).apply(t.Context(), messageStart(73))); tokens != 73 {
+				t.Fatalf("input_tokens = %d, want 73", tokens)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) { synctest.Test(t, run) })
 	}
 }
 
