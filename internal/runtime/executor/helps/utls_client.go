@@ -26,9 +26,11 @@ import (
 
 // utlsRoundTripper implements http.RoundTripper using a Chrome fingerprint for
 // providers that require browser-like TLS. The HTTP version follows ALPN. Each
-// request gets a dedicated connection that is closed with the response body.
+// request gets a dedicated connection that is closed with the response body; a
+// login that opted into reuse goes through chromeReuseRoundTripper instead.
 type utlsRoundTripper struct {
 	dialer proxy.Dialer
+	roots  *x509.CertPool // nil uses the system roots
 }
 
 type closeConnectionBody struct {
@@ -57,16 +59,24 @@ func (b *closeConnectionBody) Close() error {
 }
 
 func newUtlsRoundTripper(proxyURL string) *utlsRoundTripper {
-	var dialer proxy.Dialer = proxy.Direct
-	if proxyURL != "" {
-		proxyDialer, mode, errBuild := proxyutil.BuildDialer(proxyURL)
-		if errBuild != nil {
-			log.Errorf("utls: failed to configure proxy dialer for %q: %v", proxyutil.Redact(proxyURL), errBuild)
-		} else if mode != proxyutil.ModeInherit && proxyDialer != nil {
-			dialer = proxyDialer
-		}
+	return &utlsRoundTripper{dialer: upstreamDialer("utls", proxyURL, proxy.Direct)}
+}
+
+// upstreamDialer resolves the dialer for one proxy setting. forward opens the TCP
+// connection, to the proxy or directly to the upstream.
+func upstreamDialer(label, proxyURL string, forward proxy.Dialer) proxy.Dialer {
+	if proxyURL == "" {
+		return forward
 	}
-	return &utlsRoundTripper{dialer: dialer}
+	dialer, mode, errBuild := proxyutil.BuildDialerVia(proxyURL, forward)
+	if errBuild != nil {
+		log.Errorf("%s: failed to configure proxy dialer for %q: %v", label, proxyutil.Redact(proxyURL), errBuild)
+		return forward
+	}
+	if mode == proxyutil.ModeInherit || dialer == nil {
+		return forward
+	}
+	return dialer
 }
 
 func (t *utlsRoundTripper) createConnection(ctx context.Context, host, addr string) (*tls.UConn, error) {
@@ -79,7 +89,7 @@ func (t *utlsRoundTripper) createConnection(ctx context.Context, host, addr stri
 		return nil, fmt.Errorf("utls: dial upstream: %w", errDial)
 	}
 
-	tlsConfig := &tls.Config{ServerName: host}
+	tlsConfig := &tls.Config{ServerName: host, RootCAs: t.roots}
 	tlsConn := tls.UClient(conn, tlsConfig, tls.HelloChrome_Auto)
 
 	handshakeCtx, cancelHandshake := handshakeContext(ctx)
@@ -335,16 +345,7 @@ func newClaudeCodeRoundTripper(proxyURL string) http.RoundTripper {
 // setting. It is shared by the cached transport and the per-credential pooled one so
 // both keep the same proxy semantics.
 func claudeCodeDialer(proxyURL string) proxy.Dialer {
-	var dialer proxy.Dialer = proxy.Direct
-	if proxyURL != "" {
-		proxyDialer, mode, errBuild := proxyutil.BuildDialer(proxyURL)
-		if errBuild != nil {
-			log.Errorf("claude tls: failed to configure proxy dialer for %q: %v", proxyutil.Redact(proxyURL), errBuild)
-		} else if mode != proxyutil.ModeInherit && proxyDialer != nil {
-			dialer = proxyDialer
-		}
-	}
-	return dialer
+	return upstreamDialer("claude tls", proxyURL, proxy.Direct)
 }
 
 // pooledClaudeCodeTransport returns the credential-scoped Claude Code uTLS transport
@@ -354,6 +355,9 @@ func claudeCodeDialer(proxyURL string) proxy.Dialer {
 // distinct identities on one connection and ignores the key's pool settings.
 func pooledClaudeCodeTransport(proxyURL string, cfg *config.Config, auth *cliproxyauth.Auth) *http.Transport {
 	tr, pooled := pooledTransport(proxyPoolKindClaudeCode, proxyURL, cfg, auth, func() (*http.Transport, error) {
+		if isLogin(auth) {
+			return newClaudeLoginTransport(upstreamDialer("claude tls", proxyURL, socketDialer{}), nil), nil
+		}
 		return newClaudeCodeRoundTripperForDialer(claudeCodeDialer(proxyURL)), nil
 	})
 	if !pooled {
@@ -374,12 +378,12 @@ func newClaudeCodeRoundTripperForDialerAndRoots(dialer proxy.Dialer, roots *x509
 	// so resumption never crosses proxy boundaries.
 	sessionCache := tls.NewLRUClientSessionCache(claudeCodeSessionCacheCapacity)
 
-	// Default to short-lived connections (MaxIdleConnsPerHost < 0) so OAuth and
-	// unpooled API keys never park idle connections that intermediate NATs or
+	// Default to short-lived connections (MaxIdleConnsPerHost < 0) so credentials that
+	// did not opt into pooling never park idle connections that intermediate NATs or
 	// transparent proxies may silently drop, while keeping DisableKeepAlives false
 	// so net/http does not overwrite the native Connection: keep-alive wire header.
-	// Credentials that explicitly opt into connection-pool override MaxIdleConnsPerHost
-	// and IdleConnTimeout in pooledTransport.
+	// Credentials that opt in (connection-pool on an API key, proxy_connection_pool in a
+	// login file) override MaxIdleConnsPerHost and IdleConnTimeout in pooledTransport.
 	transport := &http.Transport{
 		ForceAttemptHTTP2:   false,
 		MaxIdleConnsPerHost: -1,
@@ -505,7 +509,7 @@ func NewUtlsHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyau
 		ctxRoundTripper, _ = ctx.Value("cliproxy.roundtripper").(http.RoundTripper)
 	}
 
-	var chromeRT http.RoundTripper = newUtlsRoundTripper(proxyURL)
+	chromeRT := chromeRoundTripper(proxyURL, cfg, auth)
 	var anthropicRT http.RoundTripper = cachedClaudeCodeRoundTripper(proxyURL)
 	var standardTransport http.RoundTripper = http.DefaultTransport
 	var anthropicFn, fallbackFn func() http.RoundTripper
@@ -519,7 +523,7 @@ func NewUtlsHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyau
 		// The Anthropic path has its own TLS fingerprint, so it needs its own pool kind.
 		anthropicFn = func() http.RoundTripper {
 			if transport := pooledClaudeCodeTransport(proxyURL, cfg, auth); transport != nil {
-				return transport
+				return claudeRoundTripper(transport, auth)
 			}
 			return anthropicRT
 		}
@@ -537,7 +541,7 @@ func NewUtlsHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyau
 		}
 		anthropicFn = func() http.RoundTripper {
 			if transport := pooledClaudeCodeTransport("", cfg, auth); transport != nil {
-				return transport
+				return claudeRoundTripper(transport, auth)
 			}
 			return anthropicRT
 		}

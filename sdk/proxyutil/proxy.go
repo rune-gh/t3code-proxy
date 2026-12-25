@@ -222,6 +222,12 @@ func buildHTTPSProxyDialTLSContext(
 
 // BuildDialer constructs a proxy dialer for settings that operate at the connection layer.
 func BuildDialer(raw string) (proxy.Dialer, Mode, error) {
+	return BuildDialerVia(raw, proxy.Direct)
+}
+
+// BuildDialerVia is BuildDialer with the dialer that opens the TCP connection, to the proxy
+// or directly, chosen by the caller.
+func BuildDialerVia(raw string, forward proxy.Dialer) (proxy.Dialer, Mode, error) {
 	setting, errParse := Parse(raw)
 	if errParse != nil {
 		return nil, setting.Mode, errParse
@@ -231,12 +237,12 @@ func BuildDialer(raw string) (proxy.Dialer, Mode, error) {
 	case ModeInherit:
 		return nil, setting.Mode, nil
 	case ModeDirect:
-		return proxy.Direct, setting.Mode, nil
+		return forward, setting.Mode, nil
 	case ModeProxy:
 		if setting.URL.Scheme == "http" || setting.URL.Scheme == "https" {
-			return &httpConnectDialer{proxyURL: setting.URL, dialer: proxy.Direct}, setting.Mode, nil
+			return &httpConnectDialer{proxyURL: setting.URL, dialer: forward}, setting.Mode, nil
 		}
-		dialer, errDialer := proxy.FromURL(setting.URL, proxy.Direct)
+		dialer, errDialer := proxy.FromURL(setting.URL, forward)
 		if errDialer != nil {
 			return nil, setting.Mode, fmt.Errorf("create proxy dialer failed: %w", errDialer)
 		}

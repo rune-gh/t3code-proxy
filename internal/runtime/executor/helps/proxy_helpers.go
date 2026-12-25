@@ -94,6 +94,7 @@ type proxyPoolKind uint8
 const (
 	proxyPoolKindStandard proxyPoolKind = iota
 	proxyPoolKindClaudeCode
+	proxyPoolKindChrome
 )
 
 const (
@@ -111,6 +112,14 @@ const (
 	// recycling sockets, and it keeps the 31-300s request gaps that a 30s window
 	// throws away.
 	proxyPoolDefaultIdleConnTimeout = 300 * time.Second
+
+	// proxyPoolLoginIdleConnTimeout is the default for Claude and Codex logins. Pauses
+	// inside an agent's tool loop fit in it, and it ends before the 60s and 75s after
+	// which common load balancers and web servers close an idle connection: a request
+	// that crosses such a close on the wire fails, and cannot be replayed safely. Behind
+	// a proxy it also bounds how long a connection with a dead far side stays usable,
+	// because keepalive probes only reach the proxy.
+	proxyPoolLoginIdleConnTimeout = 45 * time.Second
 
 	// proxyPoolDefaultMaxIdleConnsPerHost mirrors net/http's
 	// DefaultMaxIdleConnsPerHost, so enabling the pool never retains more idle
@@ -183,11 +192,14 @@ func AdvanceProxyPoolGeneration(publisher uint64, cfg *config.Config) {
 	// settings. Purging the whole cache would close the idle connections of every
 	// other runtime on each reload of this one. Detach under the fence lock and
 	// close idle sockets after unlocking so socket teardown never blocks RLockers.
-	toClose := proxyTransportCache.detachMatching(func(key proxyPoolKey) bool { return key.publisher == publisher })
+	owned := func(key proxyPoolKey) bool { return key.publisher == publisher }
+	toClose := proxyTransportCache.detachMatching(owned)
+	chromeConns := chromeIdleConns.detachMatching(owned)
 	proxyPoolFence.Unlock()
 	for _, t := range toClose {
 		t.CloseIdleConnections()
 	}
+	closeChromeConns(chromeConns)
 }
 
 // RetireProxyPoolPublisher closes all pooled transports owned by publisher and
@@ -200,15 +212,21 @@ func RetireProxyPoolPublisher(publisher uint64) {
 	}
 	proxyPoolFence.Lock()
 	delete(proxyPoolFence.current, publisher)
-	toClose := proxyTransportCache.detachMatching(func(key proxyPoolKey) bool { return key.publisher == publisher })
+	owned := func(key proxyPoolKey) bool { return key.publisher == publisher }
+	toClose := proxyTransportCache.detachMatching(owned)
+	chromeConns := chromeIdleConns.detachMatching(owned)
 	proxyPoolFence.Unlock()
 	for _, t := range toClose {
 		t.CloseIdleConnections()
 	}
+	closeChromeConns(chromeConns)
 }
 
-// ResetProxyTransports closes idle connections in cached explicit proxy transports.
-func ResetProxyTransports() { proxyTransportCache.Purge() }
+// ResetProxyTransports closes the idle connections of every credential-scoped pool.
+func ResetProxyTransports() {
+	proxyTransportCache.Purge()
+	closeChromeConns(chromeIdleConns.detachMatching(func(proxyPoolKey) bool { return true }))
+}
 
 func pooledProxyTransport(proxyURL string, cfg *config.Config, auth *cliproxyauth.Auth) *http.Transport {
 	tr, pooled := pooledTransport(proxyPoolKindStandard, proxyURL, cfg, auth, func() (*http.Transport, error) {
@@ -224,16 +242,72 @@ func pooledProxyTransport(proxyURL string, cfg *config.Config, auth *cliproxyaut
 	return buildProxyTransport(proxyURL)
 }
 
+// proxyPoolKeyFor resolves the pool of one credential for a transport kind. pooled is
+// false when the credential did not opt in or its proxy setting cannot be pooled. A key
+// with a zero idle or max belongs to a credential whose settings disable reuse.
+func proxyPoolKeyFor(kind proxyPoolKind, proxyURL string, cfg *config.Config, auth *cliproxyauth.Auth) (key proxyPoolKey, poolLabel string, pooled bool) {
+	settings, enabled := resolveProxyPoolSettings(auth)
+	if !enabled {
+		return proxyPoolKey{}, "", false
+	}
+	setting, errParse := proxyutil.Parse(proxyURL)
+	if errParse != nil {
+		return proxyPoolKey{}, "", false
+	}
+	key = proxyPoolKey{
+		kind:  kind,
+		scope: proxyPoolScope(auth),
+		idle:  defaultProxyPoolIdleConnTimeout(kind, auth),
+		max:   proxyPoolDefaultMaxIdleConnsPerHost,
+	}
+	key.proxy, poolLabel = proxyPoolCacheTarget(setting)
+	if cfg != nil {
+		key.publisher = cfg.ProxyPoolPublisher
+	}
+	if raw := strings.TrimSpace(settings.IdleConnTimeout); raw != "" {
+		if idle, errDuration := time.ParseDuration(raw); errDuration == nil {
+			key.idle = max(idle, 0)
+		} else {
+			key.invalidIdle = raw
+		}
+	}
+	if settings.MaxIdleConnsPerHost != nil {
+		key.max = max(*settings.MaxIdleConnsPerHost, 0)
+	}
+	return key, poolLabel, true
+}
+
+func defaultProxyPoolIdleConnTimeout(kind proxyPoolKind, auth *cliproxyauth.Auth) time.Duration {
+	if kind != proxyPoolKindStandard && isLogin(auth) {
+		return proxyPoolLoginIdleConnTimeout
+	}
+	return proxyPoolDefaultIdleConnTimeout
+}
+
+// holdProxyPoolSnapshot reports whether cfg may use the shared pools, and keeps that true
+// until release is called.
+//
+// Only a snapshot that carries a retired generation is fenced. Generation 0 means
+// the config was never published through the SDK generation fence (direct api
+// callers, helper probes, tests), so it cannot be stale and must still pool;
+// treating it as stale would silently disable pooling for every non-SDK caller
+// that builds its own config.Config. The read lock must be held across the pool access
+// so a concurrent publication cannot purge the pools and watch this snapshot refill
+// them with a transport built from retired settings.
+func holdProxyPoolSnapshot(cfg *config.Config) (current bool, release func()) {
+	if cfg == nil || cfg.ProxyPoolGeneration == 0 {
+		return true, func() {}
+	}
+	proxyPoolFence.RLock()
+	return cfg.ProxyPoolGeneration == proxyPoolFence.current[cfg.ProxyPoolPublisher], proxyPoolFence.RUnlock
+}
+
 // pooledTransport resolves one credential's pool for a transport kind. pooled is
 // false when the credential did not opt in or its proxy setting cannot be pooled, so
 // the caller keeps its historical transport.
 func pooledTransport(kind proxyPoolKind, proxyURL string, cfg *config.Config, auth *cliproxyauth.Auth, build func() (*http.Transport, error)) (*http.Transport, bool) {
-	settings, enabled := resolveProxyPoolSettings(auth)
-	if !enabled {
-		return nil, false
-	}
-	setting, errParse := proxyutil.Parse(proxyURL)
-	if errParse != nil {
+	key, poolLabel, pooled := proxyPoolKeyFor(kind, proxyURL, cfg, auth)
+	if !pooled {
 		return nil, false
 	}
 	// When pooling against an empty proxy-url (net/http's inherited environment
@@ -246,52 +320,13 @@ func pooledTransport(kind proxyPoolKind, proxyURL string, cfg *config.Config, au
 			return nil, false
 		}
 	}
-	idle := proxyPoolDefaultIdleConnTimeout
-	invalidIdle := ""
-	if raw := strings.TrimSpace(settings.IdleConnTimeout); raw != "" {
-		if d, err := time.ParseDuration(raw); err == nil {
-			if d <= 0 {
-				return unpooledTransport(build), true
-			}
-			idle = d
-		} else {
-			invalidIdle = raw
-		}
+	if key.idle == 0 || key.max == 0 {
+		return unpooledTransport(build), true
 	}
-	max := proxyPoolDefaultMaxIdleConnsPerHost
-	if settings.MaxIdleConnsPerHost != nil {
-		if *settings.MaxIdleConnsPerHost <= 0 {
-			return unpooledTransport(build), true
-		}
-		max = *settings.MaxIdleConnsPerHost
-	}
-	var publisher uint64
-	if cfg != nil {
-		publisher = cfg.ProxyPoolPublisher
-	}
-	cacheProxy, poolLabel := proxyPoolCacheTarget(setting)
-	key := proxyPoolKey{
-		publisher:   publisher,
-		kind:        kind,
-		scope:       proxyPoolScope(auth),
-		proxy:       cacheProxy,
-		idle:        idle,
-		max:         max,
-		invalidIdle: invalidIdle,
-	}
-	// Only a snapshot that carries a retired generation is fenced. Generation 0 means
-	// the config was never published through the SDK generation fence (direct api
-	// callers, helper probes, tests), so it cannot be stale and must still pool;
-	// treating it as stale would silently disable pooling for every non-SDK caller
-	// that builds its own config.Config. The read lock is held across the cache lookup
-	// so a concurrent publication cannot purge the cache and watch this snapshot refill
-	// it with a transport built from retired settings.
-	if cfg != nil && cfg.ProxyPoolGeneration != 0 {
-		proxyPoolFence.RLock()
-		defer proxyPoolFence.RUnlock()
-		if cfg.ProxyPoolGeneration != proxyPoolFence.current[cfg.ProxyPoolPublisher] {
-			return unpooledTransport(build), true
-		}
+	current, release := holdProxyPoolSnapshot(cfg)
+	defer release()
+	if !current {
+		return unpooledTransport(build), true
 	}
 	tr, err := proxyTransportCache.Get(key, func() (*http.Transport, error) {
 		tr, errBuild := build()
@@ -301,15 +336,15 @@ func pooledTransport(kind proxyPoolKind, proxyURL string, cfg *config.Config, au
 		if tr == nil {
 			return nil, fmt.Errorf("build returned no transport")
 		}
-		if invalidIdle != "" {
-			log.Warnf("proxy connection pool: invalid idle-conn-timeout %q, using %s", invalidIdle, proxyPoolDefaultIdleConnTimeout)
+		if key.invalidIdle != "" {
+			log.Warnf("proxy connection pool: invalid idle-conn-timeout %q, using %s", key.invalidIdle, key.idle)
 		}
-		tr.IdleConnTimeout = idle
-		tr.MaxIdleConnsPerHost = max
+		tr.IdleConnTimeout = key.idle
+		tr.MaxIdleConnsPerHost = key.max
 		// A cloned default transport keeps MaxIdleConns=100, which across 512
 		// credential pools would allow 51200 idle sockets. Bound the whole pool
 		// of one credential instead: at most max idle sockets in total.
-		tr.MaxIdleConns = max
+		tr.MaxIdleConns = key.max
 		if dial := tr.DialContext; dial != nil {
 			tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 				conn, errDial := dial(ctx, network, addr)
@@ -319,7 +354,7 @@ func pooledTransport(kind proxyPoolKind, proxyURL string, cfg *config.Config, au
 				return stampProxyKeepAlive(conn), nil
 			}
 		}
-		log.Debugf("proxy connection pool: created transport kind=%d %s scope=%s idle=%s max=%d", kind, poolLabel, proxyPoolSecretScope("scope:", key.scope), idle, max)
+		log.Debugf("proxy connection pool: created transport kind=%d %s scope=%s idle=%s max=%d", kind, poolLabel, proxyPoolSecretScope("scope:", key.scope), key.idle, key.max)
 		return tr, nil
 	})
 	if err != nil {
@@ -329,8 +364,7 @@ func pooledTransport(kind proxyPoolKind, proxyURL string, cfg *config.Config, au
 	return tr, true
 }
 
-// resolveProxyPoolSettings resolves the pooling settings carried by one api-key
-// credential. Writing the connection-pool block is the opt-in, so an omitted
+// resolveProxyPoolSettings resolves the pooling settings carried by one credential. Writing the connection-pool block is the opt-in, so an omitted
 // `enabled` means enabled and only an explicit `enabled: false` turns pooling off
 // (a key opting out of its group). Omitted fields fall back to the pool defaults.
 func resolveProxyPoolSettings(auth *cliproxyauth.Auth) (config.ProxyConnectionPoolConfig, bool) {
