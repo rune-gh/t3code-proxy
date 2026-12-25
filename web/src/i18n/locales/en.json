@@ -329,6 +329,8 @@
     "disable_cooling_hint": "Skip failure cooldown and exponential backoff for this account only.",
     "use_siwc_label": "Use SIWC (use_siwc)",
     "use_siwc_hint": "Use the bound SIWC credential when enabled. Turning this off only disables SIWC and preserves binding data. Complete binding before enabling.",
+    "connection_reuse_label": "Reuse connections (proxy_connection_pool)",
+    "connection_reuse_hint": "Replies start sooner when requests follow each other closely, because the connection stays open for a short time after each one. The catch: right after a network drop, a request can hang until you cancel it and try again.",
     "websockets_label": "WebSockets (websockets)",
     "websockets_hint": "Use the Responses API websocket transport for this account.",
     "using_api_label": "Use official API (using_api)",

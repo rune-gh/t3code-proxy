@@ -17,6 +17,7 @@ import iconQoderDark from '@/assets/icons/qoder-dark.svg';
 import iconQwen from '@/assets/icons/qwen.svg';
 import iconVertex from '@/assets/icons/vertex.svg';
 import type { AuthFileItem, ResolvedTheme, ThemeColors } from '@/types';
+import { isRecord } from '@/utils/helpers';
 import { normalizeOAuthProviderKey } from '@/utils/providerKeys';
 import { parseTimestamp } from '@/utils/timestamp';
 import { TYPE_COLORS } from '@/utils/quota';
@@ -233,6 +234,24 @@ export const applyAuthFileWebsockets = (
   delete next.websocket;
   next.websockets = websockets;
   return next;
+};
+
+export const supportsAuthFileConnectionReuse = (providerKey: string): boolean =>
+  ['claude', 'codex'].includes(normalizeProviderKey(providerKey));
+
+/** The hub reads an object without `enabled` as on. */
+export const readAuthFileConnectionReuse = (value: Record<string, unknown>): boolean => {
+  const pool = value.proxy_connection_pool;
+  return isRecord(pool) ? pool.enabled !== false : pool === true;
+};
+
+/** Keeps the other settings of an object someone wrote by hand. */
+export const nextAuthFileConnectionPool = (
+  value: Record<string, unknown>,
+  enabled: boolean
+): boolean | Record<string, unknown> => {
+  const pool = value.proxy_connection_pool;
+  return isRecord(pool) ? { ...pool, enabled } : enabled;
 };
 
 export const supportsAuthFileSiwc = (providerKey: string): boolean =>

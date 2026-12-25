@@ -4,8 +4,10 @@ import {
   type PrefixProxyEditorState,
 } from '../src/features/authFiles/hooks/useAuthFilesPrefixProxyEditor';
 import {
+  readAuthFileConnectionReuse,
   readAuthFileDisableCooling,
   readAuthFileUseSiwc,
+  supportsAuthFileConnectionReuse,
   supportsAuthFileSiwc,
 } from '../src/features/authFiles/constants';
 
@@ -27,6 +29,8 @@ const makeEditor = (json: Record<string, unknown>, weight: string): PrefixProxyE
   weightError: null,
   disableCooling: false,
   disableCoolingTouched: false,
+  connectionReuse: false,
+  connectionReuseTouched: false,
   websockets: false,
   websocketsTouched: false,
   useSiwc: false,
@@ -69,6 +73,48 @@ describe('auth-file SIWC toggle', () => {
     expect(buildAuthFileFieldsPatch({ ...editor, useSiwc: false }, resolveError)).toEqual({});
     expect(buildAuthFileFieldsPatch({ ...editor, providerKey: 'claude' }, resolveError)).toEqual({});
     expect(buildAuthFileFieldsPatch({ ...editor, json: { use_siwc: true } }, resolveError)).toEqual({});
+  });
+});
+
+describe('auth-file connection reuse toggle', () => {
+  const toggle = (pool: unknown, connectionReuse: boolean, providerKey = 'claude') =>
+    buildAuthFileFieldsPatch(
+      {
+        ...makeEditor(pool === undefined ? {} : { proxy_connection_pool: pool }, ''),
+        providerKey,
+        connectionReuse,
+        connectionReuseTouched: true,
+      },
+      resolveError
+    );
+
+  test('is offered for Claude and Codex and is off unless the file opts in', () => {
+    expect(['claude', 'codex', 'xai', 'antigravity'].map(supportsAuthFileConnectionReuse)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    const read = (pool: unknown) => readAuthFileConnectionReuse({ proxy_connection_pool: pool });
+    expect([undefined, null, false, 'true', { enabled: false }].map(read)).toEqual(
+      Array(5).fill(false)
+    );
+    expect([true, {}, { 'idle-conn-timeout': '20s' }].map(read)).toEqual(Array(3).fill(true));
+  });
+
+  test('writes a boolean, and only for a real change on a supported login', () => {
+    expect(toggle(undefined, true)).toEqual({ proxy_connection_pool: true });
+    expect(toggle(true, false, 'codex')).toEqual({ proxy_connection_pool: false });
+    expect(toggle(undefined, false)).toEqual({});
+    expect(toggle({}, true)).toEqual({});
+    expect(toggle(undefined, true, 'xai')).toEqual({});
+  });
+
+  test('keeps the settings of an object written by hand, off and on again', () => {
+    const pool = { 'idle-conn-timeout': '20s', 'max-idle-conns-per-host': 4 };
+    const off = toggle(pool, false).proxy_connection_pool;
+    expect(off).toEqual({ ...pool, enabled: false });
+    expect(toggle(off, true).proxy_connection_pool).toEqual({ ...pool, enabled: true });
   });
 });
 
