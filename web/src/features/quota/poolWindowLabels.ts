@@ -149,7 +149,11 @@ export function windowColumns(
     .map(({ window }) => window);
   const columns = shortestFirst.map((window) => ({
     key: window.key,
-    label: windowLabel(t, window.key, reported),
+    // Meta calls its short window just that; the period it reports is what names it.
+    label:
+      window.key === 'window' && window.periodHours && Number.isInteger(window.periodHours)
+        ? t('quota_pool.window_span_hour', { count: window.periodHours })
+        : windowLabel(t, window.key, reported),
   }));
   const grouped = groupWindowChoices(
     t,

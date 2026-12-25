@@ -20,6 +20,8 @@ export interface CodexCreditOverageRowProps {
   /** Credential name for the action's accessible name; cards repeat the visible label. */
   name: string;
   onManage: () => void;
+  /** In an opened accounts-table row: plain words and a text button, no badge or pill. */
+  plain?: boolean;
 }
 
 export function CodexCreditOverageRow({
@@ -28,6 +30,7 @@ export function CodexCreditOverageRow({
   disabled,
   name,
   onManage,
+  plain = false,
 }: CodexCreditOverageRowProps) {
   const { t } = useTranslation();
   const state = resolveCodexCreditOverageState(entry);
@@ -37,11 +40,14 @@ export function CodexCreditOverageRow({
       <div className={classes.quotaRowHeader}>
         <div className={classes.claudeExtraUsageTitle}>
           <span className={classes.quotaModel}>{t('codex_quota.credit_overage_label')}</span>
-          <span className={styles.status} data-state={state}>
+          <span
+            className={plain ? classes.claudeExtraUsageStatus : styles.status}
+            data-state={state}
+          >
             {t(`codex_quota.credit_overage_state_${state}`)}
           </span>
           {entry?.status === 'known' && (
-            <span className={styles.confirmedAt}>
+            <span className={plain ? classes.quotaAmount : styles.confirmedAt}>
               {t('codex_quota.credit_overage_confirmed_at', {
                 time: formatCodexCreditOverageConfirmedAt(entry.at),
               })}
@@ -50,7 +56,7 @@ export function CodexCreditOverageRow({
         </div>
         <button
           type="button"
-          className={styles.manage}
+          className={plain ? styles.managePlain : styles.manage}
           onClick={onManage}
           disabled={disabled}
           aria-haspopup="dialog"

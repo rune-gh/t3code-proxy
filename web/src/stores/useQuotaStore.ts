@@ -19,6 +19,16 @@ import type {
 
 type QuotaUpdater<T> = T | ((prev: T) => T);
 
+/** An account's latest successful read, kept while it is read again and after a failed read. */
+export interface QuotaRead {
+  quota: object;
+  /** When it was read. */
+  at: number;
+}
+
+/** Key of `quotaReads`: a provider type and the account's cache key. */
+export const quotaReadKey = (type: string, cacheKey: string): string => `${type}:${cacheKey}`;
+
 interface QuotaStoreState {
   cacheGeneration: number;
   fileGenerations: Record<string, number>;
@@ -37,6 +47,7 @@ interface QuotaStoreState {
   metaQuota: Record<string, MetaQuotaState>;
   pluginQuota: Record<string, PluginQuotaState>;
   xaiQuota: Record<string, XaiQuotaState>;
+  quotaReads: Record<string, QuotaRead>;
   setCodexCreditOverage: (key: string, entry: CodexCreditOverageEntry | undefined) => void;
   setCodexCreditOverageOperation: (
     accountId: string,
@@ -61,6 +72,26 @@ const resolveUpdater = <T>(updater: QuotaUpdater<T>, prev: T): T => {
   return updater;
 };
 
+/** Carry `quotaReads` along with one provider's cache: note new successes, forget removed accounts. */
+function readsAfter(
+  reads: Record<string, QuotaRead>,
+  type: string,
+  previous: Record<string, { status: string }>,
+  next: Record<string, { status: string }>
+): Record<string, QuotaRead> {
+  let out = reads;
+  const edit = () => (out === reads ? (out = { ...reads }) : out);
+  Object.entries(next).forEach(([key, quota]) => {
+    if (quota.status === 'success' && quota !== previous[key]) {
+      edit()[quotaReadKey(type, key)] = { quota, at: Date.now() };
+    }
+  });
+  Object.keys(previous).forEach((key) => {
+    if (!(key in next)) delete edit()[quotaReadKey(type, key)];
+  });
+  return out;
+}
+
 export const useQuotaStore = create<QuotaStoreState>((set) => ({
   cacheGeneration: 0,
   fileGenerations: {},
@@ -74,6 +105,7 @@ export const useQuotaStore = create<QuotaStoreState>((set) => ({
   metaQuota: {},
   pluginQuota: {},
   xaiQuota: {},
+  quotaReads: {},
   setCodexCreditOverage: (key, entry) =>
     set((state) => {
       if (state.codexCreditOverage[key] === entry) return state;
@@ -97,9 +129,18 @@ export const useQuotaStore = create<QuotaStoreState>((set) => ({
     }),
   clearCodexCreditOverageOperations: () => set({ codexCreditOverageOperations: {} }),
   setAntigravityQuota: (updater) =>
-    set((state) => ({
-      antigravityQuota: resolveUpdater(updater, state.antigravityQuota),
-    })),
+    set((state) => {
+      const antigravityQuota = resolveUpdater(updater, state.antigravityQuota);
+      return {
+        antigravityQuota,
+        quotaReads: readsAfter(
+          state.quotaReads,
+          'antigravity',
+          state.antigravityQuota,
+          antigravityQuota
+        ),
+      };
+    }),
   setClaudeQuota: (updater) =>
     set((state) => {
       const next = resolveUpdater(updater, state.claudeQuota);
@@ -128,30 +169,59 @@ export const useQuotaStore = create<QuotaStoreState>((set) => ({
           };
         }
       }
-      return { claudeQuota: retained };
+      return {
+        claudeQuota: retained,
+        quotaReads: readsAfter(state.quotaReads, 'claude', state.claudeQuota, retained),
+      };
     }),
   setCodexQuota: (updater) =>
-    set((state) => ({
-      codexQuota: resolveUpdater(updater, state.codexQuota),
-    })),
+    set((state) => {
+      const codexQuota = resolveUpdater(updater, state.codexQuota);
+      return {
+        codexQuota,
+        quotaReads: readsAfter(state.quotaReads, 'codex', state.codexQuota, codexQuota),
+      };
+    }),
   setDevinQuota: (updater) =>
-    set((state) => ({
-      devinQuota: resolveUpdater(updater, state.devinQuota),
-    })),
+    set((state) => {
+      const devinQuota = resolveUpdater(updater, state.devinQuota);
+      return {
+        devinQuota,
+        quotaReads: readsAfter(state.quotaReads, 'devin', state.devinQuota, devinQuota),
+      };
+    }),
   setKimiQuota: (updater) =>
-    set((state) => ({
-      kimiQuota: resolveUpdater(updater, state.kimiQuota),
-    })),
+    set((state) => {
+      const kimiQuota = resolveUpdater(updater, state.kimiQuota);
+      return {
+        kimiQuota,
+        quotaReads: readsAfter(state.quotaReads, 'kimi', state.kimiQuota, kimiQuota),
+      };
+    }),
   setMetaQuota: (updater) =>
-    set((state) => ({ metaQuota: resolveUpdater(updater, state.metaQuota) })),
+    set((state) => {
+      const metaQuota = resolveUpdater(updater, state.metaQuota);
+      return {
+        metaQuota,
+        quotaReads: readsAfter(state.quotaReads, 'meta', state.metaQuota, metaQuota),
+      };
+    }),
   setPluginQuota: (updater) =>
-    set((state) => ({
-      pluginQuota: resolveUpdater(updater, state.pluginQuota),
-    })),
+    set((state) => {
+      const pluginQuota = resolveUpdater(updater, state.pluginQuota);
+      return {
+        pluginQuota,
+        quotaReads: readsAfter(state.quotaReads, 'plugin', state.pluginQuota, pluginQuota),
+      };
+    }),
   setXaiQuota: (updater) =>
-    set((state) => ({
-      xaiQuota: resolveUpdater(updater, state.xaiQuota),
-    })),
+    set((state) => {
+      const xaiQuota = resolveUpdater(updater, state.xaiQuota);
+      return {
+        xaiQuota,
+        quotaReads: readsAfter(state.quotaReads, 'xai', state.xaiQuota, xaiQuota),
+      };
+    }),
   clearQuotaCache: (names) =>
     set((state) => {
       if (names) {
@@ -170,7 +240,13 @@ export const useQuotaStore = create<QuotaStoreState>((set) => ({
           keysToDelete.forEach((key) => delete next[key]);
           return next;
         };
+        const quotaReads = Object.fromEntries(
+          Object.entries(state.quotaReads).filter(
+            ([key]) => !invalidatedNames.has(getQuotaCacheFileName(key.slice(key.indexOf(':') + 1)))
+          )
+        );
         return {
+          quotaReads,
           fileGenerations,
           antigravityQuota: omitNames(state.antigravityQuota),
           claudeQuota: omitNames(state.claudeQuota),
@@ -194,6 +270,7 @@ export const useQuotaStore = create<QuotaStoreState>((set) => ({
         metaQuota: {},
         pluginQuota: {},
         xaiQuota: {},
+        quotaReads: {},
       };
     }),
 }));

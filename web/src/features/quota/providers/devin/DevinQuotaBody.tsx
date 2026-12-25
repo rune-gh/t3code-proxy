@@ -2,12 +2,12 @@ import { useTranslation } from 'react-i18next';
 import type { DevinQuotaState } from '@/types';
 import { useNow } from '@/hooks/useNow';
 import { buildResetDisplay } from '@/utils/quota';
-import { QuotaMeter } from '../../components/QuotaMeter';
+import { QuotaMeter, TABLE_LOW_THRESHOLD } from '../../components/QuotaMeter';
 import { QuotaResetLabel } from '../../components/QuotaResetLabel';
 import { collectQuotaRowInstants, pickUrgentRowId } from '../../resetSchedule';
-import type { QuotaBodyProps } from '../../types';
+import { namesPlan, type QuotaBodyProps } from '../../types';
 
-export function DevinQuotaBody({ quota, classes }: QuotaBodyProps<DevinQuotaState>) {
+export function DevinQuotaBody({ quota, classes, detail }: QuotaBodyProps<DevinQuotaState>) {
   const { t, i18n } = useTranslation();
   const now = useNow();
   const locale = i18n.resolvedLanguage;
@@ -16,9 +16,9 @@ export function DevinQuotaBody({ quota, classes }: QuotaBodyProps<DevinQuotaStat
 
   return (
     <>
-      {(quota.plan || planEnd) && (
+      {(namesPlan(quota.plan, detail) || planEnd) && (
         <div className={classes.codexPlan}>
-          {quota.plan && (
+          {namesPlan(quota.plan, detail) && (
             <span className={classes.codexPlanItem} data-quota-plan="">
               <span className={classes.codexPlanLabel}>{t('devin_quota.plan_label')}</span>
               <span className={classes.codexPlanValue}>{quota.plan}</span>
@@ -27,7 +27,12 @@ export function DevinQuotaBody({ quota, classes }: QuotaBodyProps<DevinQuotaStat
           {planEnd && (
             <span className={classes.codexPlanItem}>
               <span className={classes.codexPlanLabel}>{t('devin_quota.plan_end')}</span>
-              <QuotaResetLabel display={planEnd} classes={classes} />
+              <QuotaResetLabel
+                display={planEnd}
+                classes={classes}
+                atMs={detail && quota.planEndMs}
+                bare
+              />
             </span>
           )}
         </div>
@@ -47,7 +52,12 @@ export function DevinQuotaBody({ quota, classes }: QuotaBodyProps<DevinQuotaStat
                     : `${window.remainingPercent}%`}
                 </span>
                 {reset ? (
-                  <QuotaResetLabel display={reset} classes={classes} soon={soon} />
+                  <QuotaResetLabel
+                    display={reset}
+                    classes={classes}
+                    soon={soon}
+                    atMs={detail && window.resetAtMs}
+                  />
                 ) : (
                   <span className={classes.quotaReset}>{t('devin_quota.reset_unknown')}</span>
                 )}
@@ -60,7 +70,12 @@ export function DevinQuotaBody({ quota, classes }: QuotaBodyProps<DevinQuotaStat
               aria-valuemax={window.remainingPercent === null ? undefined : 100}
               aria-valuenow={window.remainingPercent ?? undefined}
             >
-              <QuotaMeter percent={window.remainingPercent} classes={classes} index={index} />
+              <QuotaMeter
+                percent={window.remainingPercent}
+                classes={classes}
+                index={index}
+                lowBelow={detail && TABLE_LOW_THRESHOLD}
+              />
             </div>
           </div>
         );

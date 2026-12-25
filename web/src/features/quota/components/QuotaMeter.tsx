@@ -12,13 +12,23 @@ import type { QuotaClassMap } from '../types';
 export const QUOTA_PROGRESS_HIGH_THRESHOLD = 70;
 export const QUOTA_PROGRESS_MEDIUM_THRESHOLD = 30;
 
+/** Below this the accounts table's own meters turn amber; an opened row's turn with them. */
+export const TABLE_LOW_THRESHOLD = 20;
+
 export interface QuotaMeterProps {
   percent: number | null;
   classes: QuotaClassMap;
   index?: number;
+  /** Where the low colour starts. */
+  lowBelow?: number;
 }
 
-export function QuotaMeter({ percent, classes, index }: QuotaMeterProps) {
+export function QuotaMeter({
+  percent,
+  classes,
+  index,
+  lowBelow = QUOTA_PROGRESS_MEDIUM_THRESHOLD,
+}: QuotaMeterProps) {
   const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
   const normalized = percent === null ? null : clamp(percent, 0, 100);
   const fillClass =
@@ -26,7 +36,7 @@ export function QuotaMeter({ percent, classes, index }: QuotaMeterProps) {
       ? classes.quotaBarFillMedium
       : normalized >= QUOTA_PROGRESS_HIGH_THRESHOLD
         ? classes.quotaBarFillHigh
-        : normalized >= QUOTA_PROGRESS_MEDIUM_THRESHOLD
+        : normalized >= lowBelow
           ? classes.quotaBarFillMedium
           : classes.quotaBarFillLow;
   const widthPercent = Math.round((normalized ?? 0) * 100) / 100;

@@ -6,6 +6,7 @@ import { useNotificationStore } from '@/stores';
 import { apiClient } from '@/services/api/client';
 import {
   AnthropicResetGrantError,
+  type AnthropicResetGrant,
   type AnthropicResetGrantStatus,
 } from '@/services/api/claudeResetGrants';
 import type { AuthFileItem } from '@/types';
@@ -39,6 +40,8 @@ export function useClaudeResetGrants(
   const authIndex = normalizeAuthIndex(file.auth_index ?? file.authIndex);
   const key = JSON.stringify([file.name, authIndex]);
   const [status, setStatus] = useState<AnthropicResetGrantStatus | null>(opened ?? null);
+  // What to show while the grants are read again; never what decides a claim.
+  const [listed, setListed] = useState<{ key: string; grants: AnthropicResetGrant[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [reload, setReload] = useState(0);
@@ -60,6 +63,7 @@ export function useClaudeResetGrants(
         (result) => {
           if (current()) {
             setStatus(result);
+            setListed({ key, grants: result.grants });
             setMessage('');
           }
         },
@@ -147,6 +151,8 @@ export function useClaudeResetGrants(
   return {
     count: status?.grants.reduce((sum, grant) => sum + grant.resetsLeft, 0) ?? null,
     grants,
+    /** The grants last listed, kept while they are read again; null before the first answer. */
+    listed: listed?.key === key ? listed.grants : null,
     loading: !status && !message && !pending,
     open,
     selected,

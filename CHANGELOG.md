@@ -140,6 +140,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   default (`routing.plan-headroom-reserve: 10`; `0` turns it off), and tied accounts are spread
   by plan weight instead of evenly.
 - New logo: a fox head in profile, white and silver on the black tile.
+- Web panel Overview: an opened account is one line per fact, on the same columns as the table
+  around it. Limits the table already shows are not repeated: opening a row adds each one's reset
+  time under its meter. Banked resets show before the first live read, extra usage says in plain
+  words whether it can cost money, and a refresh or a failed read moves nothing. On a phone the
+  details fit the screen while the table scrolls.
 
 ### Added
 
@@ -220,6 +225,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   answer put the usable Codex account on a five-minute hold and the next conversations were
   refused by the spent account with "usage limit reached", valid for two days. The hub now
   answers with a cooldown error and the short wait.
+- Web panel Overview: **Refresh quota** on an account now updates its row and its pool too. The row
+  kept the recorder's last sample, so one limit could read 65% in the row and 64% below it.
 
 ## [0.1.0]
 

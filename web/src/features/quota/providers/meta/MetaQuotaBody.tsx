@@ -3,12 +3,12 @@ import { useTranslation } from 'react-i18next';
 import type { MetaQuotaState } from '@/types';
 import { useNow } from '@/hooks/useNow';
 import { buildResetDisplay } from '@/utils/quota';
-import { QuotaMeter } from '../../components/QuotaMeter';
+import { QuotaMeter, TABLE_LOW_THRESHOLD } from '../../components/QuotaMeter';
 import { QuotaResetLabel } from '../../components/QuotaResetLabel';
 import { collectQuotaRowInstants, pickUrgentRowId } from '../../resetSchedule';
-import type { QuotaBodyProps } from '../../types';
+import { namesPlan, type QuotaBodyProps } from '../../types';
 
-export function MetaQuotaBody({ quota, classes }: QuotaBodyProps<MetaQuotaState>) {
+export function MetaQuotaBody({ quota, classes, detail }: QuotaBodyProps<MetaQuotaState>) {
   const { t, i18n } = useTranslation();
   const now = useNow();
   const soonestRowId = useMemo(
@@ -20,7 +20,7 @@ export function MetaQuotaBody({ quota, classes }: QuotaBodyProps<MetaQuotaState>
 
   return (
     <>
-      {data.planName && (
+      {namesPlan(data.planName, detail) && (
         <div className={classes.codexPlan}>
           <span className={classes.codexPlanItem}>
             <span className={classes.codexPlanLabel}>{t('meta_quota.plan')}</span>
@@ -28,7 +28,7 @@ export function MetaQuotaBody({ quota, classes }: QuotaBodyProps<MetaQuotaState>
           </span>
         </div>
       )}
-      {data.windows.every((window) => window.usedPercent === null) && (
+      {!detail?.windows.size && data.windows.every((window) => window.usedPercent === null) && (
         <div className={classes.quotaMessage}>{t('meta_quota.empty_data')}</div>
       )}
       {data.windows.map((window, index) => {
@@ -57,7 +57,12 @@ export function MetaQuotaBody({ quota, classes }: QuotaBodyProps<MetaQuotaState>
                     : t('meta_quota.remaining', { percent: Number(remaining.toFixed(1)) })}
                 </span>
                 {resetDisplay && (
-                  <QuotaResetLabel display={resetDisplay} classes={classes} soon={soon} />
+                  <QuotaResetLabel
+                    display={resetDisplay}
+                    classes={classes}
+                    soon={soon}
+                    atMs={detail && window.resetAt && window.resetAt * 1000}
+                  />
                 )}
               </div>
             </div>
@@ -68,7 +73,12 @@ export function MetaQuotaBody({ quota, classes }: QuotaBodyProps<MetaQuotaState>
               aria-valuemax={remaining === null ? undefined : 100}
               aria-valuenow={remaining ?? undefined}
             >
-              <QuotaMeter percent={remaining} classes={classes} index={index} />
+              <QuotaMeter
+                percent={remaining}
+                classes={classes}
+                index={index}
+                lowBelow={detail && TABLE_LOW_THRESHOLD}
+              />
             </div>
           </div>
         );

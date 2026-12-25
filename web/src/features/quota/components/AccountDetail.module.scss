@@ -1,20 +1,36 @@
 @use '../../../styles/mixins' as *;
 
 /*
- * An account's detail, opened inside its accounts-table row. Hosts the
- * provider quota bodies (QuotaClassMap contract, see features/quota/types.ts)
- * in the table's language: the table's type sizes, neutral meters that turn
- * amber only when low, numbers right-aligned in tabular figures, no chips,
- * no nested panels. Plan tiers read as plain text here; the plan column
- * already names them.
+ * An account's detail, opened inside its accounts-table row. Hosts the provider quota bodies
+ * (QuotaClassMap contract, see features/quota/types.ts) in the table's language: its type sizes,
+ * neutral meters that turn amber only when low, tabular figures, no chips, no nested panels.
+ *
+ * Every line sits on the same five tracks, so limits, resets and money line up whichever provider
+ * wrote them: name | meter | percent | words or money | time.
  */
 
-.detail {
+// In an ordered pool with banked resets (Claude, Codex) the second and last tracks start under the
+// table's Plan and Banked resets columns: those columns' shares of the table (236 and 232 of 938),
+// less the details' own insets.
+$tracks: max(132px, calc(25.2% - 41px)) 96px 40px minmax(0, 1fr) max(200px, calc(24.7% - 6px));
+
+@mixin line {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: var(--space-3) var(--space-6);
+  grid-template-columns: $tracks;
+  column-gap: var(--space-3);
+  align-items: baseline;
   min-width: 0;
+}
+
+// As wide as the visible table, and still while a wider one scrolls under it.
+.detail {
+  position: sticky;
+  left: var(--space-3);
+  width: min(100%, calc(100cqi - var(--detail-inset, var(--space-3)) - var(--space-3) - 2px));
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--foreground);
 }
 
 .body {
@@ -22,18 +38,37 @@
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
-  max-width: 760px;
-  font-size: var(--text-sm);
-  line-height: 1.45;
-  color: var(--foreground);
+}
+
+/* ---------- the read, and the actions ---------- */
+
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-6);
+  margin-top: var(--space-3);
+}
+
+.note,
+.error {
+  @include text-ellipsis-multiline(2);
+
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.error {
+  color: var(--destructive-foreground);
 }
 
 .actions {
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
+  flex: none;
   gap: var(--space-2);
-  flex-wrap: wrap;
 }
 
 .buttonInner {
@@ -42,15 +77,21 @@
   gap: 6px;
 }
 
-.note {
-  margin: 0;
-  color: var(--muted-foreground);
-}
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-6);
+  flex-wrap: wrap;
 
-.error {
-  margin: 0;
-  color: var(--destructive-foreground);
-  white-space: normal;
+  p {
+    flex: 1 1 240px;
+    margin: 0;
+  }
+
+  & + .detail {
+    margin-top: var(--space-3);
+  }
 }
 
 .loading {
@@ -60,103 +101,36 @@
   max-width: 360px;
 }
 
-/* ---------- one window: name | meter | percent | reset ---------- */
+/* ---------- one line ---------- */
 
 .quotaRow {
-  display: grid;
-  grid-template-columns: minmax(120px, 200px) 96px minmax(0, 1fr);
-  align-items: center;
-  column-gap: var(--space-3);
-  row-gap: 2px;
-  min-width: 0;
-  min-height: 22px;
+  @include line;
 
-  > .quotaAmount,
-  > .quotaMeta {
-    grid-column: 3;
-  }
+  // Bodies put the meter last; it belongs beside the name.
+  grid-auto-flow: dense;
 }
 
-.quotaRowHeader {
-  display: contents;
-
-  > :first-child {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  > .quotaMeta {
-    grid-column: 3;
-    grid-row: 1;
-  }
-}
-
-.quotaModel {
-  min-width: 0;
-  color: var(--foreground);
-  @include text-ellipsis;
-}
-
+// The provider bodies nest their cells; only the cells take part in the line.
+.quotaRowHeader,
+.quotaMeta,
+.quotaRow > [role='meter'],
 .claudeExtraUsageTitle {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--space-2);
+  display: contents;
+}
+
+.quotaModel,
+.codexPlanLabel,
+.codexResetCreditsTitle {
+  grid-column: 1;
   min-width: 0;
-}
-
-.claudeExtraUsageStatus {
   color: var(--muted-foreground);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
-.quotaMeta {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-3);
-  flex-wrap: wrap;
-  min-width: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.quotaPercent {
-  min-width: 40px;
-  color: var(--foreground);
-  font-weight: 500;
-  text-align: right;
-}
-
-.quotaReset,
-.quotaResetRelative,
-.quotaAmount {
-  color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.quotaResetRelative::before {
-  content: '·';
-  margin-right: var(--space-2);
-}
-
-.quotaResetRelativeSoon {
-  color: var(--warning-foreground);
-}
-
-.quotaMessage {
-  color: var(--muted-foreground);
-  white-space: normal;
-
-  > div:first-child:not(:only-child) {
-    color: var(--foreground);
-  }
-}
-
-/* Meter: same neutral track as the accounts table. */
 .quotaBar {
   grid-column: 2;
-  grid-row: 1;
   position: relative;
-  width: 96px;
+  align-self: center;
   height: 4px;
   overflow: hidden;
   border-radius: 2px;
@@ -167,7 +141,6 @@
 .quotaBarFill {
   height: 100%;
   border-radius: 2px;
-  background: var(--muted-foreground);
 }
 
 .quotaBarFillHigh,
@@ -179,129 +152,239 @@
   background: var(--warning);
 }
 
-/* ---------- Antigravity groups ---------- */
-
-.antigravityQuotaGroup {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-
-  & + & {
-    margin-top: var(--space-2);
-  }
-}
-
-.antigravityQuotaGroupHeader {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-3);
-  flex-wrap: wrap;
-  margin-bottom: 2px;
-}
-
-.antigravityQuotaGroupTitle {
+.quotaPercent {
+  grid-column: 3;
   color: var(--foreground);
-  font-weight: 600;
-}
-
-.antigravityQuotaGroupDescription {
-  color: var(--muted-foreground);
-  white-space: normal;
-}
-
-/* ---------- plan facts: label value pairs on one line ---------- */
-
-.codexPlan {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-6);
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.codexPlanItem {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  min-width: 0;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.codexPlanLabel {
+.quotaAmount {
+  grid-column: 4;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.quotaReset,
+.quotaResetRelative {
   color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.quotaRow .quotaReset,
+.codexResetCreditTime {
+  grid-column: 5;
+}
+
+.quotaResetRelativeSoon {
+  color: var(--warning-foreground);
+}
+
+.quotaMessage {
+  color: var(--muted-foreground);
+}
+
+.claudeExtraUsageStatus {
+  color: var(--foreground);
+
+  &[data-state='limit'],
+  &[data-state='allowed'],
+  &[data-state='unconfirmed'] {
+    color: var(--warning-foreground);
+  }
+}
+
+// Words in place of a meter, with any money where the times are.
+.quotaRow > .quotaMessage {
+  grid-column: 2 / 5;
+
+  & + .quotaAmount {
+    grid-column: 5;
+  }
+}
+
+/* ---------- plan facts: one line each ---------- */
+
+.codexPlan {
+  display: contents;
+}
+
+.codexPlanItem {
+  @include line;
 }
 
 .codexPlanValue,
 .premiumPlanValue,
-.elitePlanValue {
+.elitePlanValue,
+.codexPlanItem .quotaReset,
+.codexPlanItem .quotaAmount {
+  grid-column: 2 / 5;
   color: var(--foreground);
-  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- Codex banked resets ---------- */
+/* ---------- banked resets: the name once, then one line per reset ---------- */
 
 .codexResetCredits {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  @include line;
+
+  row-gap: var(--space-1);
 }
 
 .codexResetCreditsTitle {
-  color: var(--muted-foreground);
+  grid-row: 1 / span 2;
+
+  > span {
+    display: block;
+  }
 }
 
 .codexResetCreditRow {
-  display: grid;
-  grid-template-columns: minmax(120px, 200px) minmax(0, 1fr);
-  column-gap: var(--space-3);
-  align-items: baseline;
+  display: contents;
+}
+
+.codexResetCreditLabel,
+.codexResetCredits > .quotaMessage {
+  grid-column: 2 / 5;
+  min-width: 0;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
 }
 
 .codexResetCreditRowSoon .codexResetCreditLabel {
   color: var(--warning-foreground);
 }
 
-.codexResetCreditLabel {
-  color: var(--foreground);
-}
-
-.codexResetCreditTime {
-  display: flex;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
 .codexResetCreditsError {
   color: var(--destructive-foreground);
-  white-space: normal;
 }
 
-@include mobile {
-  .detail {
-    grid-template-columns: minmax(0, 1fr);
+/* ---------- limits by model group ---------- */
+
+.antigravityQuotaGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+
+  & + & {
+    margin-top: var(--space-1);
+  }
+}
+
+.antigravityQuotaGroupHeader {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+}
+
+.antigravityQuotaGroupTitle {
+  font-weight: 500;
+}
+
+.antigravityQuotaGroupDescription {
+  color: var(--muted-foreground);
+}
+
+/* A limit the table has a column for shows here only once that column can be scrolled away. */
+.inTable {
+  display: none;
+}
+
+@container (min-width: 720px) {
+  // The table has the rest of it.
+  .budget {
+    .quotaBar,
+    .quotaPercent,
+    .quotaReset {
+      display: none;
+    }
+
+    .quotaAmount {
+      grid-column: 2 / 5;
+    }
+  }
+}
+
+@container (max-width: 719px) {
+  .inTable {
+    display: grid;
   }
 
-  .actions {
-    justify-content: flex-start;
+  .quotaRow,
+  .codexPlanItem,
+  .codexResetCredits {
+    grid-template-columns: 64px 40px minmax(0, 1fr);
   }
 
-  .quotaRow {
-    grid-template-columns: minmax(0, 1fr) 64px;
+  .body {
+    gap: var(--space-3);
+  }
 
-    > .quotaAmount,
-    > .quotaMeta {
-      grid-column: 1 / -1;
+  .quotaModel,
+  .codexPlanLabel,
+  .codexResetCreditsTitle,
+  .quotaRow > .quotaMessage,
+  .quotaRow > .quotaMessage + .quotaAmount,
+  .codexPlanValue,
+  .premiumPlanValue,
+  .elitePlanValue,
+  .codexPlanItem .quotaReset,
+  .codexPlanItem .quotaAmount,
+  .codexResetCreditLabel,
+  .codexResetCredits > .quotaMessage,
+  .codexResetCreditTime {
+    grid-column: 1 / -1;
+  }
+
+  .codexResetCreditsTitle {
+    grid-row: auto;
+
+    > span {
+      display: inline;
+
+      &::before {
+        content: ' ·';
+        white-space: pre;
+      }
     }
   }
 
-  .quotaRowHeader > .quotaMeta {
-    grid-column: 1 / -1;
-    grid-row: 2;
+  .codexResetCredits {
+    row-gap: 0;
+  }
+
+  .codexResetCreditTime:not(:last-child),
+  .codexResetCreditRow:not(:last-child) .codexResetCreditTime {
+    margin-bottom: var(--space-1);
   }
 
   .quotaBar {
-    width: 64px;
+    grid-column: 1;
+  }
+
+  .quotaPercent {
+    grid-column: 2;
+  }
+
+  .quotaAmount,
+  .quotaRow .quotaReset {
+    grid-column: 3;
+  }
+
+  .foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .note,
+  .error {
+    flex: none;
+  }
+
+  .foot .note,
+  .foot .error {
+    // Two lines, whatever it says.
+    min-height: 2.9em;
   }
 }
