@@ -1,7 +1,6 @@
 package helps
 
 import (
-	"encoding/base64"
 	"errors"
 	"math/rand"
 	"os"
@@ -10,6 +9,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/MoeForge/moego/base64"
 	"github.com/tiktoken-go/tokenizer"
 )
 
