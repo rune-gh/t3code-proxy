@@ -492,7 +492,7 @@ func (b *codexDeltaBody) accept(eventType string, event []byte) {
 	case !isTerminalEvent(eventType):
 	case eventType == "response.completed":
 		b.done = true
-		b.conn.remember(b.turn, strings.Clone(ojson.GetBytesNoCopy(event, "response.id").String()), b.output)
+		b.conn.remember(b.turn, ojson.GetBytesNoCopy(event, "response"), b.output)
 		b.conn.turns.Add(1)
 		b.conn.busy.Store(false)
 	default:
@@ -501,13 +501,24 @@ func (b *codexDeltaBody) accept(eventType string, event []byte) {
 	}
 }
 
-func (c *codexDeltaConn) remember(turn *codexDeltaTurn, responseID string, output map[int64]string) {
+// remember records what the provider now has. Items it named only in the final event count too, and
+// if the two lists disagree nothing is recorded, so the next turn sends everything.
+func (c *codexDeltaConn) remember(turn *codexDeltaTurn, response ojson.Result, output map[int64]string) {
+	c.responseID = ""
+	final := response.Get("output").Array()
+	if len(output) == 0 {
+		for index, item := range final {
+			output[int64(index)] = item.Raw
+		}
+	} else if len(final) > 0 && len(final) != len(output) {
+		return
+	}
 	indexes := make([]int64, 0, len(output))
 	for index := range output {
 		indexes = append(indexes, index)
 	}
 	sort.Slice(indexes, func(i, j int) bool { return indexes[i] < indexes[j] })
-	c.responseID, c.settings, c.items = responseID, turn.settings, turn.hashes
+	c.responseID, c.settings, c.items = strings.Clone(response.Get("id").String()), turn.settings, turn.hashes
 	for _, index := range indexes {
 		c.items = append(c.items, codexDeltaMeaning(output[index]))
 	}

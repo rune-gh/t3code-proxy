@@ -37,6 +37,7 @@ type deltaProvider struct {
 	handshake func(w http.ResponseWriter, r *http.Request) bool    // true: it was answered here
 	onHTTP    func(w http.ResponseWriter, run deltaRun) bool       // true: it was answered here
 	onSocket  func(c *websocket.Conn, run deltaRun) (handled bool) // true: it was answered here
+	omitDone  int                                                  // leave out this many response.output_item.done events, first ones first
 	extra     string                                               // one more event before the answer
 	history   map[*websocket.Conn]map[string][]any
 	relay     *freezableRelay
@@ -107,8 +108,12 @@ func (p *deltaProvider) answer(n int, send func(event string)) (string, []any) {
 	if p.extra != "" {
 		send(p.extra)
 	}
-	send(`{"type":"response.output_item.done","output_index":0,"item":` + reasoning + `}`)
-	send("{\"type\":\"response.output_item.done\",\n\"output_index\":1,\"item\":" + call + "}")
+	if p.omitDone < 1 {
+		send(`{"type":"response.output_item.done","output_index":0,"item":` + reasoning + `}`)
+	}
+	if p.omitDone < 2 {
+		send("{\"type\":\"response.output_item.done\",\n\"output_index\":1,\"item\":" + call + "}")
+	}
 	send(`{"type":"response.completed","response":{"id":"` + id + `","status":"completed","output":[` + reasoning + `,` + call + `],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}`)
 	var output []any
 	if errUnmarshal := json.Unmarshal([]byte("["+reasoning+","+call+"]"), &output); errUnmarshal != nil {
@@ -453,6 +458,23 @@ func TestCodexDeltaSendsEverythingWhenTheConversationIsNotAContinuation(t *testi
 			change(c)
 			c.turn(p, "ws", false)
 			c.turn(p, "ws", true)
+		})
+	}
+}
+
+// The provider's own items must never be sent back to it as if they were new.
+func TestCodexDeltaCountsEveryItemTheProviderMade(t *testing.T) {
+	for name, omitted := range map[string]int{"one item only in the final event": 1, "all items only in the final event": 2} {
+		t.Run(name, func(t *testing.T) {
+			p := newDeltaProvider(t)
+			p.omitDone = omitted
+			c := newDeltaClient(t, nil)
+			c.turn(p, "http", false)
+			c.waitSettled()
+			c.turn(p, "ws", false)
+			for range 3 {
+				c.turn(p, "ws", omitted == 2)
+			}
 		})
 	}
 }
