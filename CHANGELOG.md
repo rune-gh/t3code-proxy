@@ -148,10 +148,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Removing many account files no longer blocks the auth directory watcher. It waited about 128 ms for
-  each removed file in turn, so an account added right after deleting 500 others took a minute to
-  load. The waits now overlap, and deleting many accounts in the panel is faster too. An account
-  whose file is deleted, re-created and deleted again within a second no longer stays in the pool.
 - Antigravity lists a model Google has released before the model catalog includes it. When an
   account's model list declares a thinking group the catalog lacks, such as `gemini-helium` on
   2026-12-18, the hub lists it as `gemini-helium-xhigh` with its effort levels, using the closest
@@ -164,6 +160,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   levels, the hub logs which ones, once per distinct set.
 - Failed or rejected model catalog refreshes log each source and its error instead of a bare
   warning, and failed Codex account model reads log a warning instead of a debug line.
+- Deleting many accounts no longer blocks the auth directory watcher. It waited about 128 ms for each
+  removed file in turn, so an account added right after deleting 500 others took a minute to load. The
+  waits now overlap, and deleting many accounts in the panel is faster too. A deleted account no longer
+  comes back when a request it was serving ends, or when its file was re-created just before.
 - A model that every account's upstream rejects as unknown (Anthropic `not_found_error`, for
   example `claude-mythos-5-2`) now keeps answering `404 model_not_found`. Before, only the first
   request got the 404. Later requests got `503 auth_unavailable: no auth available`, which Claude
