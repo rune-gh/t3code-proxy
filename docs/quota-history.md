@@ -11,8 +11,8 @@ The Overview has two views, switched next to the provider tabs; both follow the 
 share the same 14-day span.
 
 **Pools.** Every provider whose accounts report a quota window that renews gets the same pool
-card: a chart of the pooled remaining quota with its projection, the time the pool and the first
-account run dry, the next reset, the burn rate, and a row per account. A provider the recorder
+card: a chart of the pooled remaining quota with its projection, the time the pool runs dry (its
+tooltip gives the recent burn rate), the next reset, and a row per account. A provider the recorder
 samples is charted from its history; any other provider (the recorder is off, or it has not
 sampled the provider yet) is charted from each account's latest live read, which the Refresh
 button or the card's **Read quota now** takes. Selecting an account's name opens its full read
@@ -37,6 +37,11 @@ Monthly) narrows both.
 Providers the hub reads with an API key rather than a credential file, such as a Mistral EDU key
 with monthly budgets, exist only in the history; they get a tab, a pool and calendar lanes all the
 same, and a window with a budget reads in money beside percent ("$0.39 of $15 spent").
+
+Mistral's API and Vibe Code budgets read as one **Monthly** percentage: the money left in both over
+the money both allow, so $15 of $15 and $30 of $150 spent leave 73%. Opening the account
+lists each budget. The hub still records and serves the two windows separately. They stay separate
+in the panel when they cannot be added up (no amount, different currencies or reset times).
 
 Pooled figures are in percent of the heaviest plan in the pool. That plan's account counts as
 100% and a lighter plan by its [plan weight](routing.md#plan-capacity): a Max 5x and a Pro

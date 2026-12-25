@@ -81,6 +81,7 @@ import {
   buildPoolAccountRows,
   isReadingStale,
   latestReadingAt,
+  windowPartLines,
   type PoolAccountInput,
   type PoolAccountRow,
 } from './accountRows';
@@ -810,11 +811,10 @@ export function QuotaPage() {
         candidate.type === provider && historyAuthIndex(candidate.file) === row.authIndex
     );
     const recorded: HistoryAccountDetailProps = {
-      windows: windowKeys.map(({ key, label }) => ({
-        key,
-        label,
-        reading: row.windows[key] ?? null,
-      })),
+      windows: windowKeys.flatMap(({ key, label }) => {
+        const reading = row.windows[key] ?? null;
+        return [{ key, label, reading }, ...windowPartLines(reading)];
+      }),
       lastReadAt: row.lastReadAt,
       error: row.error,
       now,

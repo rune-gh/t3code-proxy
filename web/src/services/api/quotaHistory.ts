@@ -8,6 +8,7 @@
 
 import type { ApiError } from '@/types';
 import { isRecord } from '@/utils/helpers';
+import { combineMistralBudgets } from '@/utils/quota/mistralBudgets';
 import { apiClient } from './client';
 
 export interface QuotaHistoryWindow {
@@ -22,6 +23,16 @@ export interface QuotaHistoryWindow {
    * (Mistral: `budget: 15`, `currency: "USD"`). Absent for subscription windows.
    */
   budget?: QuotaBudget;
+  /** The budgets a combined window adds up (Mistral's `monthly`). */
+  parts?: QuotaHistoryWindowPart[];
+}
+
+export interface QuotaHistoryWindowPart {
+  /** Backend window key the hub records this budget under. */
+  key: string;
+  label: string;
+  usedPercent: number;
+  budget: QuotaBudget;
 }
 
 export interface QuotaBudget {
@@ -132,7 +143,9 @@ export const normalizeQuotaHistory = (payload: unknown, receivedAt = Date.now())
         label: text(account.label),
         plan: text(account.plan) || null,
         disabled: account.disabled === true,
-        ...(typeof account.renewal_state === 'string' ? { renewalState: account.renewal_state } : {}),
+        ...(typeof account.renewal_state === 'string'
+          ? { renewalState: account.renewal_state }
+          : {}),
         weight: weight !== null && weight > 0 ? weight : null,
       };
     })
@@ -186,7 +199,7 @@ export const quotaHistoryApi = {
     const params = { since: Math.floor(since), until: Math.ceil(until) };
     try {
       const payload = await apiClient.get<unknown>(PATH, { params });
-      return normalizeQuotaHistory(payload);
+      return combineMistralBudgets(normalizeQuotaHistory(payload));
     } catch (error) {
       if (isNotFound(error)) return EMPTY_QUOTA_HISTORY();
       throw error;

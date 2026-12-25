@@ -1217,7 +1217,6 @@ export interface PoolView {
   accounts: PoolAccountSeries[];
   /** Within the span only. */
   poolEmptyAt: number | null;
-  firstEmpty: FirstEmpty | null;
   nextReset: { at: number; amount: number } | null;
 }
 
@@ -1242,7 +1241,6 @@ export function buildPoolView(history: QuotaHistory, options: PoolViewOptions): 
     jumps: [],
     accounts: [],
     poolEmptyAt: null,
-    firstEmpty: null,
     nextReset: null,
   };
   if (tracks.length === 0) return empty;
@@ -1321,7 +1319,6 @@ export function buildPoolView(history: QuotaHistory, options: PoolViewOptions): 
     jumps,
     accounts,
     poolEmptyAt: sim.poolEmptyAt !== null && sim.poolEmptyAt <= spanEnd ? sim.poolEmptyAt : null,
-    firstEmpty: sim.firstEmpty && sim.firstEmpty.at <= spanEnd ? sim.firstEmpty : null,
     nextReset: firstReset
       ? { at: firstReset.t, amount: firstReset.amount }
       : laterReset

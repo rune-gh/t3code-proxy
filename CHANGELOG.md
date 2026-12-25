@@ -103,6 +103,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Web panel Overview: Mistral's API and Vibe Code budgets are one monthly percentage, weighted by
+  each budget's amount; opening the account still lists both. An account with one budget left is no
+  longer marked exhausted.
+- Web panel Overview: pool cards no longer show **First empty** and **Burn**. The recent burn rate
+  is in the tooltip of the pool-empty estimate.
 - The embedded model catalogs (used with `-local-model` and until the first remote refresh) match
   the community catalogs of 2026-12-11: GPT-6.2-Sol and GPT-6.2-Astra for Codex plans, Gemini Nano
   Banana 3, Gemini 4 Neon on Vertex, Muse Ember 1.1, and new Devin models (SWE-2.1, GPT-6.2,
