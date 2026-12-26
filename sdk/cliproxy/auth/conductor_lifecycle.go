@@ -47,9 +47,14 @@ func (m *Manager) RegisterExecutor(executor ProviderExecutor) {
 	m.mu.Lock()
 	replaced = m.executors[provider]
 	m.executors[provider] = executor
-	for id, auth := range m.auths {
-		if auth != nil && strings.EqualFold(executorKeyFromAuth(auth), provider) {
-			toReschedule = append(toReschedule, id)
+	if replaced == nil {
+		// Only a missing executor defers a due refresh. Replacing one changes no
+		// refresh time, and callers replace it once per credential, so scanning
+		// the pool each time would make registering a large pool quadratic.
+		for id, auth := range m.auths {
+			if auth != nil && strings.EqualFold(executorKeyFromAuth(auth), provider) {
+				toReschedule = append(toReschedule, id)
+			}
 		}
 	}
 	m.mu.Unlock()

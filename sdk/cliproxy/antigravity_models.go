@@ -33,6 +33,9 @@ const (
 	antigravityCapabilityRetryBase = time.Minute
 	antigravityCapabilityRetryMax  = 30 * time.Minute
 	antigravityRefreshScanInterval = time.Minute
+	// antigravityRefreshScanPause follows every look at the pool. Each one copies
+	// all accounts, and thousands of accounts send thousands of wakes.
+	antigravityRefreshScanPause = time.Second
 )
 
 type antigravityProbeStatus = sdkauth.AntigravityProbeStatus
@@ -889,13 +892,18 @@ func (s *Service) runAntigravityModelRefresh(ctx context.Context) {
 				deadline = earlier
 				timer.Reset(delay)
 			}
-			continue
 		case <-timer.C:
 			s.refreshAntigravityModels(ctx)
+			delay = s.nextAntigravityModelRefreshDelay()
+			deadline = antigravityNowFunc().Add(delay)
+			timer.Reset(delay)
 		}
-		delay = s.nextAntigravityModelRefreshDelay()
-		deadline = antigravityNowFunc().Add(delay)
-		timer.Reset(delay)
+		// Wakes sent meanwhile leave one pending, so a full look follows them.
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(antigravityRefreshScanPause):
+		}
 	}
 }
 
