@@ -27,8 +27,6 @@ import (
 	cliproxyexecutor "github.com/rune-oai/t3code-proxy/sdk/cliproxy/executor"
 	sdktranslator "github.com/rune-oai/t3code-proxy/sdk/translator"
 	log "github.com/sirupsen/logrus"
-	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/google"
 )
 
 const (
@@ -175,7 +173,8 @@ func convertToImagenRequest(payload []byte) ([]byte, error) {
 
 // GeminiVertexExecutor sends requests to Vertex AI Gemini endpoints using service account credentials.
 type GeminiVertexExecutor struct {
-	cfg *config.Config
+	cfg    *config.Config
+	tokens *vertexTokens
 }
 
 // NewGeminiVertexExecutor creates a new Vertex AI Gemini executor instance.
@@ -186,7 +185,7 @@ type GeminiVertexExecutor struct {
 // Returns:
 //   - *GeminiVertexExecutor: A new Vertex AI Gemini executor instance
 func NewGeminiVertexExecutor(cfg *config.Config) *GeminiVertexExecutor {
-	return &GeminiVertexExecutor{cfg: cfg}
+	return &GeminiVertexExecutor{cfg: cfg, tokens: &vertexTokens{kept: map[vertexTokenKey]vertexToken{}}}
 }
 
 // Identifier returns the executor identifier.
@@ -207,7 +206,7 @@ func (e *GeminiVertexExecutor) PrepareRequest(req *http.Request, auth *cliproxya
 	if errCreds != nil {
 		return errCreds
 	}
-	token, errToken := vertexAccessToken(req.Context(), e.cfg, auth, saJSON)
+	token, errToken := e.vertexAccessToken(req.Context(), auth, saJSON)
 	if errToken != nil {
 		return errToken
 	}
@@ -227,17 +226,24 @@ func (e *GeminiVertexExecutor) HttpRequest(ctx context.Context, auth *cliproxyau
 	if ctx == nil {
 		ctx = req.Context()
 	}
+	ctx, token := e.trackVertexToken(ctx)
 	httpReq := req.WithContext(ctx)
 	if err := e.PrepareRequest(httpReq, auth); err != nil {
 		return nil, err
 	}
 	httpClient := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
-	return httpClient.Do(httpReq)
+	resp, errDo := httpClient.Do(httpReq)
+	if errDo == nil && resp.StatusCode == http.StatusUnauthorized {
+		token.drop()
+	}
+	return resp, errDo
 }
 
 // Execute performs a non-streaming request to the Vertex AI API.
 func (e *GeminiVertexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (resp cliproxyexecutor.Response, err error) {
 	ctx = helps.EnsureSessionContext(ctx, opts, req.Payload)
+	ctx, token := e.trackVertexToken(ctx)
+	defer func() { err = token.rejected(err) }()
 	if opts.Alt == "responses/compact" {
 		return resp, statusErr{code: http.StatusNotImplemented, msg: "/responses/compact not supported"}
 	}
@@ -264,8 +270,10 @@ func (e *GeminiVertexExecutor) Execute(ctx context.Context, auth *cliproxyauth.A
 }
 
 // ExecuteStream performs a streaming request to the Vertex AI API.
-func (e *GeminiVertexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
+func (e *GeminiVertexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (_ *cliproxyexecutor.StreamResult, err error) {
 	ctx = helps.EnsureSessionContext(ctx, opts, req.Payload)
+	ctx, token := e.trackVertexToken(ctx)
+	defer func() { err = token.rejected(err) }()
 	if opts.Alt == "responses/compact" {
 		return nil, statusErr{code: http.StatusNotImplemented, msg: "/responses/compact not supported"}
 	}
@@ -292,7 +300,9 @@ func (e *GeminiVertexExecutor) ExecuteStream(ctx context.Context, auth *cliproxy
 }
 
 // CountTokens counts tokens for the given request using the Vertex AI API.
-func (e *GeminiVertexExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+func (e *GeminiVertexExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (_ cliproxyexecutor.Response, err error) {
+	ctx, token := e.trackVertexToken(ctx)
+	defer func() { err = token.rejected(err) }()
 	if helps.ShouldExecuteVertexOpenAPIForRequest(e.cfg, auth, req.Model, opts) {
 		normalizedReq, normalizedOpts := normalizeVertexOpenAPIRequest(req, opts)
 		return NewOpenAICompatExecutor(e.Identifier(), e.cfg).CountTokens(ctx, auth, normalizedReq, normalizedOpts)
@@ -347,7 +357,7 @@ func (e *GeminiVertexExecutor) resolveOpenAPICredentials(ctx context.Context, au
 		if errCreds != nil {
 			return "", "", errCreds
 		}
-		token, errTok := vertexAccessToken(ctx, e.cfg, auth, saJSON)
+		token, errTok := e.vertexAccessToken(ctx, auth, saJSON)
 		if errTok != nil {
 			log.Errorf("vertex executor: access token error: %v", errTok)
 			return "", "", statusErr{code: 500, msg: "internal server error"}
@@ -497,7 +507,7 @@ func (e *GeminiVertexExecutor) executeWithServiceAccount(ctx context.Context, au
 		return resp, errNewReq
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	if token, errTok := vertexAccessToken(ctx, e.cfg, auth, saJSON); errTok == nil && token != "" {
+	if token, errTok := e.vertexAccessToken(ctx, auth, saJSON); errTok == nil && token != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+token)
 	} else if errTok != nil {
 		log.Errorf("vertex executor: access token error: %v", errTok)
@@ -846,7 +856,7 @@ func (e *GeminiVertexExecutor) executeStreamWithServiceAccount(ctx context.Conte
 		return nil, errNewReq
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	if token, errTok := vertexAccessToken(ctx, e.cfg, auth, saJSON); errTok == nil && token != "" {
+	if token, errTok := e.vertexAccessToken(ctx, auth, saJSON); errTok == nil && token != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+token)
 	} else if errTok != nil {
 		log.Errorf("vertex executor: access token error: %v", errTok)
@@ -1555,7 +1565,7 @@ func (e *GeminiVertexExecutor) countTokensWithServiceAccount(ctx context.Context
 		return cliproxyexecutor.Response{}, errNewReq
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	if token, errTok := vertexAccessToken(ctx, e.cfg, auth, saJSON); errTok == nil && token != "" {
+	if token, errTok := e.vertexAccessToken(ctx, auth, saJSON); errTok == nil && token != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+token)
 	} else if errTok != nil {
 		log.Errorf("vertex executor: access token error: %v", errTok)
@@ -1843,25 +1853,6 @@ func vertexBaseURL(location string) string {
 	return fmt.Sprintf("https://%s-aiplatform.googleapis.com", loc)
 }
 
-func vertexAccessToken(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, saJSON []byte) (string, error) {
-	// Token exchange stays on the credential or global proxy. The execution proxy
-	// applies only to the model request that follows.
-	tokenCtx := cliproxyexecutor.WithoutRequestProxyURL(ctx)
-	if httpClient := helps.NewProxyAwareHTTPClient(tokenCtx, cfg, auth, 0); httpClient != nil {
-		ctx = context.WithValue(ctx, oauth2.HTTPClient, httpClient)
-	}
-	// Use cloud-platform scope for Vertex AI.
-	creds, errCreds := google.CredentialsFromJSON(ctx, saJSON, "https://www.googleapis.com/auth/cloud-platform")
-	if errCreds != nil {
-		return "", fmt.Errorf("vertex executor: parse service account json failed: %w", errCreds)
-	}
-	tok, errTok := creds.TokenSource.Token()
-	if errTok != nil {
-		return "", fmt.Errorf("vertex executor: get access token failed: %w", errTok)
-	}
-	return tok.AccessToken, nil
-}
-
 // resolveVertexConfig finds the matching vertex-api-key configuration entry for the given auth.
 func (e *GeminiVertexExecutor) resolveVertexConfig(auth *cliproxyauth.Auth) *config.VertexCompatKey {
 	return helps.ResolveVertexCompatConfig(e.cfg, auth)
@@ -1966,7 +1957,7 @@ func (e *GeminiVertexExecutor) executeInteractions(ctx context.Context, auth *cl
 	if apiKey != "" {
 		httpReq.Header.Set("x-goog-api-key", apiKey)
 	} else {
-		token, errTok := vertexAccessToken(ctx, e.cfg, auth, saJSON)
+		token, errTok := e.vertexAccessToken(ctx, auth, saJSON)
 		if errTok != nil {
 			log.Errorf("vertex executor: interactions access token error: %v", errTok)
 			return resp, statusErr{code: 500, msg: "internal server error"}
@@ -2096,7 +2087,7 @@ func (e *GeminiVertexExecutor) executeInteractionsStream(ctx context.Context, au
 	if apiKey != "" {
 		httpReq.Header.Set("x-goog-api-key", apiKey)
 	} else {
-		token, errTok := vertexAccessToken(ctx, e.cfg, auth, saJSON)
+		token, errTok := e.vertexAccessToken(ctx, auth, saJSON)
 		if errTok != nil {
 			log.Errorf("vertex executor: interactions access token error: %v", errTok)
 			return nil, statusErr{code: 500, msg: "internal server error"}
