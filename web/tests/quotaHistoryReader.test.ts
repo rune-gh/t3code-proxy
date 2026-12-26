@@ -34,27 +34,27 @@ const account = (auth_index: string, provider = 'claude'): HubAccount => ({
   disabled: false,
 });
 
+/** 32-bit FNV-1a as hash/fnv defines it. */
+const fnv1a = (samples: Pick<StoredSample, 't' | 'auth_index'>[]): number => {
+  const text = samples.map(({ t, auth_index }) => `${t}${auth_index}\n`).join('');
+  let hash = 2166136261n;
+  new TextEncoder().encode(text).forEach((byte) => {
+    hash = ((hash ^ BigInt(byte)) * 16777619n) % 2n ** 32n;
+  });
+  return Number(hash);
+};
+
 /** Follows `Recorder.History` and `Store` in internal/quotahistory. */
 class FakeHub {
-  static opened = 0;
   accounts = [account('a'), account('b'), account('m', 'mistral')];
   hidden = new Set<string>();
   samples: StoredSample[] = [];
   enabled = true;
   maxSamples = 2000;
   intervalSeconds = 600;
-  /** False for a hub that predates `delta`. */
-  sendsDelta = true;
+  /** False for a hub that predates the digest. */
+  sendsDigest = true;
   ignoresSince = false;
-  private opened = ++FakeHub.opened;
-  private rewrites = 0;
-
-  restart(samples = this.samples) {
-    this.samples = samples;
-    this.opened = ++FakeHub.opened;
-    this.rewrites = 0;
-  }
-
   put(t: number, auth_index: string, used = (t / MINUTE) % 100) {
     const month = { used_percent: used, resets_at: START + WEEK, period_hours: 744 };
     const windows: Record<string, object> =
@@ -64,7 +64,6 @@ class FakeHub {
             api_monthly: { ...month, label: 'API usage', budget: 15, currency: 'USD' },
           }
         : { five_hour: { used_percent: used, resets_at: t + HOUR, period_hours: 5 } };
-    if (t < (this.samples.at(-1)?.t ?? 0)) this.rewrites += 1;
     this.samples = [
       ...this.samples.filter((s) => s.t !== t || s.auth_index !== auth_index),
       { t, auth_index, windows, error: '' },
@@ -84,31 +83,31 @@ class FakeHub {
     this.samples = this.samples.filter(({ t }) => t >= before);
   }
 
-  answer(since: number, until: number, now: number) {
+  answer(since: number, until: number, window?: number) {
     const base = { enabled: this.enabled, interval_seconds: this.intervalSeconds, now };
     if (!this.enabled) return { ...base, accounts: [], samples: [] };
-    const stored = this.samples.filter(
-      ({ t, auth_index }) =>
-        (this.ignoresSince || t >= since) && t <= until && !this.hidden.has(auth_index)
-    );
-    const samples = this.thin(stored);
-    const revision = `${this.opened}.${this.rewrites}.${[...this.hidden].sort().join()}`;
-    const delta = {
-      revision,
-      oldest: this.samples[0]?.t ?? null,
-      max_samples: this.maxSamples,
-    };
+    const from = this.ignoresSince ? 0 : since;
+    const samples = this.thin(this.stored(from, until));
+    const whole = window === undefined ? [] : this.stored(window, until);
+    const digest = this.sendsDigest && window !== undefined && this.thin(whole) === whole;
     return {
       ...base,
       accounts: this.accounts.filter(({ auth_index }) => !this.hidden.has(auth_index)),
       samples,
-      ...(this.sendsDelta && samples.length === stored.length ? { delta } : {}),
+      ...(digest ? { window: { samples: whole.length, hash: fnv1a(whole) } } : {}),
     };
+  }
+
+  private stored(since: number, until: number) {
+    return this.samples.filter(
+      ({ t, auth_index }) => t >= since && t <= until && !this.hidden.has(auth_index)
+    );
   }
 
   private thin(samples: StoredSample[]) {
     const counts = new Map<string, number>();
     samples.forEach((s) => counts.set(s.auth_index, (counts.get(s.auth_index) ?? 0) + 1));
+    if (Math.max(0, ...counts.values()) <= this.maxSamples) return samples;
     const seen = new Map<string, number>();
     return samples.filter(({ auth_index }) => {
       const count = counts.get(auth_index)!;
@@ -137,11 +136,11 @@ beforeEach(() => {
   transport = async (answer) => answer;
   get = spyOn(apiClient, 'get').mockImplementation((async (
     _path: string,
-    { params }: { params: { since: number; until: number } }
+    { params }: { params: { since: number; until: number; window?: number } }
   ) => {
     if (params.since > params.until) throw new Error('since must not be after until');
     asked.push(now - params.since);
-    return transport(structuredClone(hub.answer(params.since, params.until, now)));
+    return transport(structuredClone(hub.answer(params.since, params.until, params.window)));
   }) as never);
   read = quotaHistoryApi.createReader();
 });
@@ -217,7 +216,7 @@ describe('polling the quota history', () => {
   });
 
   test('an empty history, and one that empties while the hub records nothing', async () => {
-    hub.restart([]);
+    hub.samples = [];
     await poll();
     hub.round(now);
     now += MINUTE;
@@ -231,7 +230,7 @@ describe('polling the quota history', () => {
   test('samples the hub pruned go too', async () => {
     await poll();
     hub.prune(now - DAY);
-    expect((await poll()).requests).toHaveLength(1);
+    await poll();
     hub.prune(now);
     expect((await poll()).history.samples).toHaveLength(0);
   });
@@ -281,13 +280,11 @@ describe('polling the quota history', () => {
     await poll();
   });
 
-  test('a hub restart, also with another history file', async () => {
+  test('another history file, with a gap or an older end', async () => {
     await poll();
-    hub.restart();
+    hub.samples = hub.samples.filter(({ t }) => t < now - 2 * DAY || t > now - HOUR);
     await poll();
-    hub.restart(hub.samples.filter(({ t }) => t < now - 2 * DAY || t > now - HOUR));
-    await poll();
-    hub.restart(hub.samples.filter(({ t }) => t < now - DAY));
+    hub.samples = hub.samples.filter(({ t }) => t < now - DAY);
     await poll();
   });
 
@@ -296,7 +293,6 @@ describe('polling the quota history', () => {
     hub.enabled = false;
     expect((await poll()).history.enabled).toBe(false);
     hub.enabled = true;
-    hub.restart();
     expect((await poll()).history.enabled).toBe(true);
   });
 
@@ -327,12 +323,12 @@ describe('polling the quota history', () => {
   });
 
   test.each([false, true])('an older hub gets full reads (ignores since: %p)', async (ignores) => {
-    hub.sendsDelta = false;
+    hub.sendsDigest = false;
     hub.ignoresSince = ignores;
     await poll();
     hub.round(now);
     now += MINUTE;
-    expect((await poll()).requests).toEqual([WEEK]);
+    expect((await poll()).requests.at(-1)).toBe(WEEK);
   });
 
   test('a history the hub thins out is read in full until it fits again', async () => {
@@ -343,10 +339,43 @@ describe('polling the quota history', () => {
     const { requests } = await poll();
     expect(requests.at(-1)).toBe(WEEK);
     now += MINUTE;
-    expect((await poll()).requests).toEqual([WEEK]);
+    expect((await poll()).requests.at(-1)).toBe(WEEK);
     now += DAY;
     await poll();
     expect((await poll()).requests).not.toContain(WEEK);
+  });
+});
+
+describe('a wrong merge is noticed', () => {
+  // The same samples and hash are in TestStoreDigest, so both sides compute it alike.
+  test('the hash matches the hub', () => {
+    const samples = [
+      { t: 1766650000000, auth_index: '00000000000000aa' },
+      { t: 1766650003000, auth_index: '00000000000000bb' },
+    ];
+    expect(fnv1a(samples)).toBe(4227503994);
+  });
+
+  type Answer = ReturnType<FakeHub['answer']>;
+  const extra = { t: START - HOUR, auth_index: 'a', windows: {}, error: '' };
+  test.each<[string, (answer: Answer) => void]>([
+    ['misses a sample', ({ samples }) => samples.splice(1, 1)],
+    ['has one too many', ({ samples }) => samples.unshift(extra)],
+    ['names another account', ({ samples }) => (samples[1].auth_index = 'b')],
+    ['has another time', ({ samples }) => (samples[1].t += 1)],
+    ['is empty', ({ samples }) => samples.splice(0)],
+  ])('new samples whose list %s', async (_name, spoil) => {
+    await poll();
+    hub.round(now);
+    now += MINUTE;
+    let calls = 0;
+    transport = async (answer) => {
+      if (++calls === 1) spoil(answer as Answer);
+      return answer;
+    };
+    const { requests } = await poll();
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toBe(WEEK);
   });
 });
 
@@ -362,9 +391,9 @@ describe('reads that fail or overlap', () => {
     expect((await poll()).requests).toHaveLength(1);
   });
 
-  test('a failure of the full read after a restart leaves nothing behind', async () => {
+  test('a failed full read after a mismatch leaves nothing behind', async () => {
     await poll();
-    hub.restart(hub.samples.filter(({ t }) => t < now - DAY));
+    hub.samples = hub.samples.filter(({ t }) => t < now - DAY);
     let calls = 0;
     transport = async (answer) => {
       if (++calls === 2) throw new Error('Network Error');
@@ -393,7 +422,7 @@ describe('reads that fail or overlap', () => {
       await [older, newer][index];
     }
     transport = async (answer) => answer;
-    expect((await poll()).history).toBe(await newer);
+    expect((await poll()).requests).toHaveLength(1);
   });
 });
 
@@ -410,8 +439,7 @@ test('any order of events equals a full read', async () => {
     () => hub.round(now),
     () => hub.put(now - random(3 * DAY), 'a', random(100)),
     () => hub.prune(now - 2 * DAY - random(8 * DAY)),
-    () => hub.restart(),
-    () => hub.restart(hub.samples.filter(() => random(20) > 0)),
+    () => (hub.samples = hub.samples.filter(() => random(20) > 0)),
     () => (hub.hidden = new Set(random(2) ? ['b'] : [])),
     () => (hub.accounts = ['a', 'b', 'c'].slice(random(3)).map((id) => account(id))),
     () => (now += random(12 * HOUR)),

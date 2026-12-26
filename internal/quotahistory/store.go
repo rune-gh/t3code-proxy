@@ -2,14 +2,13 @@ package quotahistory
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"strconv"
-	"sync/atomic"
 	"time"
 
 	"go.etcd.io/bbolt"
@@ -47,10 +46,6 @@ type record struct {
 // seek plus a forward scan, and pruning deletes a key prefix range.
 type Store struct {
 	db *bbolt.DB
-	// opened is random per open, so a restart or another file never looks like the same history.
-	opened string
-	// rewrites counts samples stored behind the newest one.
-	rewrites atomic.Int64
 }
 
 // OpenStore opens (or creates) the database at path.
@@ -72,7 +67,7 @@ func OpenStore(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("quota-history: init %s: %w", path, errInit)
 	}
-	return &Store{db: db, opened: rand.Text()}, nil
+	return &Store{db: db}, nil
 }
 
 // Close closes the database.
@@ -105,25 +100,9 @@ func (s *Store) put(rec record) error {
 	if errMarshal != nil {
 		return errMarshal
 	}
-	behind := false
-	errUpdate := s.db.Update(func(tx *bbolt.Tx) error {
-		bucket := tx.Bucket(samplesBucket)
-		last, _ := bucket.Cursor().Last()
-		behind = bytes.Compare(timeKey(rec.T), last[:min(8, len(last))]) < 0
-		return bucket.Put(sampleKey(rec.T, rec.AuthIndex), value)
+	return s.db.Update(func(tx *bbolt.Tx) error {
+		return tx.Bucket(samplesBucket).Put(sampleKey(rec.T, rec.AuthIndex), value)
 	})
-	// Counted after the commit and read before a scan: a reader may see the sample under the old
-	// revision and read once too often, but never misses it under the new one.
-	if errUpdate == nil && behind {
-		s.rewrites.Add(1)
-	}
-	return errUpdate
-}
-
-// revision stays the same while samples are only added at the end or pruned from the start.
-// Polls run one at a time, so only a clock set back stores a sample behind the newest one.
-func (s *Store) revision() string {
-	return s.opened + "." + strconv.FormatInt(s.rewrites.Load(), 10)
 }
 
 // scan calls fn for every record with since <= t <= until in time order.
@@ -142,6 +121,39 @@ func (s *Store) scan(since, until int64, fn func(record)) error {
 	})
 }
 
+// digest summarizes which samples a full read of the range returns, from the keys alone. It is nil
+// when an account has more than limit samples, because a full read would thin those out.
+func (s *Store) digest(since, until int64, limit int, hidden func(authIndex string) bool) (digest *Digest, err error) {
+	hash := fnv.New32a()
+	perAccount := make(map[string]int)
+	total, most := 0, 0
+	line := make([]byte, 0, 64)
+	err = s.db.View(func(tx *bbolt.Tx) error {
+		c := tx.Bucket(samplesBucket).Cursor()
+		for k, _ := c.Seek(timeKey(since)); len(k) >= 8; k, _ = c.Next() {
+			t := int64(binary.BigEndian.Uint64(k[:8]))
+			if t > until {
+				break
+			}
+			authIndex := string(k[8:])
+			if hidden(authIndex) {
+				continue
+			}
+			perAccount[authIndex]++
+			most = max(most, perAccount[authIndex])
+			total++
+			line = append(append(strconv.AppendInt(line[:0], t, 10), authIndex...), '\n')
+			// hash.Hash documents that Write never returns an error.
+			_, _ = hash.Write(line)
+		}
+		return nil
+	})
+	if err != nil || most > limit {
+		return nil, err
+	}
+	return &Digest{Samples: total, Hash: hash.Sum32()}, nil
+}
+
 // lastTime returns the newest sample timestamp, or 0 when empty.
 func (s *Store) lastTime() int64 {
 	var last int64
@@ -153,19 +165,6 @@ func (s *Store) lastTime() int64 {
 		return nil
 	})
 	return last
-}
-
-// firstTime returns the oldest sample timestamp, or nil when empty.
-func (s *Store) firstTime() (*int64, error) {
-	var first *int64
-	errView := s.db.View(func(tx *bbolt.Tx) error {
-		if k, _ := tx.Bucket(samplesBucket).Cursor().First(); len(k) >= 8 {
-			t := int64(binary.BigEndian.Uint64(k[:8]))
-			first = &t
-		}
-		return nil
-	})
-	return first, errView
 }
 
 // latestPlans returns the newest non-empty plan per auth index, looking at no

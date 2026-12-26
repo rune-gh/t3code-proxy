@@ -243,14 +243,21 @@ func (h *Handler) GetQuotaHistory(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "since must not be after until"})
 		return
 	}
-	history, errHistory := h.quotaHistoryRecorder().History(since, until)
+	var window int64
+	if c.GetBool(ConfigV8ContextKey) {
+		var okWindow bool
+		if window, okWindow = parseUnixMsQuery(c, "window"); !okWindow {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "window must be unix milliseconds"})
+			return
+		}
+	}
+	history, errHistory := h.quotaHistoryRecorder().HistorySince(window, since, until)
 	if errHistory != nil {
 		log.WithError(errHistory).Warn("quota-history: query failed")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to read quota history"})
 		return
 	}
 	if !c.GetBool(ConfigV8ContextKey) {
-		history.Delta = nil
 		for i := range history.Accounts {
 			history.Accounts[i].RenewalState = ""
 		}

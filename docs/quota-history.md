@@ -228,20 +228,18 @@ can therefore be returned as follows.
 When the recorder is off the response is `200` with `"enabled": false` and empty arrays. A bad
 `since` or `until` returns `400`.
 
-Under `/v8/management` the response also carries what a client needs to keep a history up to date
-without reading it all again:
+To poll without reading everything again, add `window` under `/v8/management`: keep `since` at the
+newest `t` you hold and set `window` to the start of the range you show. The response then also has
 
 ```json
-"delta": { "revision": "<opaque>", "oldest": 1760140800000, "max_samples": 2000 }
+"window": { "samples": 8064, "hash": 4227503994 }
 ```
 
-Ask again with `since` set to the newest `t` you hold. If `revision` is unchanged, replace your
-samples from that time on with the ones returned, and drop samples older than `oldest` (`null`: the
-hub stores none). Read the whole range again when `revision` differs, when `delta` is missing, or
-when an account would hold more than `max_samples`: past that the hub thins out an account's samples
-and leaves `delta` out. The revision changes when the hub restarts or opens another database, when
-samples are stored behind the newest one (the hub's clock was set back), and when a duplicate
-Mistral key is hidden or shown. The Overview polls this way.
+for all stored samples from `window` to `until`. `hash` is the 32-bit FNV-1a hash of
+`<t><auth_index>` and a newline for each, in time order. Replace what you hold from `since` on with
+the returned samples and drop those before `window`. If count and hash do not match the result, or
+`window` is missing, read the whole range. It is missing when a full read would be thinned out,
+which happens above 2000 samples for one account. The Overview polls this way.
 
 ### Poll now
 

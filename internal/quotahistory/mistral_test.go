@@ -345,7 +345,6 @@ func TestRecorderMergesMistralKeysOfOneCustomer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		history.Delta = nil // every restart begins a new revision
 		return history
 	}
 	settings := enabledSettings(t)
