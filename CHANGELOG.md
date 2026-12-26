@@ -106,6 +106,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The Overview downloads only new quota samples when it polls, instead of seven days of history
+  every minute. The hub sends a digest of the whole range along, and the panel reads everything
+  again when its samples do not match it.
 - Web panel Overview: Mistral's API usage and Vibe Code each have their own row, capacity, reset
   and place in the pool, weighted by the money they allow. An empty limit no longer marks the other
   one exhausted. Opening a row shows its spending.
@@ -149,6 +152,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   default (`routing.plan-headroom-reserve: 10`; `0` turns it off), and tied accounts are spread
   by plan weight instead of evenly.
 - New logo: a fox head in profile, white and silver on the black tile.
+- Requests of ChatGPT logins to the Codex backend are now zstd-compressed by default, as the
+  official Codex client does. Long chats upload about 3.5 times fewer bytes. Requests under 8 KB
+  and requests that are mostly images are sent as they are. If ChatGPT refuses a compressed request
+  and accepts it uncompressed, the hub warns and stops compressing for an hour. Set
+  `upstream.codex.upstream-request-compression: false` to switch it off. A configuration copied from
+  an older `config.example.yaml` may contain that `false`; remove the line to get the default.
 
 ### Added
 

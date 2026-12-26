@@ -480,6 +480,14 @@ func isKnownDefaultValue(path []string, node *yaml.Node) bool {
 		}
 	}
 
+	// Request compression is on unless the config says false, alone or inside a new parent mapping.
+	if len(path) > 0 && path[len(path)-1] == "upstream-request-compression" {
+		return false
+	}
+	if node != nil && node.Kind == yaml.MappingNode && findMapKeyIndex(node, "upstream-request-compression") >= 0 {
+		return false
+	}
+
 	// First check if it's a zero value
 	if isZeroValueNode(node) {
 		return true

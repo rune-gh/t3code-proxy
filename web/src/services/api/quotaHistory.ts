@@ -185,17 +185,68 @@ export const EMPTY_QUOTA_HISTORY = (now = Date.now()): QuotaHistory => ({
   samples: [],
 });
 
-export const quotaHistoryApi = {
-  /** Resolves `enabled: false` when the hub does not expose the endpoint (404). */
-  async get(since: number, until: number): Promise<QuotaHistory> {
-    const params = { since: Math.floor(since), until: Math.ceil(until) };
-    try {
-      const payload = await apiClient.get<unknown>(PATH, { params });
-      return splitMistralBudgets(normalizeQuotaHistory(payload));
-    } catch (error) {
-      if (isNotFound(error)) return EMPTY_QUOTA_HISTORY();
-      throw error;
+const request = async (params: Record<string, number>): Promise<unknown> => {
+  try {
+    return await apiClient.get<unknown>(PATH, { params });
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
+};
+
+/** Same as `Digest` in internal/quotahistory: which samples these are, by time and account. */
+const digestOf = (samples: readonly QuotaHistorySample[]): string => {
+  let hash = 0x811c9dc5;
+  samples.forEach(({ t, authIndex }) => {
+    const line = `${t}${authIndex}\n`;
+    for (let i = 0; i < line.length; i += 1) {
+      hash = Math.imul(hash ^ line.charCodeAt(i), 0x01000193);
     }
+  });
+  return `${samples.length}:${hash >>> 0}`;
+};
+
+/**
+ * `held` brought up to `[since, until]` by reading only from its newest sample on. The hub sends a
+ * digest of the whole range along; null when the result does not match it, whatever the reason.
+ */
+const extend = async (
+  held: QuotaHistory,
+  since: number,
+  until: number
+): Promise<QuotaHistory | null> => {
+  const newest = held.samples[held.samples.length - 1]?.t;
+  if (newest === undefined) return null;
+  const from = Math.min(newest, until);
+  const payload = await request({ since: from, until, window: since });
+  const added = normalizeQuotaHistory(payload);
+  const samples = [...held.samples.filter(({ t }) => t >= since && t < from), ...added.samples];
+  const window = isRecord(payload) && isRecord(payload.window) ? payload.window : null;
+  return window && digestOf(samples) === `${window.samples}:${window.hash}`
+    ? { ...added, samples }
+    : null;
+};
+
+/** Resolves `enabled: false` when the hub does not expose the endpoint (404). */
+const readAll = async (since: number, until: number): Promise<QuotaHistory> => {
+  const payload = await request({ since, until });
+  return payload === null ? EMPTY_QUOTA_HISTORY() : normalizeQuotaHistory(payload);
+};
+
+export const quotaHistoryApi = {
+  async get(since: number, until: number): Promise<QuotaHistory> {
+    return splitMistralBudgets(await readAll(Math.floor(since), Math.ceil(until)));
+  },
+
+  /** A `get` for a page that polls: after the first read it downloads only new samples. */
+  createReader(): (since: number, until: number) => Promise<QuotaHistory> {
+    let held: QuotaHistory | null = null;
+    return async (since, until) => {
+      const range = [Math.floor(since), Math.ceil(until)] as const;
+      const next = (held && (await extend(held, ...range))) || (await readAll(...range));
+      held = next;
+      return splitMistralBudgets(next);
+    };
   },
 
   /** Ask the hub to poll every credential now. Missing endpoint is not an error. */

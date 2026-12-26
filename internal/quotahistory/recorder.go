@@ -109,6 +109,15 @@ type History struct {
 	Now             int64     `json:"now"`
 	Accounts        []Account `json:"accounts"`
 	Samples         []Sample  `json:"samples"`
+	// Window is set only by HistorySince.
+	Window *Digest `json:"window,omitempty"`
+}
+
+// Digest identifies the samples of a range by their time and account: the 32-bit FNV-1a hash of
+// "<t><auth_index>\n" for each, in order.
+type Digest struct {
+	Samples int    `json:"samples"`
+	Hash    uint32 `json:"hash"`
 }
 
 type manualPoll struct {
@@ -679,6 +688,16 @@ func (r *Recorder) plan(authIndex string) string {
 // History returns the accounts and the samples with since <= t <= until (unix
 // ms). since <= 0 means until - DefaultRange; until <= 0 means now.
 func (r *Recorder) History(since, until int64) (History, error) {
+	return r.history(since, until, 0)
+}
+
+// HistorySince is History for a client that already holds the samples from window on. Its digest
+// covers window to until, so the client can tell whether held and new samples make up a full read.
+func (r *Recorder) HistorySince(window, since, until int64) (History, error) {
+	return r.history(since, until, window)
+}
+
+func (r *Recorder) history(since, until, window int64) (History, error) {
 	now := time.Now()
 	if r != nil {
 		now = r.now()
@@ -716,8 +735,9 @@ func (r *Recorder) History(since, until int64) (History, error) {
 		listed[account.AuthIndex] = true
 	}
 	duplicates := r.mistralDuplicates(r.trackable(r.pluginProviders(context.Background(), false)))
+	hidden := func(authIndex string) bool { return duplicates[authIndex] && !listed[authIndex] }
 	errScan := store.scan(since, until, func(rec record) {
-		if duplicates[rec.AuthIndex] && !listed[rec.AuthIndex] {
+		if hidden(rec.AuthIndex) {
 			return
 		}
 		if rec.Windows == nil {
@@ -729,6 +749,13 @@ func (r *Recorder) History(since, until int64) (History, error) {
 		return out, errScan
 	}
 	out.Samples = downsample(out.Samples, MaxSamplesPerAccount)
+	if window > 0 {
+		digest, errDigest := store.digest(window, until, MaxSamplesPerAccount, hidden)
+		if errDigest != nil {
+			return out, errDigest
+		}
+		out.Window = digest
+	}
 	return out, nil
 }
 
