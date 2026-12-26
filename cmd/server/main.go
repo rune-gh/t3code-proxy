@@ -29,6 +29,7 @@ import (
 	"github.com/rune-oai/t3code-proxy/internal/githubauth"
 	"github.com/rune-oai/t3code-proxy/internal/home"
 	"github.com/rune-oai/t3code-proxy/internal/homeplugins"
+	"github.com/rune-oai/t3code-proxy/internal/hubstop"
 	"github.com/rune-oai/t3code-proxy/internal/logging"
 	"github.com/rune-oai/t3code-proxy/internal/managementasset"
 	"github.com/rune-oai/t3code-proxy/internal/misc"
@@ -126,6 +127,7 @@ func run() (exitStatus int) {
 	// For legacy --discover-json flag or JSON requests, keep stdout clean
 	isJSONDiscover := argvEnablesBoolFlag(os.Args[1:], "discover-json")
 	isDiscoverMode := isJSONDiscover || argvEnablesBoolFlag(os.Args[1:], "discover")
+	isStopMode := argvEnablesBoolFlag(os.Args[1:], "stop")
 	if !isJSONDiscover {
 		fmt.Printf("t3code-proxy Version: %s, Commit: %s, BuiltAt: %s\n", buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate)
 	}
@@ -160,6 +162,7 @@ func run() (exitStatus int) {
 	var standalone bool
 	var managementBaseURL string
 	var localModel bool
+	var stopHub bool
 
 	// Define command-line flags for different operation modes.
 	flag.BoolVar(&codexLogin, "codex-login", false, "Login to Codex using OAuth")
@@ -192,6 +195,8 @@ func run() (exitStatus int) {
 	flag.StringVar(&managementBaseURL, "management-base-url", "", "Base URL of remote management API for TUI client mode (e.g. https://proxy.example.com)")
 	flag.BoolVar(&localModel, "local-model", false, "Use embedded model catalogs unless models.catalog, models.codex-catalog, or models.devin-catalog explicitly overrides the source")
 
+	flag.BoolVar(&stopHub, "stop", false, "Windows: stop the hub that runs with this -config and wait until it has exited")
+
 	flag.CommandLine.Usage = func() {
 		out := flag.CommandLine.Output()
 		_, _ = fmt.Fprintf(out, "Usage of %s\n", os.Args[0])
@@ -221,7 +226,7 @@ func run() (exitStatus int) {
 	}
 
 	pluginHost := pluginhost.New()
-	if !isDiscoverMode {
+	if !isDiscoverMode && !isStopMode {
 		if bootstrapCfg := loadPluginBootstrapConfig(pluginBootstrapConfigPath(os.Args[1:], DefaultConfigPath)); bootstrapCfg != nil {
 			pluginHost.ApplyConfig(context.Background(), bootstrapCfg)
 			pluginHost.RegisterCommandLineFlags(context.Background(), flag.CommandLine)
@@ -230,6 +235,13 @@ func run() (exitStatus int) {
 
 	// Parse the command-line flags.
 	flag.Parse()
+
+	if stopHub {
+		if configPath == "" {
+			configPath = defaultPluginBootstrapConfigPath(DefaultConfigPath)
+		}
+		return runStop(configPath, hubstop.Request, os.Stdout, os.Stderr)
+	}
 
 	if discoverGateways || discoverJSON {
 		cfgInclude, cfgExclude := cmd.LoadDiscoveryScanFilters(configPath)
@@ -893,6 +905,24 @@ func run() (exitStatus int) {
 	return 0
 }
 
+// stopWait is longer than the 30 seconds a shutdown may wait for a refresh token on its way.
+const stopWait = 45 * time.Second
+
+// runStop asks the hub of this config to stop. Exit status 3 means there was none to ask.
+func runStop(configPath string, request func(string, time.Duration) error, stdout, stderr io.Writer) int {
+	switch err := request(configPath, stopWait); {
+	case err == nil:
+		_, _ = fmt.Fprintln(stdout, "The hub has stopped.")
+		return 0
+	case errors.Is(err, hubstop.ErrNotRunning):
+		_, _ = fmt.Fprintf(stderr, "%v: %s\n", err, configPath)
+		return 3
+	default:
+		_, _ = fmt.Fprintf(stderr, "stop: %v\n", err)
+		return 1
+	}
+}
+
 // resolveManagementBaseURL determines the management API base URL for TUI client mode.
 // Priority: command-line flag > config file remote-management.base-url > default localhost.
 func resolveManagementBaseURL(flagURL string, cfg *config.Config) string {
@@ -1022,7 +1052,7 @@ func argvFlagConsumesValue(name string) bool {
 	case "codex-login", "codex-device-login", "claude-login", "no-browser",
 		"antigravity-login", "kimi-login", "kimi-ai-login", "xai-login", "devin-login", "meta-login",
 		"discover", "discover-json", "home-disable-cluster-discovery",
-		"tui", "standalone", "local-model":
+		"tui", "standalone", "local-model", "stop":
 		return false
 	default:
 		return name != ""

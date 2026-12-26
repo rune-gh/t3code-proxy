@@ -37,9 +37,22 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# Stop-ScheduledTask kills the hub, and a login that is being renewed can be lost.
+# So the hub is asked first; the kill is for one that is too old or does not answer.
+function Stop-Hub {
+  $task = Get-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath
+  $command = '"' + $task.Actions[0].Execute.Trim('"') + '" ' + $task.Actions[0].Arguments
+  if ($task.State -eq 'Running' -and $command -match '"([^"]+)"\s+-config\s+"([^"]+)"') {
+    # An older hub does not know -stop and prints its usage, which must not end this script.
+    $ErrorActionPreference = "Continue"
+    try { & $Matches[1] -stop -config $Matches[2] | Out-Null } catch { Write-Verbose "$_" }
+  }
+  Stop-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction SilentlyContinue
+}
+
 if ($Unregister) {
   if (Get-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction SilentlyContinue) {
-    Stop-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction SilentlyContinue
+    Stop-Hub
     Unregister-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -Confirm:$false
     Write-Information "Removed scheduled task $TaskName." -InformationAction Continue
   } else {
@@ -120,7 +133,7 @@ $arguments = "-config `"$Config`""
 $description = "t3code-proxy hub (https://github.com/rune-gh/t3code-proxy)"
 
 if (Get-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction SilentlyContinue) {
-  Stop-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction SilentlyContinue
+  Stop-Hub
   Unregister-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -Confirm:$false
 }
 
