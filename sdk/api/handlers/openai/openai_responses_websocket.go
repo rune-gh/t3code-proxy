@@ -629,6 +629,8 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 			retry := make(chan cliproxyexecutor.WebsocketInput, 1)
 			retry <- *httpRetry
 			messages, httpRetry = retry, nil
+		} else {
+			wsTimelineLog.Idle(c)
 		}
 		codexHTTPOnly = time.Now().Before(codexHTTPUntil)
 		select {

@@ -393,7 +393,7 @@ func AppendAPIResponseChunk(ctx context.Context, cfg *config.Config, chunk []byt
 		if attempt.prevWasSSEEvent && currentChunkIsSSEData {
 			separator = "\n"
 		}
-		writeAttemptResponse(ginCtx, attempt, []byte(separator))
+		data = append([]byte(separator), data...) // one write per event
 	}
 	writeAttemptResponse(ginCtx, attempt, data)
 	attempt.bodyHasContent = true
@@ -658,7 +658,7 @@ func writeAttemptResponse(ginCtx *gin.Context, attempt *upstreamAttempt, payload
 			}
 			return
 		} else {
-			log.WithError(errWrite).Warn("failed to append api response log part")
+			attempt.responseSource.ReportError(errWrite, "failed to append api response log part")
 			attempt.responseSource = nil
 		}
 	}
@@ -731,7 +731,7 @@ func appendAPIWebsocketTimeline(ginCtx *gin.Context, chunk []byte) {
 		if errAppend := source.AppendPart(data); errAppend == nil {
 			return
 		} else {
-			log.WithError(errAppend).Warn("failed to append api websocket timeline log part")
+			source.ReportError(errAppend, "failed to append api websocket timeline log part")
 		}
 	}
 	if existing, exists := ginCtx.Get(apiWebsocketTimelineKey); exists {

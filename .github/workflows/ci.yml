@@ -130,3 +130,5 @@ jobs:
           cache: false
       - name: Windows clean stop
         run: go test -trimpath ./internal/hubstop
+      - name: Request log files on Windows
+        run: go test -trimpath ./internal/logging

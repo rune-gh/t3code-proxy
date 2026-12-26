@@ -18,6 +18,7 @@ import (
 	"github.com/rune-oai/t3code-proxy/internal/api/middleware"
 	"github.com/rune-oai/t3code-proxy/internal/config"
 	"github.com/rune-oai/t3code-proxy/internal/logging"
+	"github.com/rune-oai/t3code-proxy/internal/logging/logtest"
 	"github.com/rune-oai/t3code-proxy/internal/registry"
 	"github.com/rune-oai/t3code-proxy/internal/runtime/executor/helps"
 	"github.com/rune-oai/t3code-proxy/sdk/api/handlers"
@@ -143,6 +144,14 @@ func TestResponsesWebsocketRequestLoggingLifecycle(t *testing.T) {
 				readEvent("response.completed")
 				assertNoCapture()
 				assertNoCapture()
+			}
+			// Between turns a connection holds no log file, however many are connected.
+			poll := time.NewTicker(5 * time.Millisecond)
+			defer poll.Stop()
+			for deadline := time.Now().Add(5 * time.Second); logtest.HoldsOpenFile(t, logsDir); <-poll.C {
+				if time.Now().After(deadline) {
+					t.Fatal("an idle WebSocket keeps a log file open")
+				}
 			}
 			// A lifecycle callback can perform host HTTP work after its turn ended.
 			go record(context.WithoutCancel(callbackCtx), "late-plugin", []byte("callback-body"))
