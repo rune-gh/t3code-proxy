@@ -24,7 +24,7 @@ import (
 )
 
 func codexCompressionConfig() *config.Config {
-	return &config.Config{Codex: config.CodexConfig{UpstreamRequestCompression: true}}
+	return &config.Config{} // compression is on by default
 }
 
 func codexCompressionAuth() *cliproxyauth.Auth {
@@ -32,7 +32,7 @@ func codexCompressionAuth() *cliproxyauth.Auth {
 }
 
 func codexCompressionPayload() []byte {
-	return []byte(`{"model":"gpt-5.4","input":[{"role":"user","content":"` + strings.Repeat("compressible input ", 400) + `"}]}`)
+	return []byte(`{"model":"gpt-5.4","input":[{"role":"user","content":"` + strings.Repeat("compressible input ", 800) + `"}]}`)
 }
 
 func readCodexCompressionBody(t *testing.T, body io.ReadCloser) []byte {
@@ -91,7 +91,8 @@ func TestCodexUpstreamCompression_Gates(t *testing.T) {
 			target, payload := "https://chatgpt.com/backend-api/codex/responses", codexCompressionPayload()
 			switch name {
 			case "disabled":
-				cfg.Codex.UpstreamRequestCompression = false
+				disabled := false
+				cfg.Codex.UpstreamRequestCompression = &disabled
 			case "nil-config":
 				cfg = nil
 			case "api-key":
@@ -326,7 +327,7 @@ func TestCodexExecutor_CompressionRejectedFallback(t *testing.T) {
 func TestCodexUpstreamCompression_FinalPayload(t *testing.T) {
 	executor := NewCodexExecutor(codexCompressionConfig())
 	payload := codexCompressionPayload()
-	finalPayload := []byte(`{"model":"operator-model","input":[{"id":"operator-id","role":"user","content":"` + strings.Repeat("final payload ", 400) + `"}]}`)
+	finalPayload := []byte(`{"model":"operator-model","input":[{"id":"operator-id","role":"user","content":"` + strings.Repeat("final payload ", 800) + `"}]}`)
 	calls := 0
 	ctx := helps.WithPayloadFinalizer(t.Context(), func(body []byte) []byte {
 		calls++
@@ -418,7 +419,7 @@ func TestCodexExecutor_CompressionFallbackRetryLimit(t *testing.T) {
 				}
 				return &http.Response{StatusCode: tt.status, Header: make(http.Header), Body: &codexCompressionCloseBody{Reader: strings.NewReader("rejected"), closed: &closed}}, nil
 			})}
-			resp, errDo := doCodexRequest(client, req, plain, func(request *http.Request) {}, nil)
+			resp, errDo := NewCodexExecutor(codexCompressionConfig()).doCodexRequest(client, req, plain, func(request *http.Request) {}, nil)
 			if errDo != nil {
 				t.Fatal(errDo)
 			}
@@ -515,7 +516,7 @@ func TestCodexUpstreamCompression_DirectImagePayloadRewrite(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(output))}, nil
 			})
 			ctx := context.WithValue(t.Context(), "cliproxy.roundtripper", transport)
-			req := cliproxyexecutor.Request{Model: "gpt-image-1.5", Payload: []byte(`{"model":"gpt-image-1.5","prompt":"` + strings.Repeat("large prompt ", 400) + `"}`)}
+			req := cliproxyexecutor.Request{Model: "gpt-image-1.5", Payload: []byte(`{"model":"gpt-image-1.5","prompt":"` + strings.Repeat("large prompt ", 800) + `"}`)}
 			opts := codexOpenAIImageTestOptions(codexImagesGenerationsPath, stream)
 			executor := NewCodexExecutor(cfg)
 			if stream {
