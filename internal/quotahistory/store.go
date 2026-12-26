@@ -125,6 +125,7 @@ func (s *Store) scan(since, until int64, fn func(record)) (err error) {
 // digest summarizes which samples a full read of the range returns, from the keys alone. It is nil
 // when an account has more than limit samples, because a full read would thin those out.
 func (s *Store) digest(since, until int64, limit int, hidden func(authIndex string) bool) (digest *Digest, err error) {
+	defer catchDamage(&err)()
 	hash := fnv.New32a()
 	perAccount := make(map[string]int)
 	total, most := 0, 0
