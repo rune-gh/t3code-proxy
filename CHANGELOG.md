@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Requests to an OpenAI-compatible upstream on opencode.ai name their conversation in
+  `x-opencode-session`, which OpenCode Go requires. See [providers](docs/providers.md#opencode-go).
 - `websockets_http_clients: true` in a ChatGPT login file uploads only what is new in each turn for
   clients that speak HTTP, such as Claude Code and OpenCode. Off by default. See
   [providers](docs/providers.md#codex-over-websockets).

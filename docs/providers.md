@@ -322,6 +322,16 @@ plan come from Mistral's billing endpoints using the same API key. Each budget r
 first day of the month, UTC. These are usage-only windows, and each account has weight 1.
 See [quota history](quota-history.md) for the recorded fields.
 
+### OpenCode Go
+
+Configure [OpenCode Go](https://opencode.ai/docs/console/go/) under `api-keys.openai-compatibility` with base
+URL `https://opencode.ai/inference/go/openai/v1` and your Go key. OpenCode Go refuses chat requests that do not
+name their conversation, so the hub adds `x-opencode-session` to requests for opencode.ai. The value is a
+hash that stays the same through a conversation and does not reveal the client's own session ID. A `headers`
+entry of the upstream replaces it.
+
+OpenCode's free models answer only its own app, so they cannot go through the hub.
+
 ### Google AI Studio and Vertex
 
 Gemini API keys issued through Google AI Studio go in `api-keys.gemini`. Keys for direct native

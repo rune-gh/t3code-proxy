@@ -204,6 +204,7 @@ func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth 
 		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 	ensureOpenAICompatUserAgent(httpReq, opts.Headers)
+	helps.SetOpenCodeSession(httpReq, e.provider, opts.Headers, opts.Metadata, req.Metadata)
 	var attrs map[string]string
 	if auth != nil {
 		attrs = auth.Attributes
@@ -458,6 +459,7 @@ func (e *OpenAICompatExecutor) executeStreamWithCredentials(ctx context.Context,
 		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 	ensureOpenAICompatUserAgent(httpReq, opts.Headers)
+	helps.SetOpenCodeSession(httpReq, e.provider, opts.Headers, opts.Metadata, req.Metadata)
 	var attrs map[string]string
 	if auth != nil {
 		attrs = auth.Attributes
