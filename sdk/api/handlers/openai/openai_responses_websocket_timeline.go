@@ -80,11 +80,31 @@ func (l *websocketTimelineLog) BeginRequest() {
 	l.beginRequestLocked()
 }
 
+// Idle closes the log files of a connection that waits for its next turn. A later event starts a
+// new part, which merges into the same log.
+func (l *websocketTimelineLog) Idle(c *gin.Context) {
+	if l == nil || !l.enabled {
+		return
+	}
+	l.mu.Lock()
+	if l.currentPartHasLog {
+		l.closeCurrentPart()
+	}
+	l.mu.Unlock()
+	for _, key := range []string{requestlogging.APIRequestSourceContextKey, requestlogging.APIResponseSourceContextKey, requestlogging.APIWebsocketTimelineSourceContextKey} {
+		if value, exists := c.Get(key); exists {
+			if source, ok := value.(*requestlogging.FileBodySource); ok {
+				source.Release()
+			}
+		}
+	}
+}
+
 func (l *websocketTimelineLog) beginRequestLocked() {
 	l.closeCurrentPart()
 	part, errCreate := l.source.CreatePart("request")
 	if errCreate != nil {
-		log.WithError(errCreate).Warn("failed to create websocket request detail log")
+		l.source.ReportError(errCreate, "failed to create websocket request detail log")
 		return
 	}
 	l.currentPart = part
@@ -109,7 +129,7 @@ func (l *websocketTimelineLog) Append(eventType string, payload []byte, timestam
 			return
 		}
 		if errWrite := writeWebsocketTimelinePart(l.currentPart, data, l.currentPartHasLog); errWrite != nil {
-			log.WithError(errWrite).Warn("failed to write websocket request detail log")
+			l.source.ReportError(errWrite, "failed to write websocket request detail log")
 			return
 		}
 		l.currentPartHasLog = true

@@ -37,10 +37,14 @@ type FileStreamingLogWriter struct {
 	// requestBodyPath is a temporary file path holding the request body.
 	requestBodyPath string
 
+	// requestBodyFile is that file, still open. It is nil when too many files are open already.
+	requestBodyFile *os.File
+
 	// responseBodyPath is a temporary file path holding the streaming response body.
 	responseBodyPath string
 
-	// responseBodyFile is the temp file where chunks are appended by the async writer.
+	// responseBodyFile is the temp file where chunks are appended by the async writer. It stays
+	// open until the log is merged, and is nil after a failed write.
 	responseBodyFile *os.File
 
 	// chunkChan is a channel for receiving response chunks to spool.
@@ -211,6 +215,7 @@ func (w *FileStreamingLogWriter) SetFirstChunkTimestamp(timestamp time.Time) {
 // Returns:
 //   - error: An error if closing fails, nil otherwise
 func (w *FileStreamingLogWriter) Close() error {
+	defer w.closeTempFiles()
 	if w.chunkChan != nil {
 		close(w.chunkChan)
 	}
@@ -221,14 +226,15 @@ func (w *FileStreamingLogWriter) Close() error {
 		w.chunkChan = nil
 	}
 
+	if w.logFilename == "" {
+		w.cleanupTempFiles()
+	}
 	select {
 	case errWrite := <-w.errorChan:
 		return errWrite
 	default:
 	}
-
 	if w.logFilename == "" {
-		w.cleanupTempFiles()
 		return nil
 	}
 	if w.responseStatus >= http.StatusBadRequest && w.responseStatus != 499 && !strings.HasPrefix(w.logFilename, "error-") {
@@ -287,21 +293,22 @@ func (w *FileStreamingLogWriter) asyncWriter() {
 			w.responseBodyFile = nil
 		}
 	}
-
-	if w.responseBodyFile == nil {
-		return
-	}
-	if errClose := w.responseBodyFile.Close(); errClose != nil {
-		select {
-		case w.errorChan <- errClose:
-		default:
-		}
-	}
-	w.responseBodyFile = nil
 }
 
 func (w *FileStreamingLogWriter) writeFinalLog(logFile *os.File) error {
-	if errWrite := writeRequestInfoWithBody(logFile, w.url, w.method, w.requestHeaders, nil, w.requestBodyPath, w.timestamp, "http", inferUpstreamTransport(w.apiRequest, w.apiRequestSource, w.apiResponse, w.apiResponseSource, w.apiWebsocketTimeline, nil, nil), true); errWrite != nil {
+	requestBody := w.requestBodyFile
+	if requestBody == nil {
+		var errOpen error
+		if requestBody, errOpen = os.Open(w.requestBodyPath); errOpen != nil {
+			return errOpen
+		}
+		defer func() {
+			if errClose := requestBody.Close(); errClose != nil {
+				log.WithError(errClose).Warn("failed to close request body temp file")
+			}
+		}()
+	}
+	if errWrite := writeRequestInfoWithBody(logFile, w.url, w.method, w.requestHeaders, nil, requestBody, w.timestamp, "http", inferUpstreamTransport(w.apiRequest, w.apiRequestSource, w.apiResponse, w.apiResponseSource, w.apiWebsocketTimeline, nil, nil), true); errWrite != nil {
 		return errWrite
 	}
 	if errWrite := writeAPISection(logFile, "=== API WEBSOCKET TIMELINE ===\n", "=== API WEBSOCKET TIMELINE", w.apiWebsocketTimeline, time.Time{}); errWrite != nil {
@@ -317,20 +324,28 @@ func (w *FileStreamingLogWriter) writeFinalLog(logFile *os.File) error {
 		return errWrite
 	}
 
-	responseBodyFile, errOpen := os.Open(w.responseBodyPath)
-	if errOpen != nil {
-		return errOpen
+	return writeResponseSection(logFile, w.responseStatus, w.statusWritten, w.responseHeaders, wholeFile(w.responseBodyFile), nil, false)
+}
+
+// closeTempFiles closes the spool files without removing them.
+func (w *FileStreamingLogWriter) closeTempFiles() {
+	if w.requestBodyFile != nil {
+		if errClose := w.requestBodyFile.Close(); errClose != nil {
+			log.WithError(errClose).Warn("failed to close request body temp file")
+		}
+		w.requestBodyFile = nil
+		releaseKeptFile()
 	}
-	defer func() {
-		if errClose := responseBodyFile.Close(); errClose != nil {
+	if w.responseBodyFile != nil {
+		if errClose := w.responseBodyFile.Close(); errClose != nil {
 			log.WithError(errClose).Warn("failed to close response body temp file")
 		}
-	}()
-
-	return writeResponseSection(logFile, w.responseStatus, w.statusWritten, w.responseHeaders, responseBodyFile, nil, false)
+		w.responseBodyFile = nil
+	}
 }
 
 func (w *FileStreamingLogWriter) cleanupTempFiles() {
+	w.closeTempFiles()
 	if w.requestBodyPath != "" {
 		if errRemove := os.Remove(w.requestBodyPath); errRemove != nil {
 			log.WithError(errRemove).Warn("failed to remove request body temp file")

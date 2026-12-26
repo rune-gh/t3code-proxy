@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -81,7 +80,7 @@ func (l *FileRequestLogger) logRequestWithSources(url, method string, requestHea
 			method,
 			requestHeaders,
 			body,
-			"",
+			nil,
 			websocketTimeline,
 			websocketTimelineSource,
 			apiRequest,
@@ -115,13 +114,16 @@ func (l *FileRequestLogger) logRequestWithSources(url, method string, requestHea
 		filename = l.generateErrorFilename(url, requestID)
 	}
 
-	requestBodyPath, errTemp := l.writeRequestBodyTempFile(body)
+	requestBodyFile, errTemp := l.writeRequestBodyTempFile(body)
 	if errTemp != nil {
 		log.WithError(errTemp).Warn("failed to create request body temp file, falling back to direct write")
 	}
-	if requestBodyPath != "" {
+	if requestBodyFile != nil {
 		defer func() {
-			if errRemove := os.Remove(requestBodyPath); errRemove != nil {
+			if errClose := requestBodyFile.Close(); errClose != nil {
+				log.WithError(errClose).Warn("failed to close request body temp file")
+			}
+			if errRemove := os.Remove(requestBodyFile.Name()); errRemove != nil {
 				log.WithError(errRemove).Warn("failed to remove request body temp file")
 			}
 		}()
@@ -144,7 +146,7 @@ func (l *FileRequestLogger) logRequestWithSources(url, method string, requestHea
 		method,
 		requestHeaders,
 		body,
-		requestBodyPath,
+		requestBodyFile,
 		websocketTimeline,
 		websocketTimelineSource,
 		apiRequest,
@@ -220,17 +222,25 @@ func (l *FileRequestLogger) LogStreamingRequest(url, method string, headers map[
 		requestHeaders[key] = headerValues
 	}
 
-	requestBodyPath, errTemp := l.writeRequestBodyTempFile(body)
+	requestBodyFile, errTemp := l.writeRequestBodyTempFile(body)
 	if errTemp != nil {
 		return nil, fmt.Errorf("failed to create request body temp file: %w", errTemp)
 	}
+	requestBodyPath := requestBodyFile.Name()
 
-	responseBodyFile, errCreate := os.CreateTemp(l.logsDir, "response-body-*.tmp")
+	responseBodyFile, errCreate := createSpoolFile(l.logsDir, "response-body")
 	if errCreate != nil {
+		_ = requestBodyFile.Close()
 		_ = os.Remove(requestBodyPath)
 		return nil, fmt.Errorf("failed to create response body temp file: %w", errCreate)
 	}
 	responseBodyPath := responseBodyFile.Name()
+	if !keepFileOpen() {
+		if errClose := requestBodyFile.Close(); errClose != nil {
+			log.WithError(errClose).Warn("failed to close request body temp file")
+		}
+		requestBodyFile = nil
+	}
 
 	// Create streaming writer
 	writer := &FileStreamingLogWriter{
@@ -241,6 +251,7 @@ func (l *FileRequestLogger) LogStreamingRequest(url, method string, headers map[
 		timestamp:        time.Now(),
 		requestHeaders:   requestHeaders,
 		requestBodyPath:  requestBodyPath,
+		requestBodyFile:  requestBodyFile,
 		responseBodyPath: responseBodyPath,
 		responseBodyFile: responseBodyFile,
 		chunkChan:        make(chan []byte, 100), // Buffered channel for async writes
@@ -442,21 +453,16 @@ func (l *FileRequestLogger) cleanupOldErrorLogs() error {
 	return nil
 }
 
-func (l *FileRequestLogger) writeRequestBodyTempFile(body []byte) (string, error) {
-	tmpFile, errCreate := os.CreateTemp(l.logsDir, "request-body-*.tmp")
+// writeRequestBodyTempFile spools the body. The caller closes and removes the file.
+func (l *FileRequestLogger) writeRequestBodyTempFile(body []byte) (*os.File, error) {
+	tmpFile, errCreate := createSpoolFile(l.logsDir, "request-body")
 	if errCreate != nil {
-		return "", errCreate
+		return nil, errCreate
 	}
-	tmpPath := tmpFile.Name()
-
-	if _, errCopy := io.Copy(tmpFile, bytes.NewReader(body)); errCopy != nil {
+	if _, errWrite := tmpFile.Write(body); errWrite != nil {
 		_ = tmpFile.Close()
-		_ = os.Remove(tmpPath)
-		return "", errCopy
+		_ = os.Remove(tmpFile.Name())
+		return nil, errWrite
 	}
-	if errClose := tmpFile.Close(); errClose != nil {
-		_ = os.Remove(tmpPath)
-		return "", errClose
-	}
-	return tmpPath, nil
+	return tmpFile, nil
 }
