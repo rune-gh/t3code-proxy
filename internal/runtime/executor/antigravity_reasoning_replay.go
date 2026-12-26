@@ -785,6 +785,9 @@ type antigravityReplayBatch struct {
 	functionResponsePartsByID map[string][]antigravityReplayPartKey
 	applied                   bool
 	identityChanged           bool
+	// renamedIDs holds both IDs of every call restored by restoresNumberedID. The
+	// immutable index does not know about them, so an item naming one ends the batch.
+	renamedIDs map[string]bool
 }
 
 func newAntigravityReplayBatch(index *antigravityReplayRequestIndex) *antigravityReplayBatch {
@@ -885,7 +888,7 @@ func (b *antigravityReplayBatch) applyThoughtSignature(itemResult ojson.Result) 
 	// Legacy positional items rely on the context fingerprint. Restoring a
 	// stable function-call ID changes that fingerprint, while the immutable
 	// batch index still describes the original payload.
-	if b.identityChanged && strings.TrimSpace(itemResult.Get("targetHash").String()) == "" {
+	if (b.identityChanged || b.renamedIDs != nil) && strings.TrimSpace(itemResult.Get("targetHash").String()) == "" {
 		return false
 	}
 	contentIndex, partIndex, ok := b.index.thoughtSignaturePartIndex(itemResult)
@@ -912,8 +915,29 @@ func (b *antigravityReplayBatch) applyThoughtSignature(itemResult ojson.Result) 
 	return true
 }
 
+// restoresNumberedID reports whether this call, which the client knows by an ID such as
+// "Bash-1", can join the batch. The Gemini-to-Claude translator hands out such IDs, so a
+// Claude history needs a restore for every past call. The caller has located the call by
+// context, name and arguments, as sequential replay does. Anything unusual is left to it.
+func (b *antigravityReplayBatch) restoresNumberedID(location antigravityReplayIndexedPart, currentID, nativeID, name string, toolSchemas map[string]any) bool {
+	if _, declared := toolSchemas[name]; !declared || b.identityChanged ||
+		currentID == "" || nativeID == "" || currentID == nativeID || b.index.contextHashed(location.contentIndex) {
+		return false
+	}
+	for _, response := range b.functionResponsePartsByID[currentID] {
+		if b.index.contextHashed(response.contentIndex) {
+			return false
+		}
+	}
+	return true
+}
+
 func (b *antigravityReplayBatch) applyFunctionCallSignature(itemResult ojson.Result, toolSchemas map[string]any) bool {
-	location, found := b.index.functionCallPartLocationForReplayWithSchemas(itemResult, toolSchemas)
+	if b.renamedIDs[strings.TrimSpace(itemResult.Get("call_id").String())] {
+		return false
+	}
+	location, located := b.index.functionCallPartLocationForReplayWithSchemas(itemResult, toolSchemas)
+	found := located
 	if !found {
 		location, found = b.index.functionCallProvenanceLocation(itemResult, toolSchemas)
 		if !found {
@@ -939,7 +963,11 @@ func (b *antigravityReplayBatch) applyFunctionCallSignature(itemResult ojson.Res
 	)
 	stableID := util.GeminiClaudeToolUseID(nativeID, name, itemResult.Get("args").Raw)
 	restoreStableID := currentID != nativeID && currentID == stableID
-	if !sameNativeCall && !restoreStableID {
+	restoreNumberedID := located && !restoreStableID && b.restoresNumberedID(location, currentID, nativeID, name, toolSchemas)
+	if b.renamedIDs != nil && !restoreNumberedID {
+		return false
+	}
+	if !sameNativeCall && !restoreStableID && !restoreNumberedID {
 		return false
 	}
 	// The immutable lookup keeps the first location for an ID. If a malformed
@@ -958,7 +986,8 @@ func (b *antigravityReplayBatch) applyFunctionCallSignature(itemResult ojson.Res
 	if b.identityChanged && currentID == nativeID {
 		return false
 	}
-	if restoreStableID && !b.functionResponsesCanRestoreID(currentID, name) {
+	restoreID := restoreStableID || restoreNumberedID
+	if restoreID && !b.functionResponsesCanRestoreID(currentID, name) {
 		return true
 	}
 	partDoc := ojson.NewDoc([]byte(part.Raw))
@@ -996,7 +1025,7 @@ func (b *antigravityReplayBatch) applyFunctionCallSignature(itemResult ojson.Res
 			pending[otherKey] = otherDoc.Bytes()
 		}
 	}
-	if restoreStableID {
+	if restoreID {
 		if !b.stageFunctionResponseIDRestores(pending, currentID, nativeID, name) {
 			return false
 		}
@@ -1005,13 +1034,21 @@ func (b *antigravityReplayBatch) applyFunctionCallSignature(itemResult ojson.Res
 	for pendingKey, pendingPart := range pending {
 		itemChanged = b.setPart(pendingKey, pendingPart) || itemChanged
 	}
-	if restoreStableID {
+	if restoreID {
 		keys := b.functionResponsePartsByID[currentID]
 		if len(keys) > 0 {
 			delete(b.functionResponsePartsByID, currentID)
 			b.functionResponsePartsByID[nativeID] = append(b.functionResponsePartsByID[nativeID], keys...)
 		}
-		b.identityChanged = true
+		if restoreNumberedID {
+			if b.renamedIDs == nil {
+				b.renamedIDs = make(map[string]bool)
+				b.index.stageParts(b.replacements)
+			}
+			b.renamedIDs[currentID], b.renamedIDs[nativeID] = true, true
+		} else {
+			b.identityChanged = true
+		}
 	}
 	b.applied = itemChanged || b.applied
 	return true
@@ -1890,8 +1927,28 @@ func (i *antigravityReplayRequestIndex) contextFingerprint(beforeContentIndex in
 func (i *antigravityReplayRequestIndex) openAIChatContextFingerprint(contentIndex int) string {
 	if i.openAIChatContextFingerprints == nil {
 		i.openAIChatContextFingerprints = newAntigravityReplayContextFingerprints(i.payload, i.contents, i.validContents, false)
+		i.openAIChatContextFingerprints.staged = i.contextFingerprints.staged
 	}
 	return antigravityOpenAIReplayContextPrefix + i.openAIChatContextFingerprints.at(contentIndex)
+}
+
+// stageParts makes fingerprints computed from now on cover the history as the batch will
+// send it. The caller must not stage a change to a content that contextHashed reports.
+func (i *antigravityReplayRequestIndex) stageParts(parts map[antigravityReplayPartKey][]byte) {
+	i.contextFingerprints.staged = parts
+	if i.openAIChatContextFingerprints != nil {
+		i.openAIChatContextFingerprints.staged = parts
+	}
+}
+
+// contextHashed reports whether a fingerprint already covers this content.
+func (i *antigravityReplayRequestIndex) contextHashed(contentIndex int) bool {
+	for _, fingerprints := range []*antigravityReplayContextFingerprints{i.contextFingerprints, i.openAIChatContextFingerprints} {
+		if fingerprints != nil && len(fingerprints.sums)-1 > contentIndex {
+			return true
+		}
+	}
+	return false
 }
 
 func (i *antigravityReplayRequestIndex) contextMatches(itemResult ojson.Result, contentIndex int) bool {
@@ -1933,6 +1990,8 @@ type antigravityReplayContextFingerprints struct {
 	hasher     hash.Hash
 	sums       []string
 	wroteBytes bool
+	// staged holds parts that a batch rewrote but has not spliced in yet.
+	staged map[antigravityReplayPartKey][]byte
 }
 
 func newAntigravityReplayContextFingerprints(
@@ -2004,8 +2063,12 @@ func (f *antigravityReplayContextFingerprints) at(beforeContentIndex int) string
 		content := f.contents[contentIndex]
 		f.writeString(strings.ToLower(strings.TrimSpace(content.content.Get("role").String())))
 		f.writeByte(0)
-		for _, part := range content.parts {
-			partDoc := ojson.NewDoc([]byte(part.Raw))
+		for partIndex, part := range content.parts {
+			partRaw := []byte(part.Raw)
+			if staged, ok := f.staged[antigravityReplayPartKey{contentIndex: contentIndex, partIndex: partIndex}]; ok {
+				partRaw = bytes.Clone(staged)
+			}
+			partDoc := ojson.NewDoc(partRaw)
 			for _, signaturePath := range []string{"thoughtSignature", "thought_signature", "extra_content.google.thought_signature"} {
 				_ = partDoc.Delete(signaturePath)
 			}
