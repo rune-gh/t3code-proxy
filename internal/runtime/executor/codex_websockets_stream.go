@@ -331,7 +331,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 	}
 
 	if link := sess.linkFor(conn); downstreamTurn && link != nil && !link.data.Load() && ojson.GetBytesNoCopy(wsReqBody, "generate").Raw == "false" {
-		go link.expectData(closer)
+		go link.expectData(closer, codexWebsocketPrewarmTimeout)
 	}
 
 	if input := cliproxyexecutor.WebsocketInputFromContext(ctx); input != nil && e.cfg != nil && (e.cfg.Codex.ResponseSteering || e.cfg.CodexResponseSteering) {

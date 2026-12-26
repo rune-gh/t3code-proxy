@@ -133,8 +133,8 @@ func (l *codexWebsocketLink) alive(ctx context.Context) bool {
 
 // expectData closes a connection on which pings are answered but messages are not, as behind a proxy
 // that answers pings itself. The prewarm then runs again over HTTP.
-func (l *codexWebsocketLink) expectData(closer *websocketConnectionCloser) {
-	timer := time.NewTimer(codexWebsocketPrewarmTimeout)
+func (l *codexWebsocketLink) expectData(closer *websocketConnectionCloser, timeout time.Duration) {
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case <-l.done:
