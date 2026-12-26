@@ -206,8 +206,6 @@ const digestOf = (samples: readonly QuotaHistorySample[]): string => {
   return `${samples.length}:${hash >>> 0}`;
 };
 
-const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-
 /**
  * `held` brought up to `[since, until]` by reading only from its newest sample on. The hub sends a
  * digest of the whole range along; null when the result does not match it, whatever the reason.
@@ -224,13 +222,9 @@ const extend = async (
   const added = normalizeQuotaHistory(payload);
   const samples = [...held.samples.filter(({ t }) => t >= since && t < from), ...added.samples];
   const window = isRecord(payload) && isRecord(payload.window) ? payload.window : null;
-  if (!window || digestOf(samples) !== `${window.samples}:${window.hash}`) return null;
-  const { accounts, intervalSeconds } = added;
-  const unchanged =
-    samples.length === held.samples.length &&
-    sameJson(held.samples.slice(-added.samples.length), added.samples) &&
-    sameJson([held.accounts, held.intervalSeconds], [accounts, intervalSeconds]);
-  return unchanged ? held : { ...added, samples };
+  return window && digestOf(samples) === `${window.samples}:${window.hash}`
+    ? { ...added, samples }
+    : null;
 };
 
 /** Resolves `enabled: false` when the hub does not expose the endpoint (404). */
@@ -244,19 +238,14 @@ export const quotaHistoryApi = {
     return splitMistralBudgets(await readAll(Math.floor(since), Math.ceil(until)));
   },
 
-  /**
-   * A `get` for a page that polls: after the first read it downloads only new samples. It
-   * resolves to the same object while nothing changed, so React has nothing to render.
-   */
+  /** A `get` for a page that polls: after the first read it downloads only new samples. */
   createReader(): (since: number, until: number) => Promise<QuotaHistory> {
     let held: QuotaHistory | null = null;
-    let shown: QuotaHistory | null = null;
     return async (since, until) => {
       const range = [Math.floor(since), Math.ceil(until)] as const;
       const next = (held && (await extend(held, ...range))) || (await readAll(...range));
-      if (next !== held || !shown) shown = splitMistralBudgets(next);
       held = next;
-      return shown;
+      return splitMistralBudgets(next);
     };
   },
 

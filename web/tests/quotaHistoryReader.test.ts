@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { apiClient } from '../src/services/api/client';
-import { quotaHistoryApi, type QuotaHistory } from '../src/services/api/quotaHistory';
+import { quotaHistoryApi } from '../src/services/api/quotaHistory';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -146,25 +146,21 @@ beforeEach(() => {
 });
 afterEach(() => get.mockRestore());
 
-/** `now` only says when the hub answered, and an unchanged history keeps its object. */
-const content = (history: QuotaHistory) => ({ ...history, now: 0 });
-
 /** Polls and compares with a full read. Returns the history and how far back each request went. */
 const poll = async (span = WEEK, until = now) => {
   asked = [];
   const history = await read(now - span, until);
   const requests = [...asked];
-  expect(content(history)).toEqual(content(await quotaHistoryApi.get(now - span, until)));
+  expect(history).toEqual(await quotaHistoryApi.get(now - span, until));
   return { history, requests };
 };
 
 describe('polling the quota history', () => {
-  test('nothing new keeps the same object and asks only from the newest sample on', async () => {
+  test('nothing new asks only from the newest sample on', async () => {
     const first = await poll();
     expect(first.requests).toEqual([WEEK]);
     now += MINUTE;
     const second = await poll();
-    expect(second.history).toBe(first.history);
     expect(second.requests).toEqual([now - hub.samples.at(-1)!.t]);
   });
 
@@ -238,7 +234,7 @@ describe('polling the quota history', () => {
   test('a longer window is read in full, a shorter one is cut', async () => {
     const { history } = await poll();
     expect((await poll(8 * DAY)).requests.at(-1)).toBe(8 * DAY);
-    expect(content((await poll()).history)).toEqual(content(history));
+    expect((await poll()).history).toEqual(history);
     now += MINUTE;
     expect((await poll(DAY)).requests).toHaveLength(1);
     await poll();
@@ -257,12 +253,9 @@ describe('polling the quota history', () => {
       () => (hub.intervalSeconds = 300),
     ];
     for (const change of changes) {
-      const { history } = await poll();
       change();
       now += MINUTE;
-      const { history: changed, requests } = await poll();
-      expect(requests).toHaveLength(1);
-      expect(changed).not.toBe(history);
+      expect((await poll()).requests).toHaveLength(1);
     }
   });
 
