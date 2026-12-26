@@ -582,16 +582,16 @@ func TestApplyAntigravityReasoningReplayItemsSegmentsLateStructuralFallback(t *t
 	payload := syntheticAntigravityReplayBenchmarkPayloadWithoutSignatures(1<<10, turns)
 	lastCallPath := fmt.Sprintf("request.contents.%d.parts.0.functionCall.id", 1+(turns-1)*2)
 	var errSet error
-	payload, errSet = ojson.SetBytes(payload, lastCallPath, "lookup-legacy-client-id")
+	payload, errSet = ojson.DeleteBytes(payload, lastCallPath)
 	if errSet != nil {
-		t.Fatalf("set legacy call ID: %v", errSet)
+		t.Fatalf("remove call ID: %v", errSet)
 	}
 	toolSchemas := map[string]any{"lookup": map[string]any{"type": "object"}}
 
 	if _, _, handled := applyAntigravityReplayItemsBatch(
 		newAntigravityReplayRequestIndex(payload), payload, items, toolSchemas,
 	); handled {
-		t.Fatal("all-or-nothing batch unexpectedly handled a legacy identity restore")
+		t.Fatal("all-or-nothing batch unexpectedly handled a call without an ID")
 	}
 	got, gotChanged := applyAntigravityReasoningReplayItems(payload, items, toolSchemas)
 	want, wantChanged := legacyApplyAntigravityReasoningReplayItems(payload, items, toolSchemas)
