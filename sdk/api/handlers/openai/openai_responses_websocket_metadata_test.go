@@ -26,7 +26,7 @@ func (*websocketMetadataExecutor) ExecuteStream(context.Context, *coreauth.Auth,
 	chunks := make(chan coreexecutor.StreamChunk, 5)
 	for _, payload := range []string{
 		`data: {"type":"response.created","response":{"id":"resp-1"}}`,
-		`data: {"type":"codex.response.metadata","headers":{"x-turn-state":"turn-1"}}`,
+		`data: {"type":"codex.response.metadata","headers":{"x-turn-state":"turn-1","X-Models-Etag":"provider-list","x-models-etag":"provider-list"}}`,
 		`data: {"type":"response.metadata","metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{}}}}`,
 		`data: {"type":"response.subscription_usage","subscription":{"tier":"private"}}`,
 		`data: {"type":"response.completed","response":{"id":"resp-1","output":[]}}`,
@@ -100,6 +100,10 @@ func TestResponsesWebsocketFiltersModerationMetadataForStandardClients(t *testin
 				}
 				eventType := ojson.GetBytesNoCopy(payload, "type").String()
 				gotTypes = append(gotTypes, eventType)
+				if want := `{"type":"codex.response.metadata","headers":{"x-turn-state":"turn-1"}}`; eventType == "codex.response.metadata" && string(payload) != want {
+					// With the provider's list version, Codex downloads the hub's list in every model call.
+					t.Errorf("metadata = %s, want %s", payload, want)
+				}
 				if eventType == "error" {
 					t.Fatalf("unexpected error event: %s", payload)
 				}

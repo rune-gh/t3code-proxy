@@ -237,6 +237,9 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 					(eventType == "response.metadata" && !isCodexResponsesClientRequest(c)) {
 					continue
 				}
+				if eventType == "codex.response.metadata" {
+					payloads[i] = dropModelsETag(payloads[i])
+				}
 				if eventType == "response.created" {
 					responseStarted = true
 					markDownstreamCommitted()
@@ -885,4 +888,23 @@ func writeResponsesWebsocketError(writer *responsesWebsocketWriter, wsTimelineLo
 		return nil, errBuild
 	}
 	return payload, writeResponsesWebsocketPayload(writer, wsTimelineLog, payload, time.Now())
+}
+
+// dropModelsETag removes the version of the provider's model list from a metadata event. Codex
+// compares it with the list it loaded, which is the hub's own, so it would never match: Codex would
+// download the hub's list again in every model call, and wait for it.
+func dropModelsETag(payload []byte) []byte {
+	var names []string
+	ojson.GetBytesNoCopy(payload, "headers").ForEach(func(key, _ ojson.Result) bool {
+		if name := strings.Clone(key.String()); strings.EqualFold(name, handlers.ModelsETagHeader) {
+			names = append(names, name)
+		}
+		return true
+	})
+	for _, name := range names {
+		if updated, errDelete := util.DeleteJSONBytesIfExists(payload, "headers."+name); errDelete == nil {
+			payload = updated
+		}
+	}
+	return payload
 }
