@@ -63,6 +63,7 @@ type codexWebsocketSession struct {
 	turnContext               context.Context // attempt context of the current downstream turn
 	conn                      *websocket.Conn
 	link                      *codexWebsocketLink // of the newest connection
+	delta                     codexDeltaState     // only for conversations of HTTP clients
 	connCloser                *websocketConnectionCloser
 	wsURL                     string
 	authID                    string

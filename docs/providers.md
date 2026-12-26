@@ -255,6 +255,30 @@ the account changes it.
 The default covers ChatGPT logins on the default endpoint. API keys, custom base URLs, Sign in with ChatGPT
 (`use_siwc`), Home and xAI accounts use a WebSocket only with `websockets: true`.
 
+#### Clients that speak HTTP
+
+Claude Code, OpenCode and Codex over HTTP send the hub their whole conversation in every request, and the hub
+sends all of it on. A ChatGPT login can opt in to upload only what is new for them too. Add this to its login
+file:
+
+```json
+"websockets_http_clients": true
+```
+
+The hub then opens a WebSocket for a conversation from its second request on. It compares every request with
+what OpenAI already has. If the request is that plus new items, only the new items are uploaded. If anything
+else changed, such as an edited or compacted history, tools or settings, everything is uploaded again.
+Conversations with images use HTTP. So does every request for which no WebSocket works.
+
+- One difference to HTTP: when the connection is lost after a turn was sent, the client gets a 502 and has to
+  try again. The hub does not repeat the turn, because it may have run. Claude Code, OpenCode and Codex try
+  again by themselves.
+- At most 16 conversations per login and 64 in total have a WebSocket. It closes after five quiet minutes.
+- The request log shows the whole request, not the smaller message.
+- `websockets: false` turns this off as well.
+
+This is off by default. It has not been compared with HTTP on real accounts for quota use and answers.
+
 ## API-key providers and custom upstreams
 
 The v8 config has two key areas. `access.api-keys` authenticates your clients. The top-level

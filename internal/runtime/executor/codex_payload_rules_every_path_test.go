@@ -29,6 +29,7 @@ func TestCodexPayloadRulesRunOnceAndLastOnEveryPath(t *testing.T) {
 		websocket bool
 		stream    bool
 		httpOnly  bool
+		delta     bool
 		alt       string
 	}{
 		{name: "http"},
@@ -37,12 +38,13 @@ func TestCodexPayloadRulesRunOnceAndLastOnEveryPath(t *testing.T) {
 		{name: "websocket", websocket: true},
 		{name: "websocket stream", websocket: true, stream: true},
 		{name: "downstream websocket over HTTP", stream: true, httpOnly: true},
+		{name: "http stream as a delta", stream: true, delta: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			bodies := make(chan []byte, 4)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if tc.websocket {
+				if tc.websocket || tc.delta && websocket.IsWebSocketUpgrade(r) {
 					upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 					conn, errUpgrade := upgrader.Upgrade(w, r, nil)
 					if errUpgrade != nil {
@@ -50,6 +52,10 @@ func TestCodexPayloadRulesRunOnceAndLastOnEveryPath(t *testing.T) {
 					}
 					defer func() { _ = conn.Close() }()
 					_, body, errRead := conn.ReadMessage()
+					if tc.delta && errRead == nil { // the warmup comes first
+						_ = conn.WriteMessage(websocket.TextMessage, []byte(completed))
+						_, body, errRead = conn.ReadMessage()
+					}
 					if errRead != nil {
 						return
 					}
@@ -89,6 +95,15 @@ func TestCodexPayloadRulesRunOnceAndLastOnEveryPath(t *testing.T) {
 				Attributes: map[string]string{"base_url": server.URL},
 				Metadata:   map[string]any{"type": "codex", "access_token": "oauth-token", "account_id": "acct", "websockets": tc.httpOnly},
 			}
+			if tc.delta {
+				previous := codexDefaultBaseURL
+				codexDefaultBaseURL = server.URL
+				t.Cleanup(func() { codexDefaultBaseURL = previous })
+				auto := NewCodexAutoExecutor(cfg)
+				auto.wsExec.store = &codexWebsocketSessionStore{sessions: make(map[string]*codexWebsocketSession)}
+				t.Cleanup(func() { auto.CloseExecutionSession(cliproxyauth.CloseAllExecutionSessionsID) })
+				exec, auth.Attributes, auth.Metadata = auto, nil, map[string]any{"type": "codex", "access_token": "oauth-token", "websockets_http_clients": true}
+			}
 			payload := `{"model":"gpt-5.6-sol","prompt_cache_key":"client-key","input":"Hi"}`
 			if tc.alt != "" {
 				payload = `{"model":"gpt-5.6-sol","prompt_cache_key":"client-key","input":[{"type":"message","role":"user","content":"history"},{"type":"compaction_trigger"}]}`
@@ -96,6 +111,15 @@ func TestCodexPayloadRulesRunOnceAndLastOnEveryPath(t *testing.T) {
 			req := cliproxyexecutor.Request{Model: "gpt-5.6-sol", Payload: []byte(payload)}
 			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse, Stream: tc.stream, Alt: tc.alt}
 
+			if tc.delta { // a conversation's first request uses HTTP
+				result, errStream := exec.ExecuteStream(ctx, auth, req, opts)
+				if errStream != nil {
+					t.Fatalf("ExecuteStream: %v", errStream)
+				}
+				for range result.Chunks {
+				}
+				<-bodies
+			}
 			before := helps.PayloadConfigEvaluationCount()
 			if tc.stream {
 				result, errStream := exec.ExecuteStream(ctx, auth, req, opts)

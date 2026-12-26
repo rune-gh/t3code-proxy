@@ -895,12 +895,27 @@ func authWebsocketsSetting(auth *Auth) (enabled, explicit bool) {
 // UsesUpstreamWebsocketByDefault reports whether auth is a ChatGPT login on the default endpoint
 // without a websockets setting of its own.
 func UsesUpstreamWebsocketByDefault(auth *Auth) bool {
+	_, explicit := authWebsocketsSetting(auth)
+	return !explicit && isDefaultChatGPTLogin(auth)
+}
+
+// UsesWebsocketForHTTPClients reports whether a login opted in to upload only what is new for clients
+// that speak HTTP. websockets: false still means HTTP for everything.
+func UsesWebsocketForHTTPClients(auth *Auth) bool {
+	if !isDefaultChatGPTLogin(auth) {
+		return false
+	}
+	wanted, _ := parseBoolAny(auth.Metadata["websockets_http_clients"])
+	enabled, explicit := authWebsocketsSetting(auth)
+	return wanted && (enabled || !explicit)
+}
+
+func isDefaultChatGPTLogin(auth *Auth) bool {
 	if auth == nil || !strings.EqualFold(strings.TrimSpace(auth.Provider), "codex") || auth.AuthKind() == AuthKindAPIKey ||
 		strings.TrimSpace(auth.Attributes["api_key"]) != "" || strings.TrimSpace(auth.Attributes["base_url"]) != "" || IsCodexUseSIWC(auth) {
 		return false
 	}
-	_, explicit := authWebsocketsSetting(auth)
-	return !explicit
+	return true
 }
 
 // UsesUpstreamWebsocket reports whether a downstream websocket turn on auth goes to an upstream
