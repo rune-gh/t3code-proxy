@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"sync/atomic"
+	"time"
 )
 
 // UpstreamWebsocketReplayRequiredError indicates that an incremental request
@@ -40,7 +41,10 @@ type UpstreamWebsocketTurnError struct {
 	FullContextRequired bool
 	// NotSent marks an operation that was never written upstream.
 	NotSent bool
-	EventID string
+	// Unavailable marks a create for which no upstream websocket could be opened. It is not
+	// a result of the account: the handler runs the same turn over HTTP.
+	Unavailable bool
+	EventID     string
 	// Idle marks a loss with no running turn: only Abandoned is reported, if anything.
 	Idle bool
 	// Abandoned lists the other operations that lose their outcome with this turn.
@@ -70,6 +74,28 @@ func (*UpstreamWebsocketTurnError) IsRequestScoped() bool { return true }
 func IsUpstreamWebsocketTurnError(err error) bool {
 	var turnErr *UpstreamWebsocketTurnError
 	return errors.As(err, &turnErr)
+}
+
+// UpstreamHTTPPeriod is how long HTTP replaces upstream websockets after a failed handshake. The
+// official Codex client uses the same cooldown for its own fallback.
+const UpstreamHTTPPeriod = 5 * time.Minute
+
+// UpstreamWebsocketUnavailable reports whether err asks for the same turn over HTTP.
+func UpstreamWebsocketUnavailable(err error) bool {
+	var turnErr *UpstreamWebsocketTurnError
+	return errors.As(err, &turnErr) && turnErr.Unavailable
+}
+
+type upstreamHTTPOnlyContextKey struct{}
+
+// WithUpstreamHTTPOnly makes a downstream websocket turn use an HTTP upstream.
+func WithUpstreamHTTPOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, upstreamHTTPOnlyContextKey{}, true)
+}
+
+// UpstreamHTTPOnly reports whether the turn must not use an upstream websocket.
+func UpstreamHTTPOnly(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(upstreamHTTPOnlyContextKey{}) != nil
 }
 
 type websocketInputLossState struct {

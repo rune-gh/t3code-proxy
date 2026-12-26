@@ -166,6 +166,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A Codex login with `websockets: true` no longer hangs or fails with its WebSocket. A turn that
+  arrives on a connection that died more than 1.5 seconds ago is moved to a new one within about
+  three seconds; it hung for up to five minutes. The hub sends pings for 30 seconds after each
+  answer and before a later turn to know this. When no connection can be opened, turns run over
+  HTTP for five minutes; before, every turn failed. Home mode only changes with response steering.
 - Logins no longer stay locked out for five minutes when the hub starts before the
   network. A login whose access token has expired is tried again after 5 seconds, then at growing
   intervals up to the old five minutes, as long as its refresh token cannot have left the hub.

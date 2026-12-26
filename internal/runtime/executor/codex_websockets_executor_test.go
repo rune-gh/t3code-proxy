@@ -432,9 +432,8 @@ func TestCodexWebsocketsExecuteStreamUpgradeRequiredReturnsWithoutLockingSession
 			if errExecute == nil {
 				t.Fatal("upgrade-required error = nil")
 			}
-			statusErr, ok := errExecute.(interface{ StatusCode() int })
-			if !ok || statusErr.StatusCode() != http.StatusUpgradeRequired {
-				t.Fatalf("upgrade-required error = %T %v, want status 426", errExecute, errExecute)
+			if !cliproxyexecutor.UpstreamWebsocketUnavailable(errExecute) {
+				t.Fatalf("upgrade-required error = %T %v, want a request to run over HTTP", errExecute, errExecute)
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatal("timed out waiting for upgrade-required error; execution session may still be locked")
@@ -444,8 +443,8 @@ func TestCodexWebsocketsExecuteStreamUpgradeRequiredReturnsWithoutLockingSession
 	execute(`{"model":"gpt-5.4","generate":false,"input":[]}`)
 	execute(`{"model":"gpt-5.4","previous_response_id":"resp-1","input":[{"type":"message","id":"msg-2"}]}`)
 
-	if got := len(upgradeAttempts); got != 2 {
-		t.Fatalf("websocket upgrade attempts = %d, want 2", got)
+	if got := len(upgradeAttempts); got != 1 {
+		t.Fatalf("websocket upgrade attempts = %d, want 1: the account stays on HTTP for a while", got)
 	}
 }
 
