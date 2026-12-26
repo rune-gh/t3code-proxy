@@ -655,6 +655,7 @@ func TestRefreshAuthStatePreservesUnreadableFile(t *testing.T) {
 				w.refreshAuthState(false)
 			default:
 				w.handleEvent(fsnotify.Event{Name: path, Op: fsnotify.Remove})
+				endRemovalGrace(w)
 			}
 			if w.currentAuths["account.json"] != nil {
 				t.Fatal("expected removed file to unregister credential")
@@ -791,6 +792,7 @@ func TestFullScanPreservesAuthsInUnreadableDir(t *testing.T) {
 				w.refreshAuthState(false)
 			default:
 				w.handleEvent(fsnotify.Event{Name: path, Op: fsnotify.Remove})
+				endRemovalGrace(w)
 			}
 			if w.currentAuths["account.json"] != nil {
 				t.Fatal("expected removed file to unregister credential")

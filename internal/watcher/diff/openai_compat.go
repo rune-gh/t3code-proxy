@@ -86,8 +86,8 @@ func describeOpenAICompatibilityUpdate(oldEntry, newEntry config.OpenAICompatibi
 	if oldEntry.DiscoverModels != newEntry.DiscoverModels {
 		details = append(details, fmt.Sprintf("discover-models %t -> %t", oldEntry.DiscoverModels, newEntry.DiscoverModels))
 	}
-	if oldEntry.SupportPromptCacheKey != newEntry.SupportPromptCacheKey {
-		details = append(details, fmt.Sprintf("support-prompt-cache-key %t -> %t", oldEntry.SupportPromptCacheKey, newEntry.SupportPromptCacheKey))
+	if !optionalBoolEqual(oldEntry.SupportPromptCacheKey, newEntry.SupportPromptCacheKey) {
+		details = append(details, fmt.Sprintf("support-prompt-cache-key %s -> %s", formatOptionalBool(oldEntry.SupportPromptCacheKey), formatOptionalBool(newEntry.SupportPromptCacheKey)))
 	}
 	if !optionalBoolEqual(oldEntry.DisableCooling, newEntry.DisableCooling) {
 		details = append(details, fmt.Sprintf("disable-cooling %s -> %s", formatOptionalBool(oldEntry.DisableCooling), formatOptionalBool(newEntry.DisableCooling)))

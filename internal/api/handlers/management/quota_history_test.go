@@ -173,6 +173,32 @@ func jsonNumber(v int64) string {
 	return string(b)
 }
 
+// A restore looks each account up right before it publishes a reading, so the
+// lookup must follow the credential and not remember an earlier one.
+func TestQuotaHistoryAuthIsLive(t *testing.T) {
+	if auth := (&Handler{}).quotaHistoryAuth("a"); auth != nil {
+		t.Fatalf("auth without a manager = %+v", auth)
+	}
+	manager := coreauth.NewManager(nil, nil, nil)
+	h := NewHandler(&config.Config{}, "", manager)
+	register := func(label string) {
+		t.Helper()
+		if _, errRegister := manager.Register(context.Background(), &coreauth.Auth{ID: "a", Provider: "codex", Label: label}); errRegister != nil {
+			t.Fatal(errRegister)
+		}
+	}
+	for _, label := range []string{"first", "second"} {
+		register(label)
+		if auth := h.quotaHistoryAuth("a"); auth == nil || auth.Label != label {
+			t.Fatalf("auth = %+v, want %s", auth, label)
+		}
+		manager.Remove(context.Background(), "a")
+		if auth := h.quotaHistoryAuth("a"); auth != nil {
+			t.Fatalf("removed auth = %+v", auth)
+		}
+	}
+}
+
 func TestQuotaHistoryDoInjectsToken(t *testing.T) {
 	var gotAuth, gotUA string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

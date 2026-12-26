@@ -2595,7 +2595,7 @@ func TestXAIExecutorComposerSessionIsolation(t *testing.T) {
 				t.Fatalf("prepareResponsesRequest() error = %v", err)
 			}
 
-			gotSession := prepared.sessionID
+			gotSession := prepared.conversationHeader()
 			gotPromptCacheKey := ojson.GetBytes(prepared.body, "prompt_cache_key").String()
 			httpReq, errRequest := http.NewRequest(http.MethodPost, "https://example.test/responses", bytes.NewReader(prepared.body))
 			if errRequest != nil {
@@ -5664,7 +5664,7 @@ func TestXAIExecutorComposerReusesClaudeCodeSession(t *testing.T) {
 	if errRequest != nil {
 		t.Fatalf("NewRequest() error = %v", errRequest)
 	}
-	applyXAIHeaders(httpReq, auth, "xai-token", true, first.sessionID)
+	applyXAIHeaders(httpReq, auth, "xai-token", true, first.conversationHeader())
 	if got := httpReq.Header.Get("x-grok-conv-id"); got != firstKey {
 		t.Fatalf("x-grok-conv-id = %q, want %q", got, firstKey)
 	}

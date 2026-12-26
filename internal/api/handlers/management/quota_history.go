@@ -38,6 +38,7 @@ func (h *Handler) quotaHistoryRecorder() *quotahistory.Recorder {
 	h.quotaHistory.once.Do(func() {
 		h.quotaHistory.rec = quotahistory.NewRecorder(quotahistory.Deps{
 			ListAuths:       h.quotaHistoryAuths,
+			GetAuth:         h.quotaHistoryAuth,
 			Do:              h.quotaHistoryDo,
 			DoRequest:       h.quotaHistoryRequest,
 			PluginProviders: h.quotaHistoryPluginProviders,
@@ -84,6 +85,17 @@ func (h *Handler) quotaHistoryAuths() []*coreauth.Auth {
 		return nil
 	}
 	return manager.List()
+}
+
+func (h *Handler) quotaHistoryAuth(id string) *coreauth.Auth {
+	h.mu.Lock()
+	manager := h.authManager
+	h.mu.Unlock()
+	if manager == nil {
+		return nil
+	}
+	auth, _ := manager.GetByID(id)
+	return auth
 }
 
 // quotaHistoryRecover clears a quota cooldown that a usage poll showed has

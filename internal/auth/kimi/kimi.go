@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	baseauth "github.com/rune-oai/t3code-proxy/internal/auth"
 	"github.com/rune-oai/t3code-proxy/internal/buildinfo"
 	"github.com/rune-oai/t3code-proxy/internal/config"
 	"github.com/rune-oai/t3code-proxy/internal/util"
@@ -614,7 +615,7 @@ func (c *DeviceFlowClient) refreshTokenSingleFlight(ctx context.Context, refresh
 		req.Header.Set(k, v)
 	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := baseauth.DoRefresh(c.httpClient, req)
 	if err != nil {
 		return nil, fmt.Errorf("kimi: refresh request failed: %w", err)
 	}

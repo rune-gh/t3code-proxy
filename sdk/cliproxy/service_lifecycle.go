@@ -270,7 +270,7 @@ func (s *Service) Shutdown(ctx context.Context) error {
 	var refreshErr error
 	if s.coreManager != nil {
 		s.shutdownRefreshWaiters.Add(1)
-		errStopRefresh := s.coreManager.StopAutoRefreshContext(ctx)
+		errStopRefresh := s.coreManager.ShutdownRefreshes(ctx)
 		if errStopRefresh != nil {
 			log.Errorf("failed to stop auth auto-refresh: %v", errStopRefresh)
 			refreshErr = errStopRefresh
