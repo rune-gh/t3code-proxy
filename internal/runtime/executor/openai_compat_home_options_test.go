@@ -26,7 +26,7 @@ func TestHomeV8PromptCacheKey(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Home.Enabled = home
 		if !home {
-			cfg.OpenAICompatibility = []config.OpenAICompatibility{{Name: "compat", SupportPromptCacheKey: true}}
+			cfg.OpenAICompatibility = []config.OpenAICompatibility{{Name: "compat", SupportPromptCacheKey: new(true)}}
 		}
 		e := NewOpenAICompatExecutor("compat", cfg)
 		out, err := e.applyPromptCacheKey(context.Background(), auth, translator.FromString("openai"), "review-model", cpaexecutor.Request{Payload: []byte(`{"model":"review-model","prompt_cache_key":"fixture-cache-key"}`)}, cpaexecutor.Options{}, []byte(`{"model":"review-model"}`))
@@ -94,7 +94,7 @@ func TestHomeV8PromptCacheOverrideAndFallback(t *testing.T) {
 		{name: "metadata only", home: true, metadata: map[string]any{"credential_options": map[string]any{"support-prompt-cache-key": true}}, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := &config.Config{OpenAICompatibility: []config.OpenAICompatibility{{Name: "compat", SupportPromptCacheKey: tc.global}}}
+			cfg := &config.Config{OpenAICompatibility: []config.OpenAICompatibility{{Name: "compat", SupportPromptCacheKey: &tc.global}}}
 			cfg.Home.Enabled = tc.home
 			if tc.attrs == nil {
 				tc.attrs = map[string]string{}

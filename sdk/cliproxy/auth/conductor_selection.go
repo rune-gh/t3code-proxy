@@ -1743,6 +1743,11 @@ func (m *Manager) closestCooldownWaitWithAttemptedForRequest(ctx context.Context
 		if !retryEligible {
 			continue
 		}
+		if requestSent(ctx) {
+			if full := fullTransientHold(auth, checkModel, now); full.After(next) {
+				next = full
+			}
+		}
 
 		wasAttempted := false
 		if len(attempted) > 0 {

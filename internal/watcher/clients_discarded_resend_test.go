@@ -157,6 +157,7 @@ func TestRereadDiscardedFileSnapshotPreservesKnownFileForRemoveEvent(t *testing.
 
 	// A subsequent fsnotify.Remove event must still recognize the path as a known auth file.
 	w.handleEvent(fsnotify.Event{Name: path, Op: fsnotify.Remove})
+	endRemovalGrace(w)
 	deleteUpdate, ok := takeQueuedAuthUpdate(w, "acct.json")
 	if !ok || deleteUpdate.Action != AuthUpdateActionDelete || deleteUpdate.ID != "acct.json" {
 		t.Fatalf("delete update = (%+v, %v), want delete for acct.json", deleteUpdate, ok)

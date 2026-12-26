@@ -647,26 +647,6 @@ func TestTriggerServerUpdateCancelsPendingTimerOnImmediate(t *testing.T) {
 	}
 }
 
-func TestShouldDebounceRemove(t *testing.T) {
-	w := &Watcher{}
-	path := filepath.Clean("test.json")
-
-	if w.shouldDebounceRemove(path, time.Now()) {
-		t.Fatal("first call should not debounce")
-	}
-	if !w.shouldDebounceRemove(path, time.Now()) {
-		t.Fatal("second call within window should debounce")
-	}
-
-	w.clientsMutex.Lock()
-	w.lastRemoveTimes = map[string]time.Time{path: time.Now().Add(-2 * authRemoveDebounceWindow)}
-	w.clientsMutex.Unlock()
-
-	if w.shouldDebounceRemove(path, time.Now()) {
-		t.Fatal("call after window should not debounce")
-	}
-}
-
 func TestAuthFileUnchangedUsesHash(t *testing.T) {
 	tmpDir := t.TempDir()
 	authFile := filepath.Join(tmpDir, "sample.json")
@@ -895,6 +875,7 @@ func TestHandleEventRemovesAuthFile(t *testing.T) {
 	w.lastAuthHashes[w.normalizeAuthPath(authFile)] = "hash"
 
 	w.handleEvent(fsnotify.Event{Name: authFile, Op: fsnotify.Remove})
+	endRemovalGrace(w)
 
 	if atomic.LoadInt32(&reloads) != 0 {
 		t.Fatalf("expected no reload callback for auth removal, got %d", reloads)
@@ -1099,36 +1080,6 @@ func TestHandleEventAuthWriteTriggersUpdate(t *testing.T) {
 	}
 }
 
-func TestHandleEventRemoveDebounceSkips(t *testing.T) {
-	tmpDir := t.TempDir()
-	authDir := filepath.Join(tmpDir, "auth")
-	if err := os.MkdirAll(authDir, 0o755); err != nil {
-		t.Fatalf("failed to create auth dir: %v", err)
-	}
-	configPath := filepath.Join(tmpDir, "config.yaml")
-	if err := os.WriteFile(configPath, []byte("auth_dir: "+authDir+"\n"), 0o644); err != nil {
-		t.Fatalf("failed to write config file: %v", err)
-	}
-	authFile := filepath.Join(authDir, "remove.json")
-
-	var reloads int32
-	w := &Watcher{
-		authDir:        authDir,
-		configPath:     configPath,
-		lastAuthHashes: make(map[string]string),
-		lastRemoveTimes: map[string]time.Time{
-			filepath.Clean(authFile): time.Now(),
-		},
-		reloadCallback: func(*config.Config) { atomic.AddInt32(&reloads, 1) },
-	}
-	w.SetConfig(&config.Config{AuthDir: authDir})
-
-	w.handleEvent(fsnotify.Event{Name: authFile, Op: fsnotify.Remove})
-	if atomic.LoadInt32(&reloads) != 0 {
-		t.Fatalf("expected remove to be debounced, got %d", reloads)
-	}
-}
-
 func TestHandleEventAtomicReplaceUnchangedSkips(t *testing.T) {
 	tmpDir := t.TempDir()
 	authDir := filepath.Join(tmpDir, "auth")
@@ -1157,6 +1108,7 @@ func TestHandleEventAtomicReplaceUnchangedSkips(t *testing.T) {
 	w.lastAuthHashes[w.normalizeAuthPath(authFile)] = hexString(sum[:])
 
 	w.handleEvent(fsnotify.Event{Name: authFile, Op: fsnotify.Rename})
+	endRemovalGrace(w)
 	if atomic.LoadInt32(&reloads) != 0 {
 		t.Fatalf("expected unchanged atomic replace to be skipped, got %d", reloads)
 	}
@@ -1191,6 +1143,7 @@ func TestHandleEventAtomicReplaceChangedTriggersUpdate(t *testing.T) {
 	w.lastAuthHashes[w.normalizeAuthPath(authFile)] = hexString(oldSum[:])
 
 	w.handleEvent(fsnotify.Event{Name: authFile, Op: fsnotify.Rename})
+	endRemovalGrace(w)
 	if atomic.LoadInt32(&reloads) != 0 {
 		t.Fatalf("expected changed atomic replace to avoid global reload, got %d", reloads)
 	}
@@ -1218,6 +1171,7 @@ func TestHandleEventRemoveUnknownFileIgnored(t *testing.T) {
 	w.SetConfig(&config.Config{AuthDir: authDir})
 
 	w.handleEvent(fsnotify.Event{Name: authFile, Op: fsnotify.Remove})
+	endRemovalGrace(w)
 	if atomic.LoadInt32(&reloads) != 0 {
 		t.Fatalf("expected unknown remove to be ignored, got %d", reloads)
 	}
@@ -1258,19 +1212,13 @@ func TestHandleEventAtomicReplaceDelayedStatPreservesClient(t *testing.T) {
 		normalized: {"token.json": mockAuth},
 	}
 
-	// Delay writing the new file until 60ms (after the initial 50ms check, within retry window)
-	errChan := make(chan error, 1)
-	go func() {
-		time.Sleep(60 * time.Millisecond)
-		errChan <- os.WriteFile(authFile, newContent, 0o644)
-	}()
-
 	w.handleEvent(fsnotify.Event{Name: authFile, Op: fsnotify.Rename})
-	if errWrite := <-errChan; errWrite != nil {
-		t.Fatalf("async WriteFile failed: %v", errWrite)
+	if errWrite := os.WriteFile(authFile, newContent, 0o644); errWrite != nil {
+		t.Fatal(errWrite)
 	}
+	endRemovalGrace(w)
 
-	// If the retry loop settles and detects the replaced file, it should NOT have been removed.
+	// The file is back at the end of its grace period, so it must NOT have been removed.
 	w.clientsMutex.RLock()
 	_, stillKnown := w.lastAuthHashes[normalized]
 	_, stillInCurrent := w.currentAuths["token.json"]
@@ -1311,6 +1259,7 @@ func TestHandleEventRemoveKnownFileDeletes(t *testing.T) {
 	w.lastAuthHashes[w.normalizeAuthPath(authFile)] = "hash"
 
 	w.handleEvent(fsnotify.Event{Name: authFile, Op: fsnotify.Remove})
+	endRemovalGrace(w)
 	if atomic.LoadInt32(&reloads) != 0 {
 		t.Fatalf("expected known remove to avoid global reload, got %d", reloads)
 	}
@@ -1319,30 +1268,13 @@ func TestHandleEventRemoveKnownFileDeletes(t *testing.T) {
 	}
 }
 
-func TestNormalizeAuthPathAndDebounceCleanup(t *testing.T) {
+func TestNormalizeAuthPath(t *testing.T) {
 	w := &Watcher{}
 	if got := w.normalizeAuthPath("   "); got != "" {
 		t.Fatalf("expected empty normalize result, got %q", got)
 	}
 	if got := w.normalizeAuthPath("  a/../b  "); got != filepath.Clean("a/../b") {
 		t.Fatalf("unexpected normalize result: %q", got)
-	}
-
-	w.clientsMutex.Lock()
-	w.lastRemoveTimes = make(map[string]time.Time, 140)
-	old := time.Now().Add(-3 * authRemoveDebounceWindow)
-	for i := 0; i < 129; i++ {
-		w.lastRemoveTimes[fmt.Sprintf("old-%d", i)] = old
-	}
-	w.clientsMutex.Unlock()
-
-	w.shouldDebounceRemove("new-path", time.Now())
-
-	w.clientsMutex.Lock()
-	gotLen := len(w.lastRemoveTimes)
-	w.clientsMutex.Unlock()
-	if gotLen >= 129 {
-		t.Fatalf("expected debounce cleanup to shrink map, got %d", gotLen)
 	}
 }
 

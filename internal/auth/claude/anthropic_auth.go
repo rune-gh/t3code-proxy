@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	baseauth "github.com/rune-oai/t3code-proxy/internal/auth"
 	"github.com/rune-oai/t3code-proxy/internal/config"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/sync/singleflight"
@@ -552,7 +553,7 @@ func (o *ClaudeAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken
 	}
 	applyClaudeOAuthAxiosHeaders(req)
 
-	resp, err := o.httpClient.Do(req)
+	resp, err := baseauth.DoRefresh(o.httpClient, req)
 	if err != nil {
 		return nil, fmt.Errorf("token refresh request failed: %w", err)
 	}
