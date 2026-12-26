@@ -98,6 +98,9 @@ func TestStoreReportsDamagedPages(t *testing.T) {
 	if errScan := store.scan(0, samples, func(record) {}); errScan == nil {
 		t.Fatal("scan reported no damage")
 	}
+	if _, errDigest := store.digest(0, samples, samples, func(string) bool { return false }); errDigest == nil {
+		t.Fatal("digest reported no damage")
+	}
 	if _, errLatest := store.latest(map[string]int64{"never": 1}, samples); errLatest == nil {
 		t.Fatal("latest reported no damage")
 	}

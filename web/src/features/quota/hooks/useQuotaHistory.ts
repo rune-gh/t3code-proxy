@@ -32,6 +32,7 @@ export function useQuotaHistory(spanStart: number, active: boolean) {
     error: '',
   });
   const requestRef = useRef(0);
+  const [read] = useState(() => quotaHistoryApi.createReader());
 
   const refetch = useCallback(async () => {
     if (!active) return;
@@ -41,7 +42,7 @@ export function useQuotaHistory(spanStart: number, active: boolean) {
       requestId === requestRef.current && revision === apiClient.getConnectionRevision();
     const now = Date.now();
     try {
-      const history = await quotaHistoryApi.get(Math.min(spanStart, now - LOOKBACK_MS), now);
+      const history = await read(Math.min(spanStart, now - LOOKBACK_MS), now);
       if (!isCurrent()) return;
       setState({
         history,
@@ -56,7 +57,7 @@ export function useQuotaHistory(spanStart: number, active: boolean) {
         error: error instanceof Error ? error.message : String(error),
       }));
     }
-  }, [active, spanStart]);
+  }, [active, read, spanStart]);
 
   // Initial load, and again whenever the span moves.
   useEffect(() => {
