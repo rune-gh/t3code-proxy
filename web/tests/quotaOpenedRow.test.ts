@@ -18,7 +18,12 @@ import {
   resetGrantOperations,
 } from '../src/features/quota/providers/claude/resetGrantOperations';
 import { quotaReadKey, useQuotaStore } from '../src/stores/useQuotaStore';
-import type { AntigravityQuotaState, ClaudeExtraUsage, ClaudeQuotaState } from '../src/types';
+import type {
+  AntigravityQuotaState,
+  ClaudeExtraUsage,
+  ClaudeQuotaState,
+  CodexQuotaState,
+} from '../src/types';
 
 const classMap = Object.fromEntries(QUOTA_CLASS_KEYS.map((key) => [key, key]));
 mock.module(
@@ -145,6 +150,28 @@ describe('using a banked reset', () => {
     expect(markup).not.toContain('Reset limits');
     expect(markup.match(/<button[^>]*tableHasIt[^>]*>.*?<\/button>/g)).toHaveLength(1);
     expect(markup).toMatch(/<button[^>]*tableHasIt[^>]*>.*?Use reset.*?<\/button>/);
+  });
+
+  test('Codex has the same single button, in the table or in its place', () => {
+    const quota = { status: 'success', windows: [], rateLimitResetCreditsAvailableCount: 1 };
+    const render = (recorded?: object) =>
+      renderToStaticMarkup(
+        createElement(AccountDetail, {
+          entry: { type: 'codex', file: { name: 'codex-a.json', type: 'codex', auth_index: 'c' } },
+          quota: quota as unknown as CodexQuotaState,
+          canRefresh: true,
+          resetting: false,
+          onRefresh: () => undefined,
+          onReset: () => undefined,
+          recorded: recorded as never,
+        })
+      );
+    const row = { plan: 'Plus', windows: [], lastReadAt: NOW, error: '', now: NOW, locale: 'en' };
+    expect(render(row)).toMatch(/<button[^>]*tableHasIt[^>]*>.*?Use reset.*?<\/button>/);
+    // An account outside a pool table has no other button.
+    expect(render()).toContain('Use reset');
+    expect(render()).not.toContain('tableHasIt');
+    expect(render(row)).not.toContain('Reset quota');
   });
 
   test('a claim is offered again only while its answer is missing and its window lasts', () => {

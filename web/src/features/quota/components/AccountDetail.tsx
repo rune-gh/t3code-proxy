@@ -110,6 +110,8 @@ export function AccountDetail(props: AccountDetailProps) {
     !canRefresh || loading || resetting
   );
 
+  // The table offers it too, unless it scrolls sideways or has no such account.
+  const tableHasReset = recorded ? detailStyles.tableHasIt : undefined;
   const showReset =
     status === 'success' &&
     Boolean(adapter.resetQuota) &&
@@ -237,8 +239,7 @@ export function AccountDetail(props: AccountDetailProps) {
           <Button
             variant="secondary"
             size="sm"
-            // The table offers it too, unless it scrolls sideways or has no such account.
-            className={recorded ? detailStyles.tableHasIt : undefined}
+            className={tableHasReset}
             disabled={claudeReset.blocked || nothingBanked}
             title={nothingBanked ? t('claude_reset.no_grants') : undefined}
             onClick={claudeReset.openDialog}
@@ -258,13 +259,14 @@ export function AccountDetail(props: AccountDetailProps) {
           <Button
             variant="secondary"
             size="sm"
+            className={tableHasReset}
             onClick={onReset}
             disabled={!canRefresh || loading || resetting}
             loading={resetting}
           >
             <span className={detailStyles.buttonInner}>
               <IconTimer size={14} aria-hidden="true" />
-              {t('codex_quota.reset_button')}
+              {t('quota_accounts.use_reset')}
             </span>
           </Button>
         )}
