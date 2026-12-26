@@ -156,7 +156,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   around it. Limits the table already shows are not repeated: opening a row adds each one's reset
   time under its meter. Banked resets show before the first live read, a refresh or a failed read
   moves nothing, and extra usage that is off takes one word. "Use reset" is the one way to spend a
-  Claude reset; it turns into "Retry" when the answer was lost. On a phone the details fit the
+  Claude or Codex reset; for Claude it turns into "Retry" when the answer was lost. On a phone the details fit the
   screen while the table scrolls.
 - Requests of ChatGPT logins to the Codex backend are now zstd-compressed by default, as the
   official Codex client does. Long chats upload about 3.5 times fewer bytes. Requests under 8 KB
