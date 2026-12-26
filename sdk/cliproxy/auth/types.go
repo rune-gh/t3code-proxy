@@ -427,6 +427,10 @@ type ModelState struct {
 	// CooldownStateRecord.CredentialQuotaPropagated across restarts,
 	// including for shadow-less reporting models.
 	credentialQuotaPropagated bool `toml:"credential_quota_propagated,omitempty"`
+	// transientHoldStep and transientHoldUntil belong to the default hold after transient
+	// errors: its step, and when it would end at full length. Runtime only.
+	transientHoldStep  int
+	transientHoldUntil time.Time
 }
 
 func recentRequestBucketID(now time.Time) int64 {
