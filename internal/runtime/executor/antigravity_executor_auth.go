@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	baseauth "github.com/rune-oai/t3code-proxy/internal/auth"
 	"github.com/rune-oai/t3code-proxy/internal/config"
 	"github.com/rune-oai/t3code-proxy/internal/runtime/executor/helps"
 	sdkAuth "github.com/rune-oai/t3code-proxy/sdk/auth"
@@ -172,7 +173,7 @@ func (e *AntigravityExecutor) refreshTokenSingleFlight(ctx context.Context, auth
 
 	httpClient, cleanup := newAntigravityOAuthHTTPClient(ctx, e.cfg, auth, 0)
 	defer cleanup()
-	httpResp, errDo := helps.WithAntigravityHTTPClientTrace(httpClient, auth, "oauth_refresh").Do(httpReq)
+	httpResp, errDo := baseauth.DoRefresh(helps.WithAntigravityHTTPClientTrace(httpClient, auth, "oauth_refresh"), httpReq)
 	if errDo != nil {
 		return nil, errDo
 	}

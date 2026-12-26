@@ -66,6 +66,7 @@ func (m *Manager) StartAutoRefresh(parent context.Context, interval time.Duratio
 	m.mu.Lock()
 	m.refreshCancel = cancelCtx
 	m.refreshLoop = loop
+	m.refreshStop = new(baseauth.RefreshStop)
 	m.mu.Unlock()
 
 	loop.rebuild(time.Now())
@@ -123,6 +124,28 @@ func (m *Manager) StopAutoRefreshContext(ctx context.Context) error {
 		return nil
 	case <-ctx.Done():
 		return fmt.Errorf("stop auth auto-refresh: %w", ctx.Err())
+	}
+}
+
+// ShutdownRefreshes is StopAutoRefreshContext for a process about to exit. It also ends every
+// refresh that is still waiting for a connection, starts no new one, not even for a client
+// request, and waits for client refreshes that got a connection. StartAutoRefresh undoes it.
+func (m *Manager) ShutdownRefreshes(ctx context.Context) error {
+	m.mu.RLock()
+	stop := m.refreshStop
+	m.mu.RUnlock()
+	if stop == nil {
+		return m.StopAutoRefreshContext(ctx)
+	}
+	saved := stop.Stop()
+	if errStop := m.StopAutoRefreshContext(ctx); errStop != nil {
+		return errStop
+	}
+	select {
+	case <-saved:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("save refreshed credentials: %w", ctx.Err())
 	}
 }
 
@@ -1528,7 +1551,11 @@ func (m *Manager) refreshAuthForRequestAtEpoch(ctx context.Context, id, failedAc
 	}
 
 	base := auth.Clone()
-	updated, err := exec.Refresh(ctx, base.Clone())
+	m.mu.RLock()
+	trackedCtx, finishRefresh := m.refreshStop.Track(ctx)
+	m.mu.RUnlock()
+	defer finishRefresh()
+	updated, err := exec.Refresh(trackedCtx, base.Clone())
 	now := time.Now()
 	isRefreshDeferred := errors.Is(err, baseauth.ErrRefreshDeferred) || errors.Is(err, codex.ErrSIWCRefreshDeferred)
 	refreshCanceled := (errors.Is(err, context.Canceled) || isRefreshDeferred) && !codex.IsRefreshOutcomeUnknown(err)
@@ -1853,10 +1880,12 @@ func (m *Manager) refreshAuthForRequestAtEpoch(ctx context.Context, id, failedAc
 	}
 	// A successful refresh may have rotated upstream tokens after cancellation.
 	// Commit its result with context values intact; keep epoch checks and save ordering.
-	commitCtx := context.WithoutCancel(ctx)
-	if onPersistDone != nil {
-		commitCtx = withAutoRefreshPersistDone(commitCtx, onPersistDone)
-	}
+	commitCtx := withAutoRefreshPersistDone(context.WithoutCancel(ctx), func() {
+		finishRefresh() // before hooks run: one of them may shut the hub down
+		if onPersistDone != nil {
+			onPersistDone()
+		}
+	})
 	saved, errUpdate := m.UpdateRefreshedAuth(commitCtx, base, updated)
 	if errUpdate != nil {
 		// Warn, not debug: a restart after a lost persist fails with invalid_grant.
