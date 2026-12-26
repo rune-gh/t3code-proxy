@@ -95,3 +95,29 @@ func TestShutdownDuringClaimReleasesItForTheNextStart(t *testing.T) {
 		})
 	}
 }
+
+func TestFailedRefreshKnowsWhetherItsTokenLeft(t *testing.T) {
+	for name, refresh := range map[string]func(context.Context, *CodexAuth, string) error{
+		"codex": func(ctx context.Context, auth *CodexAuth, token string) error {
+			_, err := auth.RefreshTokensWithRetry(ctx, token, 1)
+			return err
+		},
+		"siwc": func(ctx context.Context, auth *CodexAuth, token string) error {
+			_, err := auth.RefreshSIWCTokensWithRetry(ctx, token, "test-client", "", 1)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resetCodexRefreshGroupForTest()
+			t.Cleanup(resetCodexRefreshGroupForTest)
+			refreshtest.RunFailures(t, func(ctx context.Context, client *http.Client, token string) (string, error) {
+				journal := &memoryRefreshJournal{}
+				err := refresh(ctx, &CodexAuth{httpClient: client, refreshJournal: journal}, token)
+				if held := len(journal.receipts) != 0; held == baseauth.RefreshNeverSent(ctx) {
+					t.Errorf("claim held = %v, but never sent = %v", held, !held)
+				}
+				return "", err
+			})
+		})
+	}
+}

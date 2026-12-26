@@ -42,6 +42,18 @@ const (
 	transientErrorCooldown    = time.Minute
 )
 
+// unsentRefreshBackoff is the wait after a login whose access token is expired or rejected
+// failed to refresh because it got no connection, for example because the hub started before
+// the network. Its refresh token did not leave, so trying again is safe, and the login is
+// useless until then. Waiting as long as the failures have lasted ends the lockout soon after
+// a short outage, and a long one costs hardly more than refreshFailureBackoff alone.
+func unsentRefreshBackoff(auth *Auth, now time.Time) time.Duration {
+	if auth.unsentRefreshSince.IsZero() || auth.LastRefreshedAt.After(auth.unsentRefreshSince) {
+		auth.unsentRefreshSince = now
+	}
+	return min(max(now.Sub(auth.unsentRefreshSince), refreshCheckInterval), refreshFailureBackoff)
+}
+
 // StartAutoRefresh launches a background loop that evaluates auth freshness
 // every few seconds and triggers refresh operations when required.
 // Only one loop is kept alive; starting a new one cancels the previous run.
@@ -1772,7 +1784,11 @@ func (m *Manager) refreshAuthForRequestAtEpoch(ctx context.Context, id, failedAc
 					shouldReschedule = true
 				} else {
 					current.RefreshFailures = 0
-					current.NextRefreshAfter = now.Add(refreshFailureBackoff)
+					backoff := refreshFailureBackoff
+					if baseauth.RefreshNeverSent(trackedCtx) {
+						backoff = unsentRefreshBackoff(current, now)
+					}
+					current.NextRefreshAfter = now.Add(backoff)
 					current.StatusMessage = "token expired"
 					shouldReschedule = true
 				}
