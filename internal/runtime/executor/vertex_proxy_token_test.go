@@ -44,9 +44,9 @@ func TestVertexAccessTokenUsesCredentialProxyNotRequestProxy(t *testing.T) {
 		3*time.Second,
 	)
 	defer cancel()
-	_, _ = vertexAccessToken(
+	exec := NewGeminiVertexExecutor(&config.Config{SDKConfig: sdkconfig.SDKConfig{ProxyURL: globalProxy.URL}})
+	_, _ = exec.vertexAccessToken(
 		ctx,
-		&config.Config{SDKConfig: sdkconfig.SDKConfig{ProxyURL: globalProxy.URL}},
 		&cliproxyauth.Auth{ProxyURL: authProxy.URL},
 		testVertexServiceAccountJSON(t, "https://oauth2.googleapis.com/token"),
 	)
