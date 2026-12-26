@@ -319,7 +319,8 @@ routing:
 
     # Cooldown duration in seconds for transient upstream errors (408/500/502/503/504/520-526).
     # 0 (default) starts with 2 seconds and grows to 60 seconds while the errors repeat. A positive
-    # value is a fixed cooldown; -1 disables transient error cooldowns.
+    # value is a fixed cooldown; -1 disables transient error cooldowns. Not for 402, 403 and 404: see
+    # docs/routing.md.
     transient-error-cooldown-seconds: 0
 
 # Shared request/response behavior.

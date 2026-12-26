@@ -8,8 +8,8 @@ import (
 
 // candidatesRejectedModel reports whether every enabled candidate is blocked for
 // the model because its upstream answered 404 for it (for Claude:
-// not_found_error "model: <id>"). MarkResult suspends such a model for 12 hours,
-// so callers should get a 404 rather than a retryable 503 "no auth available".
+// not_found_error "model: <id>"). MarkResult suspends such a model, for 12 hours if
+// the answer names it, so callers should get a 404 rather than a retryable 503 "no auth available".
 func candidatesRejectedModel(auths []*Auth, modelFor func(*Auth) string) bool {
 	found := false
 	for _, candidate := range auths {

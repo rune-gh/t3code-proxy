@@ -245,6 +245,21 @@ after the first error, then 13, 45 and 60 seconds while the errors repeat. A req
 already sent is not repeated on a resting account sooner than after 60 seconds.
 `cooldown.transient-error-cooldown-seconds` sets a fixed rest instead, and `-1` turns it off.
 
+An HTTP 402, 403 or 404 response rests the account for the model in the same quick steps when it
+does not say why, because that is often a short outage or a blocked network:
+
+| Response | Rest after each refusal in a row |
+| --- | --- |
+| 404 that does not mention a model | 2, 13, 45 and 60 seconds, then 5 minutes each time |
+| 402 or 403 that only repeats its status, such as "Forbidden" | 2, 13 and 45 seconds, then 30 minutes each time |
+| 404 that mentions a model | 12 hours |
+| 402 or 403 with any other text, such as a spent balance or a disabled account | 30 minutes |
+
+A successful answer starts the steps over. A `Retry-After` that the hub reads for that provider
+replaces them. `transient-error-cooldown-seconds` does not affect these responses;
+`disable-cooling` turns their rest off too. The hub logs `account on hold` once per rest, with the
+provider, model, status and time of the next try. **Clear cooldown** in the panel ends a rest early.
+
 A pool with one account has nowhere to go when that account hits a limit. Add a second account
 for each provider you rely on.
 
