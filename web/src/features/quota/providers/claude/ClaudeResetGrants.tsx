@@ -21,6 +21,15 @@ import { canChooseResetGrant } from './resetGrantChoice';
 import { readResetGrantsForCard, scheduleResetGrantRead } from './resetGrantReads';
 
 /** Card-owned reads; the session-scoped journal owns spending and ambiguous retries. */
+const claimKey = (file: AuthFileItem) =>
+  JSON.stringify([file.name, normalizeAuthIndex(file.auth_index ?? file.authIndex)]);
+
+/** The account's last claim got no answer, and the same claim can still be sent again. */
+export const hasUnansweredClaim = (file: AuthFileItem, now: number): boolean => {
+  const claim = resetGrantOperations.inspect(claimKey(file));
+  return claim !== undefined && !claim.code && now - claim.createdAt < RETRY_WINDOW_MS;
+};
+
 export function useClaudeResetGrants(
   file: AuthFileItem,
   enabled: boolean,
@@ -38,7 +47,7 @@ export function useClaudeResetGrants(
   const showNotification = useNotificationStore((state) => state.showNotification);
   const now = useNow();
   const authIndex = normalizeAuthIndex(file.auth_index ?? file.authIndex);
-  const key = JSON.stringify([file.name, authIndex]);
+  const key = claimKey(file);
   const [status, setStatus] = useState<AnthropicResetGrantStatus | null>(opened ?? null);
   // What to show while the grants are read again; never what decides a claim.
   const [listed, setListed] = useState<{ key: string; grants: AnthropicResetGrant[] } | null>(null);

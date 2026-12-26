@@ -52,8 +52,9 @@ $line: 28px;
   width: 76px;
 }
 
+// Fits "resets Wed 12:55 PM".
 .colWindow {
-  width: 122px;
+  width: 140px;
 }
 
 .colReset {
@@ -62,7 +63,7 @@ $line: 28px;
 
 // Fits the count over its expiry date plus the "Use reset" button.
 .colCredits {
-  width: 232px;
+  width: 214px;
 }
 
 .accountCell {
@@ -195,7 +196,7 @@ $line: 28px;
 // Count over the soonest expiry.
 .creditInfo {
   // Holds the longest expiry, so the buttons line up from row to row.
-  min-width: 112px;
+  min-width: 108px;
 
   span {
     display: block;

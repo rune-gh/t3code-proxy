@@ -3,7 +3,7 @@
  * limit, plain words for extra usage, and the last read kept while a new one runs or fails.
  */
 
-import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import i18n from '../src/i18n/index';
@@ -12,13 +12,26 @@ import { quotaBesideTable } from '../src/features/quota/liveWindows';
 import { windowColumns } from '../src/features/quota/poolWindowLabels';
 import { QUOTA_CLASS_KEYS, bindQuotaClasses, namesPlan } from '../src/features/quota/types';
 import { ClaudeExtraUsageLine } from '../src/features/quota/providers/claude/ClaudeExtraUsageLine';
+import { hasUnansweredClaim } from '../src/features/quota/providers/claude/ClaudeResetGrants';
+import {
+  RETRY_WINDOW_MS,
+  resetGrantOperations,
+} from '../src/features/quota/providers/claude/resetGrantOperations';
 import { quotaReadKey, useQuotaStore } from '../src/stores/useQuotaStore';
 import type { AntigravityQuotaState, ClaudeExtraUsage, ClaudeQuotaState } from '../src/types';
 
 const classMap = Object.fromEntries(QUOTA_CLASS_KEYS.map((key) => [key, key]));
 mock.module(
   new URL('../src/features/quota/components/AccountDetail.module.scss', import.meta.url).pathname,
-  () => ({ default: { ...classMap, inTable: 'inTable', error: 'error', note: 'note' } })
+  () => ({
+    default: {
+      ...classMap,
+      inTable: 'inTable',
+      error: 'error',
+      note: 'note',
+      tableHasIt: 'tableHasIt',
+    },
+  })
 );
 const { AccountDetail } = await import('../src/features/quota/components/AccountDetail');
 
@@ -126,6 +139,34 @@ describe('an opened row beside the table', () => {
   });
 });
 
+describe('using a banked reset', () => {
+  test('the opened row leaves it to the table, except where the table scrolls sideways', () => {
+    const markup = open(claude);
+    expect(markup).not.toContain('Reset limits');
+    expect(markup.match(/<button[^>]*tableHasIt[^>]*>.*?<\/button>/g)).toHaveLength(1);
+    expect(markup).toMatch(/<button[^>]*tableHasIt[^>]*>.*?Use reset.*?<\/button>/);
+  });
+
+  test('a claim is offered again only while its answer is missing and its window lasts', () => {
+    const claim = { grantId: 'g', createdAt: NOW } as ReturnType<
+      typeof resetGrantOperations.inspect
+    >;
+    const inspect = spyOn(resetGrantOperations, 'inspect');
+    try {
+      inspect.mockReturnValue(claim);
+      expect(hasUnansweredClaim(file, NOW)).toBe(true);
+      expect(inspect).toHaveBeenLastCalledWith(JSON.stringify([file.name, 'a']));
+      expect(hasUnansweredClaim(file, NOW + RETRY_WINDOW_MS)).toBe(false);
+      inspect.mockReturnValue({ ...claim!, code: 'reset' });
+      expect(hasUnansweredClaim(file, NOW)).toBe(false);
+      inspect.mockReturnValue(undefined);
+      expect(hasUnansweredClaim(file, NOW)).toBe(false);
+    } finally {
+      inspect.mockRestore();
+    }
+  });
+});
+
 describe('the last read', () => {
   test('stays through a refresh and a failure, and goes with the account', () => {
     const { setClaudeQuota, setKimiQuota } = useQuotaStore.getState();
@@ -145,7 +186,9 @@ describe('the last read', () => {
 
   test('a failure is told on the status line, beside the kept details', () => {
     const markup = open({ ...claude, status: 'error', stale: true, error: 'HTTP 502' });
-    expect(markup).toMatch(/<p class="error" role="alert"[^>]*>Showing the reading from .*HTTP 502/);
+    expect(markup).toMatch(
+      /<p class="error" role="alert"[^>]*>Showing the reading from .*HTTP 502/
+    );
     expect(markup).toContain('78%');
     expect(markup).not.toContain('Showing last successful check');
   });
@@ -172,8 +215,7 @@ describe('extra usage in plain words', () => {
 
   test('off with nothing spent says so without figures, and keeps the raw code reachable', () => {
     const markup = line({ disabledReason: 'some_new_code' });
-    expect(markup).toContain('Off.');
-    expect(markup).toContain('nothing more is charged');
+    expect(markup).toContain('data-state="off">Off</span><span class="sr-only">');
     expect(markup).not.toContain('$');
     expect(markup).toContain('title="Claude’s reason code: some_new_code"');
     expect(markup).toContain('<span class="sr-only"> Claude’s reason code: some_new_code</span>');
@@ -181,12 +223,13 @@ describe('extra usage in plain words', () => {
 
   test('off still shows money already spent', () => {
     expect(line({ usedCredits: 320, monthlyLimit: 2000 })).toContain('$3.20 of $20 spent');
+    expect(line({ spendLimitReached: true })).toContain('Off</span> · Spending limit reached');
   });
 
   test('on, at its limit, unknown and unread each say what they mean', () => {
-    expect(line({ isEnabled: true, usedCredits: 1240, monthlyLimit: 5000, utilization: 25 })).toContain(
-      '$12.40 of $50 spent · 25% used'
-    );
+    expect(
+      line({ isEnabled: true, usedCredits: 1240, monthlyLimit: 5000, utilization: 25 })
+    ).toContain('$12.40 of $50 spent · 25% used');
     expect(line({ isEnabled: true, spendLimitReached: true })).toContain('Spending limit reached.');
     expect(line({ isEnabled: null })).toContain('Claude did not say');
     expect(line(null)).toContain('Claude did not say');

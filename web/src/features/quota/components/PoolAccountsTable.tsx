@@ -73,6 +73,8 @@ export interface PoolAccountsTableProps {
   /** Auth index whose reset is being redeemed. */
   redeeming?: string | null;
   onUseReset?: (row: PoolAccountRow) => void;
+  /** Accounts whose last reset got no answer: they retry it instead of using another. */
+  unansweredResets?: ReadonlySet<string>;
   /** An account's full detail, shown in a row beneath it when its name is opened. */
   renderDetail?: (row: PoolAccountRow) => ReactNode;
 }
@@ -99,7 +101,7 @@ function Meter({
   reading: WindowReading | null;
   label: string;
   locale: string;
-  /** Shows the window's reset under the meter: how long from `now`, and the time if it fits. */
+  /** Shows the window's reset under the meter: how long from `now`, and the time if there is room. */
   reset?: { now: number; exact: boolean; stacked?: boolean };
 }) {
   const { t } = useTranslation();
@@ -143,12 +145,14 @@ function Meter({
     <>
       {meter}
       <span className={styles.cellReset} title={time}>
-        {reset.exact && !reset.stacked
-          ? t('quota_accounts.resets_exact', { time, duration })
-          : t('quota_accounts.resets_in', { duration })}
+        {reset.stacked
+          ? t('quota_accounts.resets_at', { time })
+          : reset.exact
+            ? t('quota_accounts.resets_exact', { time, duration })
+            : t('quota_accounts.resets_in', { duration })}
       </span>
       {/* A narrow column has no room for both on one line. */}
-      {reset.stacked && <span className={styles.cellReset}>{time}</span>}
+      {reset.stacked && <span className={styles.cellReset}>{duration}</span>}
     </>
   );
 }
@@ -165,6 +169,7 @@ export function PoolAccountsTable({
   banked,
   redeeming,
   onUseReset,
+  unansweredResets,
   renderDetail,
 }: PoolAccountsTableProps) {
   const { t } = useTranslation();
@@ -223,11 +228,9 @@ export function PoolAccountsTable({
   const resetFor = (key: string, reading: WindowReading | null | undefined, expanded: boolean) =>
     resetKeys.has(key)
       ? { now, exact: !grouped }
-      : expanded && !listsLimitsByGroup(provider)
-        ? { now, exact: true, stacked: true }
-        : reading?.remaining === 0
-          ? { now, exact: false }
-          : undefined;
+      : reading?.remaining === 0 || (expanded && !listsLimitsByGroup(provider))
+        ? { now, exact: !grouped, stacked: !grouped }
+        : undefined;
 
   const columnCount = 3 + (generic ? windowColumns.length : 2) + (showCredits ? 1 : 0);
 
@@ -257,38 +260,42 @@ export function PoolAccountsTable({
 
   const renderCredits = (row: PoolAccountRow) => {
     const entry = banked?.[row.authIndex];
-    if (!entry || (entry.status === 'loading' && entry.resets.length === 0)) {
-      return <span className={styles.muted}>{t('quota_accounts.credits_loading')}</span>;
-    }
-    if (entry.status === 'error') {
-      return (
-        <span className={styles.muted} title={entry.error}>
-          {t('quota_accounts.credits_unavailable')}
-        </span>
-      );
-    }
-    const resets = validResets(entry.resets, now);
+    const loading = !entry || (entry.status === 'loading' && entry.resets.length === 0);
+    const resets = validResets(entry?.resets, now);
     const count = countResets(resets);
     const expiresAt = resets[0]?.expiresAt ?? null;
+    // Retrying does not depend on the listing: the lost claim may have spent the last reset.
+    const retry = unansweredResets?.has(row.authIndex) ?? false;
     return (
       <span className={styles.credits}>
         <span className={styles.creditInfo}>
-          <span className={styles.creditCount}>{count}</span>
-          {expiresAt !== null && (
-            <span className={styles.muted}>
-              {t('quota_accounts.credit_expires', { date: formatMonthDay(expiresAt, locale) })}
+          {loading ? (
+            <span className={styles.muted}>{t('quota_accounts.credits_loading')}</span>
+          ) : entry.status === 'error' ? (
+            <span className={styles.muted} title={entry.error}>
+              {t('quota_accounts.credits_unavailable')}
             </span>
+          ) : (
+            <>
+              <span className={styles.creditCount}>{count}</span>
+              {expiresAt !== null && (
+                <span className={styles.muted}>
+                  {t('quota_accounts.credit_expires', { date: formatMonthDay(expiresAt, locale) })}
+                </span>
+              )}
+            </>
           )}
         </span>
-        {count > 0 && onUseReset && (
+        {(retry || count > 0) && onUseReset && (
           <Button
             variant="secondary"
             size="sm"
             disabled={row.disabled || (redeeming !== null && redeeming !== undefined)}
             loading={redeeming === row.authIndex}
+            title={retry ? t('claude_reset.unknown') : undefined}
             onClick={() => onUseReset(row)}
           >
-            {t('quota_accounts.use_reset')}
+            {t(retry ? 'quota_accounts.retry_reset' : 'quota_accounts.use_reset')}
           </Button>
         )}
       </span>

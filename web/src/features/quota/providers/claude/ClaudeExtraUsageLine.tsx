@@ -66,10 +66,10 @@ export function ClaudeExtraUsageLine({ extraUsage, classes }: ClaudeExtraUsageLi
       <div className={classes.quotaMessage} title={code}>
         <span className={classes.claudeExtraUsageStatus} data-state={state}>
           {t(`claude_quota.extra_${state}`)}
-        </span>{' '}
-        {t(`claude_quota.extra_${state}_means`)}
+        </span>
+        {state !== 'off' && ` ${t(`claude_quota.extra_${state}_means`)}`}
         {state === 'off' && extraUsage?.spendLimitReached && (
-          <> {t('claude_quota.extra_usage_spend_limit_reached')}.</>
+          <> · {t('claude_quota.extra_usage_spend_limit_reached')}</>
         )}
         {code && <span className="sr-only"> {code}</span>}
       </div>

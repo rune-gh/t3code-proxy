@@ -93,7 +93,9 @@ import {
   type PoolAccountInput,
   type PoolAccountRow,
 } from './accountRows';
+import type { AnthropicResetGrantStatus } from '@/services/api/claudeResetGrants';
 import { ClaudeUseReset } from './providers/claude/ClaudeUseReset';
+import { hasUnansweredClaim } from './providers/claude/ClaudeResetGrants';
 import { redeemConsumedCredit } from './providers/codex/resetCredits';
 import { startOfDay } from './quotaTimelineModel';
 import {
@@ -146,6 +148,17 @@ const isHistoryOnlyProvider = (value: string): boolean =>
 const poolOrder = (provider: string): number => {
   const index = (FILTER_ORDER as readonly string[]).indexOf(provider);
   return index < 0 ? FILTER_ORDER.length : index;
+};
+
+/** Enough to retry a claim, which repeats its own grant and request ID, when no listing is at hand. */
+const NOT_LISTED: AnthropicResetGrantStatus = {
+  eligible: false,
+  ineligibleReason: null,
+  atLimit: false,
+  grants: [],
+  nextGrantId: null,
+  weeklyResetsAt: null,
+  cooldownUntil: null,
 };
 
 export function QuotaPage() {
@@ -749,10 +762,22 @@ export function QuotaPage() {
       const entry = entries.find((candidate) => historyAuthIndex(candidate.file) === row.authIndex);
       const listing = bankedResets.byAccount[row.authIndex];
       const resets = validResets(listing?.resets, Date.now());
-      if (!entry || row.disabled || listing?.status !== 'ready' || resets.length === 0) return;
+      if (!entry || row.disabled) return;
+      if (entry.type === 'claude' && hasUnansweredClaim(entry.file, Date.now())) {
+        setResetTarget({ entry, label: row.label, resets, claude: listing?.claude ?? NOT_LISTED });
+        return;
+      }
+      if (listing?.status !== 'ready' || resets.length === 0) return;
       setResetTarget({ entry, label: row.label, resets, claude: listing.claude });
     },
     [bankedResets.byAccount, entries]
+  );
+
+  // Read on every render: a claim that ends always reloads the listings, which renders this page.
+  const unansweredResets = new Set(
+    entries
+      .filter(({ type, file }) => type === 'claude' && hasUnansweredClaim(file, now))
+      .map(({ file }) => historyAuthIndex(file))
   );
 
   /** Read everything a used reset changed. */
@@ -1238,6 +1263,7 @@ export function QuotaPage() {
                       banked={hasBankedResets(provider) ? bankedResets.byAccount : undefined}
                       redeeming={redeeming}
                       onUseReset={canUseActions ? openUseReset : undefined}
+                      unansweredResets={unansweredResets}
                       renderDetail={(row) => renderPoolDetail(provider, row, detailWindows)}
                     />
                   )

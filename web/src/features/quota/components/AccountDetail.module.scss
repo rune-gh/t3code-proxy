@@ -10,9 +10,9 @@
  */
 
 // In an ordered pool with banked resets (Claude, Codex) the second and last tracks start under the
-// table's Plan and Banked resets columns: those columns' shares of the table (236 and 232 of 938),
+// table's Plan and Banked resets columns: those columns' shares of the table (236 and 214 of 938),
 // less the details' own insets.
-$tracks: max(132px, calc(25.2% - 41px)) 96px 40px minmax(0, 1fr) max(200px, calc(24.7% - 6px));
+$tracks: max(132px, calc(25.2% - 41px)) 96px 40px minmax(0, 1fr) max(194px, calc(22.8% - 7px));
 
 @mixin line {
   display: grid;
@@ -63,6 +63,12 @@ $tracks: max(132px, calc(25.2% - 41px)) 96px 40px minmax(0, 1fr) max(200px, calc
 
 .error {
   color: var(--destructive-foreground);
+}
+
+.tableHasIt {
+  @container (min-width: 720px) {
+    display: none;
+  }
 }
 
 .actions {

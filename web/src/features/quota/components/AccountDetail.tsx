@@ -237,6 +237,8 @@ export function AccountDetail(props: AccountDetailProps) {
           <Button
             variant="secondary"
             size="sm"
+            // The table offers it too, unless it scrolls sideways or has no such account.
+            className={recorded ? detailStyles.tableHasIt : undefined}
             disabled={claudeReset.blocked || nothingBanked}
             title={nothingBanked ? t('claude_reset.no_grants') : undefined}
             onClick={claudeReset.openDialog}
@@ -244,7 +246,11 @@ export function AccountDetail(props: AccountDetailProps) {
           >
             <span className={detailStyles.buttonInner}>
               <IconTimer size={14} aria-hidden="true" />
-              {t(`claude_reset.${claudeReset.buttonLabel}`)}
+              {t(
+                claudeReset.buttonLabel === 'retry'
+                  ? 'quota_accounts.retry_reset'
+                  : 'quota_accounts.use_reset'
+              )}
             </span>
           </Button>
         )}
