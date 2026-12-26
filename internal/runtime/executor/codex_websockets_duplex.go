@@ -631,6 +631,11 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				return false
 			}
 			payload = frameCodexWebsocketRequestBody(prepared.clientBody)
+			if !sess.hasActiveTurn(conn) && !sess.linkFor(conn).alive(streamCtx) {
+				// consumedPayload still holds this create, so it is reported as not sent.
+				fail(&cliproxyexecutor.UpstreamWebsocketTurnError{Cause: errCodexWebsocketSilent})
+				return false
+			}
 			metadataMu.Lock()
 			if len(pending) >= 16 {
 				metadataMu.Unlock()

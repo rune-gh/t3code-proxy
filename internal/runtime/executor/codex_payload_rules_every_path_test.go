@@ -28,6 +28,7 @@ func TestCodexPayloadRulesRunOnceAndLastOnEveryPath(t *testing.T) {
 		name      string
 		websocket bool
 		stream    bool
+		httpOnly  bool
 		alt       string
 	}{
 		{name: "http"},
@@ -35,6 +36,7 @@ func TestCodexPayloadRulesRunOnceAndLastOnEveryPath(t *testing.T) {
 		{name: "http compact", alt: "responses/compact"},
 		{name: "websocket", websocket: true},
 		{name: "websocket stream", websocket: true, stream: true},
+		{name: "downstream websocket over HTTP", stream: true, httpOnly: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -76,11 +78,16 @@ func TestCodexPayloadRulesRunOnceAndLastOnEveryPath(t *testing.T) {
 			if tc.websocket {
 				exec = NewCodexWebsocketsExecutor(cfg)
 			}
+			ctx := context.Background()
+			if tc.httpOnly {
+				exec = NewCodexAutoExecutor(cfg)
+				ctx = cliproxyexecutor.WithUpstreamHTTPOnly(cliproxyexecutor.WithDownstreamWebsocket(ctx))
+			}
 			auth := &cliproxyauth.Auth{
 				ID:         "codex-payload-every-path",
 				Provider:   "codex",
 				Attributes: map[string]string{"base_url": server.URL},
-				Metadata:   map[string]any{"type": "codex", "access_token": "oauth-token", "account_id": "acct"},
+				Metadata:   map[string]any{"type": "codex", "access_token": "oauth-token", "account_id": "acct", "websockets": tc.httpOnly},
 			}
 			payload := `{"model":"gpt-5.6-sol","prompt_cache_key":"client-key","input":"Hi"}`
 			if tc.alt != "" {
@@ -91,7 +98,7 @@ func TestCodexPayloadRulesRunOnceAndLastOnEveryPath(t *testing.T) {
 
 			before := helps.PayloadConfigEvaluationCount()
 			if tc.stream {
-				result, errStream := exec.ExecuteStream(context.Background(), auth, req, opts)
+				result, errStream := exec.ExecuteStream(ctx, auth, req, opts)
 				if errStream != nil {
 					t.Fatalf("ExecuteStream: %v", errStream)
 				}
