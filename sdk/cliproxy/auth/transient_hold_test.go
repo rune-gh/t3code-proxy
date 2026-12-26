@@ -237,7 +237,7 @@ func TestOtherHoldsKeepTheirLength(t *testing.T) {
 		{"forced", 0, Result{Error: &Error{HTTPStatus: 503, Code: ErrorCodeForceCooldown}}, time.Minute},
 		{"unknown failure", 0, Result{Error: &Error{Message: "upstream exploded"}}, time.Minute},
 		{"401", 0, Result{Error: &Error{HTTPStatus: 401}}, 30 * time.Minute},
-		{"403", 0, Result{Error: &Error{HTTPStatus: 403}}, 30 * time.Minute},
+		{"403 with a reason", 0, Result{Error: &Error{HTTPStatus: 403, Message: "account disabled"}}, 30 * time.Minute},
 		{"429", 0, Result{Error: &Error{HTTPStatus: 429}}, time.Second},
 		{"429 with hint", 0, Result{Error: &Error{HTTPStatus: 429}, RetryAfter: &hint}, minQuotaCooldownFloor},
 	} {

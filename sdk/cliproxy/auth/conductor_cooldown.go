@@ -381,6 +381,7 @@ func (m *Manager) RestoreCooldownStates(ctx context.Context) error {
 }
 
 func (m *Manager) restoreCooldownRecordLocked(record CooldownStateRecord, now time.Time) bool {
+	record = shortenSavedNotFoundHold(record)
 	authID := strings.TrimSpace(record.AuthID)
 	if authID == "" || record.NextRetryAfter.IsZero() || !record.NextRetryAfter.After(now) {
 		return false
@@ -1635,6 +1636,7 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 	modelKey := canonicalModelKey(result.Model)
 
 	var authSnapshot *Auth
+	var refusedUntil time.Time
 	cooldownStateChanged := false
 	scheduleUnauthorizedRefresh := false
 	now := time.Now()
@@ -2041,9 +2043,9 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 							state.NextRetryAfter = recoverableFailureRetryAfter(now, disableCooling)
 							state.Unavailable = !state.NextRetryAfter.IsZero()
 						}
-						if !isForceResult && !state.NextRetryAfter.IsZero() && usesTransientHoldSteps(statusCode, result.RetryAfter) {
+						if steps := shortHoldSteps(result.Error, result.RetryAfter, modelKey, result.Model, result.RouteModel); steps != nil && !isForceResult && !state.NextRetryAfter.IsZero() {
 							startedAfterLastHold := result.ExecutionSeq == 0 || result.ExecutionSeq > state.cooldownRecordedSeq
-							state.shortenTransientHold(now, startedAfterLastHold && !prevModelRetryAfter.After(now))
+							state.shortenHold(now, startedAfterLastHold && !prevModelRetryAfter.After(now), isRefusalStatus(statusCode), steps)
 						} else if disableCooling || transientErrorCooldownSeconds.Load() != 0 {
 							state.transientHoldUntil = time.Time{}
 						}
@@ -2106,6 +2108,9 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 					// clears the deadline.
 					if !state.NextRetryAfter.IsZero() && prevModelRetryAfter.After(state.NextRetryAfter) && prevModelRetryAfter.After(now) {
 						state.NextRetryAfter = prevModelRetryAfter
+					}
+					if isRefusalStatus(statusCode) && !prevModelRetryAfter.After(now) {
+						refusedUntil = state.NextRetryAfter
 					}
 					// Capture the dispatch watermark before composing layers so the
 					// independent shadow carries this failure's stale-success
@@ -2314,6 +2319,11 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 	}
 	m.mu.Unlock()
 	releaseMutation()
+	if refusedUntil.After(now) {
+		// Without an account: the request ID leads to the failure that names it.
+		logEntryWithRequestID(ctx).Warnf("account on hold: provider=%s model=%s status=%d next_try=%s",
+			result.Provider, modelKey, statusCodeFromResult(result.Error), refusedUntil.Format(time.RFC3339))
+	}
 	if m.scheduler != nil && authSnapshot != nil {
 		credentialScopedResult := result.CredentialScope || scheduleUnauthorizedRefresh
 		var targetModels []string
