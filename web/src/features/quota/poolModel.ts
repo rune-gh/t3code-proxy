@@ -869,8 +869,8 @@ export interface FirstEmpty {
 export interface DrainSimulation {
   points: SeriesPoint[];
   ratePoints: SeriesPoint[];
+  /** Without the points inside a flat stretch (see addPoint). */
   accountPoints: Map<string, SeriesPoint[]>;
-  accountRatePoints: Map<string, SeriesPoint[]>;
   resets: PoolJump[];
   poolEmptyAt: number | null;
   firstEmpty: FirstEmpty | null;
@@ -884,6 +884,9 @@ export interface DrainOptions {
   /** Long-record demand. Its influence grows with the forecast horizon. */
   sustainedRatePerHour?: number;
   stepMs?: number;
+  /** Record account lines from and to these instants only. */
+  accountsFrom?: number;
+  accountsTo?: number;
 }
 
 const EPSILON = 1e-6;
@@ -900,6 +903,16 @@ const soonestResetOrder = (a: SimAccount, b: SimAccount): number => {
 };
 
 /**
+ * Add a point to a line, moving the last one instead while the value stays the same. A pool has
+ * far more events than any one account has changes, and a flat stretch needs only its two ends.
+ */
+function addPoint(line: SeriesPoint[], t: number, value: number): void {
+  const last = line[line.length - 1];
+  if (last?.value === value && line[line.length - 2]?.value === value) last.t = t;
+  else line.push({ t, value });
+}
+
+/**
  * Project the pool forward. The hub routes soonest-reset-first, so each
  * segment's demand is taken from the account whose window resets soonest and
  * still has quota, spilling to the next one when it runs dry. An account at 0
@@ -909,7 +922,7 @@ export function simulateDrain(
   input: readonly SimAccount[],
   options: DrainOptions
 ): DrainSimulation {
-  const { start, end } = options;
+  const { start, end, accountsFrom = start, accountsTo = end } = options;
   const recentRate = Math.max(0, options.ratePerHour);
   const sustainedRate = Math.max(0, options.sustainedRatePerHour ?? recentRate);
   const stepMs = Math.max(MINUTE_MS, options.stepMs ?? DEFAULT_PROJECTION_STEP_MS);
@@ -922,7 +935,6 @@ export function simulateDrain(
   const points: SeriesPoint[] = [];
   const ratePoints: SeriesPoint[] = [];
   const accountPoints = new Map<string, SeriesPoint[]>(accounts.map((a) => [a.authIndex, []]));
-  const accountRatePoints = new Map<string, SeriesPoint[]>(accounts.map((a) => [a.authIndex, []]));
   const resets: PoolJump[] = [];
   let poolEmptyAt: number | null = null;
   let firstEmpty: FirstEmpty | null = null;
@@ -930,16 +942,17 @@ export function simulateDrain(
   const pooled = () => accounts.reduce((sum, a) => sum + a.remaining * a.share, 0);
   const emit = (t: number) => {
     points.push({ t, value: pooled() });
-    accounts.forEach((a) =>
-      accountPoints.get(a.authIndex)!.push({ t, value: a.remaining * a.share })
-    );
+    if (t < accountsFrom || t > accountsTo) return;
+    accounts.forEach((a) => addPoint(accountPoints.get(a.authIndex)!, t, a.remaining * a.share));
   };
   const noteFirstEmpty = (account: SimAccount, at: number) => {
     if (!firstEmpty) firstEmpty = { authIndex: account.authIndex, label: account.label, at };
   };
 
+  const inResetOrder = () => [...accounts].sort(soonestResetOrder);
+  let ordered = inResetOrder();
   // Accounts already dry at the start count as empty "now".
-  [...accounts].sort(soonestResetOrder).forEach((account) => {
+  ordered.forEach((account) => {
     if (account.remaining <= EPSILON) noteFirstEmpty(account, start);
   });
   if (accounts.length > 0 && pooled() <= EPSILON) poolEmptyAt = start;
@@ -964,9 +977,8 @@ export function simulateDrain(
     // Drain this segment in soonest-reset-first order, tracking exact crossings.
     let demand = rate * hours;
     let elapsedDemand = 0;
-    const consumedBy = new Map<string, number>();
     const poolBefore = pooled();
-    for (const account of [...accounts].sort(soonestResetOrder)) {
+    for (const account of ordered) {
       if (demand <= EPSILON) break;
       const short = account.shortWindow;
       const shortAvailable = short ? short.remaining * short.ratio * account.share : Infinity;
@@ -978,7 +990,6 @@ export function simulateDrain(
         short.remaining = Math.max(0, short.remaining - take / account.share / short.ratio);
       demand -= take;
       elapsedDemand += take;
-      consumedBy.set(account.authIndex, take);
       if (account.remaining <= EPSILON) {
         account.remaining = 0;
         noteFirstEmpty(account, t + (elapsedDemand / rate) * HOUR_MS);
@@ -1001,18 +1012,13 @@ export function simulateDrain(
     } else {
       ratePoints.push({ t, value: segmentRate }, { t: segmentEnd, value: segmentRate });
     }
-    accounts.forEach((a) => {
-      const perHour = hours > 0 ? (consumedBy.get(a.authIndex) ?? 0) / hours : 0;
-      accountRatePoints
-        .get(a.authIndex)!
-        .push({ t, value: perHour }, { t: segmentEnd, value: perHour });
-    });
 
     t = segmentEnd;
     emit(t);
 
     // Refill accounts whose window resets now; vertical step in the series.
     let refill = 0;
+    let reordered = false;
     accounts.forEach((a) => {
       const short = a.shortWindow;
       if (short && short.nextReset <= t) {
@@ -1023,7 +1029,9 @@ export function simulateDrain(
       refill += (100 - a.remaining) * a.share;
       a.remaining = 100;
       a.nextReset = a.periodMs ? nextResetAfter(a.nextReset, a.periodMs / HOUR_MS, t) : null;
+      reordered = true;
     });
+    if (reordered) ordered = inResetOrder();
     if (refill > EPSILON) {
       emit(t);
       const value = pooled();
@@ -1037,7 +1045,7 @@ export function simulateDrain(
     }
   }
 
-  return { points, ratePoints, accountPoints, accountRatePoints, resets, poolEmptyAt, firstEmpty };
+  return { points, ratePoints, accountPoints, resets, poolEmptyAt, firstEmpty };
 }
 
 /** Account state at `now`, ready for simulateDrain. */
@@ -1056,17 +1064,15 @@ export function simAccountsAt(tracks: readonly AccountTrack[], now: number): Sim
   });
 }
 
-/** Learn a conversion from paired observations within each reset epoch. */
+/** Learn a conversion from paired observations (one account's, oldest first) within each reset epoch. */
 function learnShortWindow(
-  history: QuotaHistory,
+  accountSamples: readonly QuotaHistorySample[],
   track: AccountTrack,
   now: number
 ): SimAccount['shortWindow'] {
   const latest = track.points[lastIndexAtOrBefore(track.points, now)];
   if (!latest || (windowPeriodHours(track.windowKey, latest.periodHours) ?? 0) < 168) return;
-  const samples = history.samples
-    .filter((sample) => sample.authIndex === track.authIndex && !sample.error && sample.t <= now)
-    .sort((a, b) => a.t - b.t);
+  const samples = accountSamples.filter((sample) => !sample.error && sample.t <= now);
   const last = samples[samples.length - 1];
   if (!last) return;
   // Match the selected scope, so unrelated model allowances never cap it.
@@ -1197,10 +1203,9 @@ export interface PoolViewOptions {
 export interface PoolAccountSeries {
   authIndex: string;
   label: string;
+  /** Both without the points inside a flat stretch (see addPoint). */
   recorded: SeriesPoint[];
-  recordedRate: SeriesPoint[];
   projected: SeriesPoint[];
-  projectedRate: SeriesPoint[];
 }
 
 export interface PoolView {
@@ -1211,7 +1216,6 @@ export interface PoolView {
   burnRate: number;
   burnEstimate: BurnEstimate;
   recorded: SeriesPoint[];
-  recordedRate: SeriesPoint[];
   projected: SeriesPoint[];
   projectedRate: SeriesPoint[];
   jumps: PoolJump[];
@@ -1236,7 +1240,6 @@ export function buildPoolView(history: QuotaHistory, options: PoolViewOptions): 
     burnRate: 0,
     burnEstimate: estimateBurnRate([], now, burnWindowHours),
     recorded: [],
-    recordedRate: [],
     projected: [],
     projectedRate: [],
     jumps: [],
@@ -1256,19 +1259,18 @@ export function buildPoolView(history: QuotaHistory, options: PoolViewOptions): 
   const recordedTo = Math.min(now, spanEnd);
   const grid = sampleGrid(recordedFrom, recordedTo, history.intervalSeconds * 1000);
   const recorded = grid.map((t) => ({ t, value: pooledAt(tracks, t) }));
-  const recordedRate = grid.map((t) => ({
-    t,
-    value: computeBurnRate(tracks, t, burnWindowHours),
-  }));
   const jumpMin = jumpThreshold(tracks);
   const jumps = detectJumps(recorded, jumpMin);
 
   // Projection: simulate from now; display only the in-span part.
+  const projectFrom = Math.max(now, spanStart);
   const factor = FUTURE_USAGE_FACTOR[options.futureUsage];
   const simEnd = Math.max(spanEnd, now + (options.minProjectionMs ?? 8 * DAY_MS));
   const simAccounts = simAccountsAt(tracks, now);
+  const byAccount = samplesByAccount(history);
   simAccounts.forEach((account, index) => {
-    account.shortWindow = learnShortWindow(history, tracks[index], now);
+    const samples = byAccount.get(account.authIndex) ?? [];
+    account.shortWindow = learnShortWindow(samples, tracks[index], now);
   });
   const sim = simulateDrain(simAccounts, {
     start: now,
@@ -1276,8 +1278,9 @@ export function buildPoolView(history: QuotaHistory, options: PoolViewOptions): 
     ratePerHour: burnEstimate.ready ? burnRate * factor : 0,
     sustainedRatePerHour: burnEstimate.ready ? burnEstimate.sustainedRate * factor : 0,
     stepMs: options.projectionStepMs,
+    accountsFrom: projectFrom,
+    accountsTo: spanEnd,
   });
-  const projectFrom = Math.max(now, spanStart);
   const visibleProjection = spanEnd > now && (burnEstimate.ready || options.futureUsage === 'none');
   const projected = visibleProjection ? clip(sim.points, projectFrom, spanEnd) : [];
   const projectedRate = visibleProjection ? clip(sim.ratePoints, projectFrom, spanEnd) : [];
@@ -1285,21 +1288,16 @@ export function buildPoolView(history: QuotaHistory, options: PoolViewOptions): 
     .filter((jump) => jump.amount >= jumpMin && jump.t >= spanStart && jump.t <= spanEnd)
     .forEach((jump) => jumps.push(jump));
 
-  const accounts: PoolAccountSeries[] = tracks.map((track) => ({
-    authIndex: track.authIndex,
-    label: track.label,
-    recorded: grid.map((t) => ({ t, value: remainingAt(track, t) * track.share })),
-    recordedRate: grid.map((t) => ({
-      t,
-      value: computeBurnRate([track], t, burnWindowHours),
-    })),
-    projected: visibleProjection
-      ? clip(sim.accountPoints.get(track.authIndex) ?? [], projectFrom, spanEnd)
-      : [],
-    projectedRate: visibleProjection
-      ? clip(sim.accountRatePoints.get(track.authIndex) ?? [], projectFrom, spanEnd)
-      : [],
-  }));
+  const accounts: PoolAccountSeries[] = tracks.map((track) => {
+    const line: SeriesPoint[] = [];
+    grid.forEach((t) => addPoint(line, t, remainingAt(track, t) * track.share));
+    return {
+      authIndex: track.authIndex,
+      label: track.label,
+      recorded: line,
+      projected: visibleProjection ? (sim.accountPoints.get(track.authIndex) ?? []) : [],
+    };
+  });
 
   const firstReset = sim.resets[0];
   // A reset beyond the simulated range, such as a monthly budget, is still the next reset.
@@ -1314,7 +1312,6 @@ export function buildPoolView(history: QuotaHistory, options: PoolViewOptions): 
     burnRate,
     burnEstimate,
     recorded,
-    recordedRate,
     projected,
     projectedRate,
     jumps,
