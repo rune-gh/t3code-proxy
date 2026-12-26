@@ -33,6 +33,9 @@ const (
 	antigravityCapabilityRetryBase = time.Minute
 	antigravityCapabilityRetryMax  = 30 * time.Minute
 	antigravityRefreshScanInterval = time.Minute
+	// antigravityRefreshScanPause follows every look at the pool. Each one copies
+	// all accounts, and thousands of accounts send thousands of wakes.
+	antigravityRefreshScanPause = time.Second
 )
 
 type antigravityProbeStatus = sdkauth.AntigravityProbeStatus
@@ -813,11 +816,7 @@ func (s *Service) refreshAntigravityModels(ctx context.Context) {
 	// A version change also invalidates connected probes. Cancel them before
 	// queuing successors so a stalled old request cannot hold its account worker.
 	s.cancelStaleAntigravityProbes("")
-	s.refreshAntigravityAccounts(ctx, s.coreManager.List())
-}
-
-func (s *Service) refreshAntigravityAccounts(ctx context.Context, auths []*coreauth.Auth) {
-	for _, auth := range auths {
+	for _, auth := range s.coreManager.List() {
 		if ctx.Err() != nil {
 			return
 		}
@@ -846,43 +845,20 @@ func (s *Service) scheduleAntigravityModelRefresh(ctx context.Context, auth *cor
 	s.queueAntigravityModelRefresh(ctx, auth, "antigravity")
 }
 
-// antigravityRefreshSchedule holds each account's next model read, so that a
-// wake or a due retry touches its own accounts. With thousands of accounts there
-// are thousands of both, and copying the pool for each is quadratic.
-type antigravityRefreshSchedule struct {
-	service   *Service
-	deadlines map[string]time.Time
-	// nextScan bounds how long accounts or config changes that bypass a wake
-	// stay undiscovered.
-	nextScan time.Time
-}
-
-func (s *Service) newAntigravityRefreshSchedule() *antigravityRefreshSchedule {
-	schedule := &antigravityRefreshSchedule{service: s, deadlines: make(map[string]time.Time)}
-	schedule.nextScan = antigravityNowFunc().Add(antigravityRefreshScanInterval)
-	if s.coreManager != nil {
-		schedule.update(s.coreManager.List())
-	}
-	return schedule
-}
-
-// update preserves retry jitter in actual scheduling, rather than rounding every
-// account's deadline up to the same minute tick.
-func (r *antigravityRefreshSchedule) update(auths []*coreauth.Auth) {
+// nextAntigravityModelRefreshDelay preserves retry jitter in actual scheduling,
+// rather than rounding every account's deadline up to the same minute tick.
+// The upper bound still discovers accounts/config changes that bypass a wakeup.
+func (s *Service) nextAntigravityModelRefreshDelay() time.Duration {
 	now := antigravityNowFunc()
-	home := r.service.antigravityHomeEnabled()
-	for _, auth := range auths {
-		if auth == nil {
+	next := now.Add(antigravityRefreshScanInterval)
+	if s == nil || s.coreManager == nil || s.antigravityHomeEnabled() {
+		return antigravityRefreshScanInterval
+	}
+	for _, auth := range s.coreManager.List() {
+		if auth == nil || auth.Disabled || !strings.EqualFold(auth.Provider, "antigravity") {
 			continue
 		}
-		if due, scheduled := r.deadlines[auth.ID]; scheduled && !due.After(now) {
-			continue // A wake must not postpone a retry that is already due.
-		}
-		delete(r.deadlines, auth.ID)
-		if home || auth.Disabled || !strings.EqualFold(auth.Provider, "antigravity") {
-			continue
-		}
-		key := r.service.antigravityCapabilityKey(auth)
+		key := s.antigravityCapabilityKey(auth)
 		token, _ := auth.Metadata["access_token"].(string)
 		failureKey := key + fmt.Sprintf("/%x", sha256.Sum256([]byte(strings.TrimSpace(token))))
 		antigravityCapabilityMu.RLock()
@@ -890,91 +866,44 @@ func (r *antigravityRefreshSchedule) update(auths []*coreauth.Auth) {
 		expiry := antigravityCapabilityCache[key].expiresAt
 		antigravityCapabilityMu.RUnlock()
 		for _, deadline := range []time.Time{retry, expiry} {
-			if next, scheduled := r.deadlines[auth.ID]; deadline.After(now) && (!scheduled || deadline.Before(next)) {
-				r.deadlines[auth.ID] = deadline
+			if deadline.After(now) && deadline.Before(next) {
+				next = deadline
 			}
 		}
 	}
-}
-
-// wake takes in the accounts signalled since the last call.
-func (r *antigravityRefreshSchedule) wake() {
-	changed := r.service.takeAntigravityRefreshChanges()
-	if r.service.coreManager == nil {
-		return
-	}
-	if _, all := changed[""]; all {
-		r.update(r.service.coreManager.List())
-		return
-	}
-	r.update(r.accounts(changed))
-}
-
-// refresh reads the accounts that are due, or scans the pool when that is due.
-func (r *antigravityRefreshSchedule) refresh(ctx context.Context) {
-	now := antigravityNowFunc()
-	scan := !now.Before(r.nextScan)
-	if scan {
-		r.nextScan = now.Add(antigravityRefreshScanInterval)
-	}
-	if r.service.coreManager == nil {
-		return
-	}
-	if scan {
-		r.service.refreshAntigravityModels(ctx)
-		clear(r.deadlines)
-		r.update(r.service.coreManager.List())
-		return
-	}
-	due := make(map[string]struct{})
-	for id, deadline := range r.deadlines {
-		if !deadline.After(now) {
-			due[id] = struct{}{}
-			delete(r.deadlines, id)
-		}
-	}
-	auths := r.accounts(due)
-	if !r.service.antigravityHomeEnabled() {
-		r.service.refreshAntigravityAccounts(ctx, auths)
-	}
-	r.update(auths)
-}
-
-func (r *antigravityRefreshSchedule) accounts(ids map[string]struct{}) []*coreauth.Auth {
-	auths := make([]*coreauth.Auth, 0, len(ids))
-	for id := range ids {
-		if auth, ok := r.service.coreManager.GetByID(id); ok {
-			auths = append(auths, auth)
-		}
-	}
-	return auths
-}
-
-func (r *antigravityRefreshSchedule) delay() time.Duration {
-	next := r.nextScan
-	for _, deadline := range r.deadlines {
-		if deadline.Before(next) {
-			next = deadline
-		}
-	}
-	return max(0, next.Sub(antigravityNowFunc()))
+	return next.Sub(now)
 }
 
 func (s *Service) runAntigravityModelRefresh(ctx context.Context) {
 	wake := s.antigravityModelRefreshWake()
-	schedule := s.newAntigravityRefreshSchedule()
-	timer := time.NewTimer(schedule.delay())
+	delay := s.nextAntigravityModelRefreshDelay()
+	deadline := antigravityNowFunc().Add(delay)
+	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-wake:
-			schedule.wake()
+			// Wakeups may advance a timer, never postpone an already due retry.
+			delay = s.nextAntigravityModelRefreshDelay()
+			earlier := antigravityNowFunc().Add(delay)
+			if earlier.Before(deadline) {
+				deadline = earlier
+				timer.Reset(delay)
+			}
 		case <-timer.C:
-			schedule.refresh(ctx)
+			s.refreshAntigravityModels(ctx)
+			delay = s.nextAntigravityModelRefreshDelay()
+			deadline = antigravityNowFunc().Add(delay)
+			timer.Reset(delay)
 		}
-		timer.Reset(schedule.delay())
+		// Wakes sent meanwhile leave one pending, so a full look follows them.
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(antigravityRefreshScanPause):
+		}
 	}
 }
 

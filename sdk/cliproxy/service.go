@@ -157,9 +157,6 @@ type Service struct {
 	antigravityProbeMu       sync.Mutex
 	antigravityAccountProbes map[string]map[*antigravityAccountProbe]struct{}
 	antigravityRefreshWake   chan struct{}
-	// antigravityRefreshChanged holds the accounts behind a pending wake ("" for
-	// all of them). It is protected by antigravityProbeMu.
-	antigravityRefreshChanged map[string]struct{}
 	// antigravityRefreshPending is protected by antigravityProbeMu. Each entry
 	// owns one worker and at most one queued snapshot shared by all probe entry
 	// points. A nil value means the worker is running without a queued successor.

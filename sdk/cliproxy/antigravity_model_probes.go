@@ -79,7 +79,7 @@ func (s *Service) queueAntigravityModelRefresh(ctx context.Context, auth *coreau
 
 func (s *Service) runAntigravityAccountRefresh(authID string) {
 	defer s.antigravityProbeWg.Done()
-	defer s.signalAntigravityModelRefresh(authID)
+	defer s.signalAntigravityModelRefresh()
 	for {
 		s.antigravityProbeMu.Lock()
 		request := s.antigravityRefreshPending[authID]
@@ -193,7 +193,7 @@ func (s *Service) beginAntigravityAccountProbe(parent context.Context, auth *cor
 			delete(s.antigravityAccountProbes, auth.ID)
 		}
 		s.antigravityProbeMu.Unlock()
-		s.signalAntigravityModelRefresh(auth.ID)
+		s.signalAntigravityModelRefresh()
 	}
 	if !valid {
 		cleanup()
@@ -284,7 +284,7 @@ func (s *Service) queueAntigravityHintPersistence(ctx context.Context, auth *cor
 
 func (s *Service) runAntigravityHintPersistence(authID string) {
 	defer s.antigravityProbeWg.Done()
-	defer s.signalAntigravityModelRefresh(authID)
+	defer s.signalAntigravityModelRefresh()
 	for {
 		s.antigravityProbeMu.Lock()
 		request := s.antigravityPersistPending[authID]
@@ -385,7 +385,7 @@ func (s *Service) cancelStaleAntigravityProbes(authID string) {
 		}
 	}
 	s.antigravityProbeMu.Unlock()
-	s.signalAntigravityModelRefresh(authID)
+	s.signalAntigravityModelRefresh()
 }
 
 func (s *Service) antigravityModelRefreshWake() chan struct{} {
@@ -397,32 +397,12 @@ func (s *Service) antigravityModelRefreshWake() chan struct{} {
 	return s.antigravityRefreshWake
 }
 
-// signalAntigravityModelRefresh asks the refresh loop to look at one account's
-// deadlines again, or at every account's when authID is empty. Without a loop
-// there is nothing to tell: it starts with a scan of its own.
-func (s *Service) signalAntigravityModelRefresh(authID string) {
+func (s *Service) signalAntigravityModelRefresh() {
 	if s == nil {
 		return
 	}
-	s.antigravityProbeMu.Lock()
-	defer s.antigravityProbeMu.Unlock()
-	if s.antigravityRefreshWake == nil {
-		return
-	}
-	if s.antigravityRefreshChanged == nil {
-		s.antigravityRefreshChanged = make(map[string]struct{})
-	}
-	s.antigravityRefreshChanged[authID] = struct{}{}
 	select {
-	case s.antigravityRefreshWake <- struct{}{}:
+	case s.antigravityModelRefreshWake() <- struct{}{}:
 	default:
 	}
-}
-
-func (s *Service) takeAntigravityRefreshChanges() map[string]struct{} {
-	s.antigravityProbeMu.Lock()
-	defer s.antigravityProbeMu.Unlock()
-	changed := s.antigravityRefreshChanged
-	s.antigravityRefreshChanged = nil
-	return changed
 }
