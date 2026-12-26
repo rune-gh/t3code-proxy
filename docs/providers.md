@@ -235,6 +235,7 @@ needs no setting. This needs:
 - `supports_websockets = true` in the Codex config
 - `routing.session-affinity: true`, because a connection stays on one account. Without it, turns rotate
   between accounts and use HTTP.
+- no `payload` rule that edits or tests `input`. Such a rule needs the whole conversation, so turns stay on HTTP.
 - the official Codex client, which includes T3 Code. Other WebSocket clients get HTTP, because they may not
   resend their input or reconnect when the hub asks for it.
 

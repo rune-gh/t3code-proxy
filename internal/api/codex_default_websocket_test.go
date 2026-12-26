@@ -17,6 +17,25 @@ func TestCodexDefaultWebsocketNeedsSessionAffinity(t *testing.T) {
 		"affinity":    {func(c *config.Config) { c.Routing.SessionAffinity = true }, true},
 		"Home":        {func(c *config.Config) { c.Routing.SessionAffinity, c.Home.Enabled = true, true }, false},
 		"steering":    {func(c *config.Config) { c.Routing.SessionAffinity, c.Codex.ResponseSteering = true, true }, false},
+		"rule about another field": {func(c *config.Config) {
+			c.Routing.SessionAffinity = true
+			c.Payload.Override = []config.PayloadRule{{Params: map[string]any{"reasoning.effort": "high", "input_format": "x"}}}
+		}, true},
+		"rule that edits input": {func(c *config.Config) {
+			c.Routing.SessionAffinity = true
+			c.Payload.Filter = []config.PayloadFilterRule{{Params: []string{"store", "input.#(type==\"reasoning\")#"}}}
+		}, false},
+		"rule that tests input": {func(c *config.Config) {
+			c.Routing.SessionAffinity = true
+			c.Payload.Default = []config.PayloadRule{{
+				Models: []config.PayloadModelRule{{Name: "gpt-*", NotMatch: []map[string]any{{"input.0.role": "developer"}}}},
+				Params: map[string]any{"store": false},
+			}}
+		}, false},
+		"modifier": {func(c *config.Config) {
+			c.Routing.SessionAffinity = true
+			c.Payload.OverrideRaw = []config.PayloadRule{{Params: map[string]any{"@this.input": "[]"}}}
+		}, false},
 	} {
 		cfg := &config.Config{}
 		tc.change(cfg)
