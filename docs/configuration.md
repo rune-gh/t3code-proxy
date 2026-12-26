@@ -154,6 +154,27 @@ Routes the hub's own requests to providers through an HTTP, HTTPS or SOCKS5 prox
 on a home hub; provider traffic should leave from your home connection. `-login-proxy <url>` sets
 a proxy for one login only.
 
+## Uploads to ChatGPT
+
+Every turn of a long chat sends the whole conversation again. For ChatGPT logins the hub compresses
+these requests with zstd, which makes text and code about 3.5 times smaller. API keys, custom base URLs
+and Sign in with ChatGPT (`use_siwc`) requests are not compressed.
+
+To switch it off:
+
+```yaml
+upstream:
+  codex:
+    upstream-request-compression: false
+```
+
+If ChatGPT refuses a compressed request but accepts the same one uncompressed, the hub logs
+`ChatGPT refused a zstd-compressed request` and sends uncompressed requests for an hour before it tries
+again. Until then nothing fails. The request that was refused takes one more upload.
+
+A configuration copied from an older `config.example.yaml` may still say `false`. Remove the line to get
+the default.
+
 ## Model catalogs
 
 ```yaml

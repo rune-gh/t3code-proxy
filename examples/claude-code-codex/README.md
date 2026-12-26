@@ -85,18 +85,10 @@ model workloads. Also distinguish response headers, the first SSE event, the
 first generated content, the first visible text, and completion. A
 `response.created` event is not generated answer text.
 
-For large OAuth requests, existing upstream request compression can reduce
-network bytes:
-
-```yaml
-upstream:
-  codex:
-    upstream-request-compression: true
-```
-
-This is lossless zstd transport compression, not conversation summarization or
-token reduction. The executor retries a rejected compressed body without
-compression. Model reasoning, context processing, classifier requests, and
+Requests of ChatGPT logins are compressed on their way to ChatGPT, unless
+`upstream.codex.upstream-request-compression` is `false`. This is lossless zstd
+transport compression, not conversation summarization or token reduction. The
+executor retries a rejected compressed body without compression. Model reasoning, context processing, classifier requests, and
 upstream queueing can still dominate latency.
 
 ## Validate with isolated client state

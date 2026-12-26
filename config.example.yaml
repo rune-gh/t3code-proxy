@@ -463,14 +463,17 @@ upstream:
     # Experimental full-duplex Codex Responses WebSocket steering (default: false).
     # Keeps one upstream account/model per socket; accepted input is never replayed.
     response-steering: false
-    # Compress request bodies sent to the ChatGPT Codex backend with zstd,
-    # mirroring the official Codex client. Applies only to OAuth credentials
+    # Compress request bodies sent to the ChatGPT Codex backend with zstd, as the
+    # official Codex client does by default. Applies only to OAuth credentials
     # targeting https://chatgpt.com/backend-api/codex (API-key credentials,
-    # custom base URLs, and SIWC requests are never compressed). A 400/415
-    # rejection is retried once with an uncompressed body. Default: false.
-    upstream-request-compression: false
-    # Request bodies smaller than this many bytes are sent uncompressed.
-    upstream-request-compression-min-bytes: 1024
+    # custom base URLs, and SIWC requests are never compressed). Requests that are
+    # mostly images are sent as they are. A 415, or a 400 that does not name a part
+    # of the request, is retried once with an uncompressed body. If that succeeds,
+    # the hub logs a warning and sends uncompressed for an hour. Default: true.
+    upstream-request-compression: true
+    # Request bodies smaller than this many bytes are sent uncompressed. They fit in
+    # the first packets of a connection, so compression would not save time.
+    upstream-request-compression-min-bytes: 8192
     # Enable permessage-deflate compression on Codex WebSocket connections
     # (upstream and downstream) after negotiation. Default: true.
     websocket-compression: true

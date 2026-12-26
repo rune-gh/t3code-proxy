@@ -64,7 +64,7 @@ func TestCodexImageCompressionRejectedFallback(t *testing.T) {
 					if direct {
 						model = "gpt-image-2"
 					}
-					req := cliproxyexecutor.Request{Model: model, Payload: []byte(`{"model":"` + model + `","prompt":"` + strings.Repeat("a compressible cat ", 400) + `"}`)}
+					req := cliproxyexecutor.Request{Model: model, Payload: []byte(`{"model":"` + model + `","prompt":"` + strings.Repeat("a compressible cat ", 800) + `"}`)}
 					opts := codexOpenAIImageTestOptions(codexImagesGenerationsPath, stream)
 					auth := codexCompressionAuth()
 					// Custom headers must not relabel the plaintext fallback or direct body.
