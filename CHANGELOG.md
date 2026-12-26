@@ -185,6 +185,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A provider that breaks off a reply without a status, such as a reset HTTP/2 stream, no longer takes
+  the account out for a minute. The hub asks again after 2 seconds, as after a 5xx.
 - Codex with `model_catalog_url` on the hub, and no `model_catalog_json`, no longer downloads the model list again in every model
   call, and no longer waits for it. The hub passed on the version of ChatGPT's list, which never
   matches the hub's own.

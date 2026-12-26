@@ -39,6 +39,12 @@ func shortHoldSteps(err *Error, retryAfter *time.Duration, models ...string) []t
 		return nil
 	}
 	switch statusCodeFromResult(err) {
+	case 0:
+		// The provider never answered, or its answer broke off: a reset stream, a GOAWAY, a
+		// refusing proxy, a certificate error. That says nothing about the account.
+		if err != nil && err.Code == "" && transientErrorCooldownSeconds.Load() == 0 {
+			return transientHoldSteps[:]
+		}
 	case http.StatusRequestTimeout, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout,
 		520, 521, 522, 523, 524, 525, 526, 529:
 		if transientErrorCooldownSeconds.Load() == 0 {
