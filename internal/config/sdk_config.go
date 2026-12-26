@@ -39,6 +39,11 @@ type SDKConfig struct {
 	// CodexResponseSteering mirrors the provider-wide runtime setting for API handlers.
 	CodexResponseSteering bool `yaml:"-" json:"-"`
 
+	// CodexDefaultWebsocket lets the official Codex client use an upstream websocket on ChatGPT
+	// logins without a websockets setting. A connection keeps its account, as session affinity
+	// does, so without affinity these logins stay on HTTP. Home and steering have their own rules.
+	CodexDefaultWebsocket bool `yaml:"-" json:"-"`
+
 	// ProxyURL is the URL of an optional proxy server to use for outbound requests.
 	ProxyURL string `yaml:"proxy-url" json:"proxy-url"`
 

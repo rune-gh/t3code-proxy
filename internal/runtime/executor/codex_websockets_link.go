@@ -3,14 +3,17 @@ package executor
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/gorilla/websocket"
 	cliproxyauth "github.com/rune-oai/t3code-proxy/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/rune-oai/t3code-proxy/sdk/cliproxy/executor"
+	log "github.com/sirupsen/logrus"
 )
 
 const (
@@ -26,6 +29,18 @@ const (
 	codexWebsocketMaxProbe = 3 * time.Second
 	// A handshake that takes longer than this counts as failed.
 	codexWebsocketOpenTimeout = 5 * time.Second
+	// A link that dies while it still counts as fresh gets a create anyway. If the peer's network
+	// stack has not acknowledged it after this long, it was not delivered and the turn is lost. A
+	// provider that is only busy acknowledges at once.
+	codexWebsocketDeliveryLimit = 15 * time.Second
+)
+
+var (
+	// How long the first message of a connection may stay unanswered when it is a prewarm. A
+	// prewarm generates nothing, so giving up on it costs nothing. A variable for tests.
+	codexWebsocketPrewarmTimeout = 10 * time.Second
+	// A variable so tests can point it at a local server.
+	codexDefaultBaseURL = "https://chatgpt.com/backend-api/codex"
 )
 
 var errCodexWebsocketSilent = errors.New("codex websockets executor: upstream websocket did not answer a ping")
@@ -38,6 +53,33 @@ type codexWebsocketLink struct {
 	heard    atomic.Int64
 	answered chan struct{}
 	done     chan struct{}
+	data     atomic.Bool // the provider has sent a message
+	deaf     atomic.Bool // closed because a prewarm stayed unanswered
+	limited  atomic.Bool // the delivery limit is on
+}
+
+// limitDelivery turns the delivery limit on for a create, and off when the provider has answered.
+func (l *codexWebsocketLink) limitDelivery(on bool) {
+	if l == nil || !l.limited.CompareAndSwap(!on, on) {
+		return
+	}
+	limit := time.Duration(0)
+	if on {
+		limit = codexWebsocketDeliveryLimit
+	}
+	conn := l.conn.UnderlyingConn()
+	if secured, ok := conn.(interface{ NetConn() net.Conn }); ok {
+		conn = secured.NetConn()
+	}
+	if socket, ok := conn.(syscall.Conn); ok {
+		if raw, errRaw := socket.SyscallConn(); errRaw == nil {
+			_ = raw.Control(func(fd uintptr) {
+				if errLimit := setUndeliveredLimit(fd, limit); errLimit != nil {
+					log.Debugf("codex websockets: set delivery limit: %v", errLimit)
+				}
+			})
+		}
+	}
 }
 
 func newCodexWebsocketLink(conn *websocket.Conn) *codexWebsocketLink {
@@ -89,6 +131,21 @@ func (l *codexWebsocketLink) alive(ctx context.Context) bool {
 	return false
 }
 
+// expectData closes a connection on which pings are answered but messages are not, as behind a proxy
+// that answers pings itself. The prewarm then runs again over HTTP.
+func (l *codexWebsocketLink) expectData(closer *websocketConnectionCloser) {
+	timer := time.NewTimer(codexWebsocketPrewarmTimeout)
+	defer timer.Stop()
+	select {
+	case <-l.done:
+	case <-timer.C:
+		if !l.data.Load() {
+			l.deaf.Store(true)
+			_ = closer.Close()
+		}
+	}
+}
+
 // keepFresh pings between turns until the reader of the connection ends.
 func (l *codexWebsocketLink) keepFresh(sess *codexWebsocketSession) {
 	ticker := time.NewTicker(codexWebsocketPingEvery)
@@ -128,10 +185,31 @@ func (e *CodexWebsocketsExecutor) dropSilentConn(sess *codexWebsocketSession, co
 	e.invalidateUpstreamConnWithoutDisconnectNotify(sess, conn, "ping_unanswered", errCodexWebsocketSilent)
 }
 
-// codexWebsocketFailures remembers the accounts whose last handshake failed.
+// codexWebsocketFailures remembers the accounts on which websockets do not work at the moment.
 type codexWebsocketFailures struct {
-	mu    sync.Mutex
-	until map[string]time.Time
+	mu     sync.Mutex
+	until  map[string]time.Time
+	losses map[string]time.Time
+}
+
+// lose records a connection that ended during a turn. The client sends such a turn again. The second
+// loss in a short time puts the account on HTTP, so that a network that cuts websockets cannot
+// stop the turn forever.
+func (f *codexWebsocketFailures) lose(authID string) {
+	if f == nil {
+		return
+	}
+	now := time.Now()
+	f.mu.Lock()
+	last, ok := f.losses[authID]
+	if f.losses == nil {
+		f.losses = make(map[string]time.Time)
+	}
+	f.losses[authID] = now
+	f.mu.Unlock()
+	if ok && now.Sub(last) < cliproxyexecutor.UpstreamHTTPPeriod {
+		f.add(authID)
+	}
 }
 
 func (f *codexWebsocketFailures) add(authID string) {
@@ -166,6 +244,7 @@ func (f *codexWebsocketFailures) forget(authID string) {
 	}
 	f.mu.Lock()
 	delete(f.until, authID)
+	delete(f.losses, authID)
 	f.mu.Unlock()
 }
 

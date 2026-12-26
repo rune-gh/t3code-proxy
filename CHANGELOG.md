@@ -106,6 +106,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- ChatGPT logins need no setting for fast Codex turns anymore. With `routing.session-affinity` and the
+  official Codex client on a WebSocket, a login without a `websockets` field now works as with
+  `websockets: true`: only what is new in each turn is uploaded. Set it to `false`, or use the panel's
+  switch, to stay on HTTP. A network that lets a WebSocket open but passes nothing on, or that cuts it
+  during turns, now leads to HTTP. A turn sent just as the connection dies ends after about 15 seconds,
+  not up to five minutes.
 - The Overview downloads only new quota samples when it polls, instead of seven days of history
   every minute. The hub sends a digest of the whole range along, and the panel reads everything
   again when its samples do not match it.

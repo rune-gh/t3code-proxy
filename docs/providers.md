@@ -228,34 +228,31 @@ T3 Code uses these settings on the machine running the environment. See [T3 Code
 
 ### Codex over WebSockets
 
-Codex on a WebSocket sends the hub only what is new in each turn. For a ChatGPT login, the hub does the
-same toward OpenAI: it keeps one WebSocket per client connection and account, and uploads only the new
-items. The account needs no setting.
+The official Codex client keeps one WebSocket to the hub and sends only what is new in each turn. The hub
+connects it straight to a ChatGPT login over another WebSocket, so only the new part is uploaded. The login
+needs no setting. This needs:
 
-The first turn uses HTTP while the WebSocket opens in the background. The second uploads the whole
-conversation once more. After that, only new items are sent. The hub goes back to HTTP with the whole
-conversation, without an error for the client, when:
+- `supports_websockets = true` in the Codex config
+- `routing.session-affinity: true`, because a connection stays on one account. Without it, turns rotate
+  between accounts and use HTTP.
+- the official Codex client, which includes T3 Code. Other WebSocket clients get HTTP, because they may not
+  resend their input or reconnect when the hub asks for it.
 
-- the WebSocket cannot be opened, or a connection turned out to be dead before the turn was sent
-- OpenAI refuses the message or no longer has the conversation
-- the turn goes to another account, or the conversation was edited or compacted
-
-A connection lost while OpenAI is answering ends that turn with an error, as it does over HTTP, and that
-client connection then stays on HTTP. Turn on `routing.session-affinity` with several accounts, or turns
-rotate between them and more of them upload everything.
+When a WebSocket cannot be opened, or a proxy lets it open but passes nothing on, the hub uses HTTP for that
+account for five minutes. The same happens after two connections in five minutes were cut during a turn. The
+client repeats a cut turn by itself.
 
 The `websockets` field in the account's login file overrides this. The panel's **WebSockets** switch on
 the account changes it.
 
 | `websockets` | What the hub does |
 | --- | --- |
-| not set (default) | As above. Which account gets a request does not change. |
+| not set (default) | As above. |
 | `false` | Always HTTP. The panel writes this when you turn the switch off. |
-| `true` | Connects the client's WebSocket straight to the account and prefers this account for WebSocket clients. If a WebSocket cannot be opened, the turn fails. Needed for `upstream.codex.response-steering`. |
+| `true` | A WebSocket for every WebSocket client, also without session affinity. There, WebSocket clients prefer this account. Needed for `upstream.codex.response-steering`. |
 
-This applies to ChatGPT logins on the default endpoint. API keys, custom base URLs, Sign in with
-ChatGPT (`use_siwc`), Home and xAI accounts use a WebSocket only with `websockets: true`. Older versions
-sent the whole conversation over HTTP in every turn unless the account had `websockets: true`.
+The default covers ChatGPT logins on the default endpoint. API keys, custom base URLs, Sign in with ChatGPT
+(`use_siwc`), Home and xAI accounts use a WebSocket only with `websockets: true`.
 
 ## API-key providers and custom upstreams
 

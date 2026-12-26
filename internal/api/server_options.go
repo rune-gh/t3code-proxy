@@ -48,6 +48,7 @@ func effectiveSDKConfig(cfg *config.Config) *config.SDKConfig {
 	sdkCfg := cfg.SDKConfig
 	sdkCfg.CodexOrphanDelegationCompatibility = cfg.Codex.OrphanDelegationCompatibility
 	sdkCfg.CodexResponseSteering = cfg.Codex.ResponseSteering
+	sdkCfg.CodexDefaultWebsocket = cfg.Routing.SessionAffinity && !cfg.Home.Enabled && !cfg.Codex.ResponseSteering
 	if cfg.CommercialMode {
 		sdkCfg.RequestLog = false
 	}

@@ -92,8 +92,8 @@ Codex then reads the catalog from the hub with the same access key, keeps it for
 refreshes it on its own, so nothing has to run on a timer. Do not also set `model_catalog_json`:
 a fixed catalog file replaces the live one. `/provider/codex/v1` lists only the Codex accounts'
 models and serves everything Codex calls (Responses over HTTP and WebSocket, compaction, search).
-Keep `supports_websockets = true`: with it, the hub uploads only what is new in each turn. The Codex
-account itself needs no setting ([details](providers.md#codex-over-websockets)).
+Keep `supports_websockets = true`: with it and session affinity, only what is new in each turn is uploaded.
+The Codex account itself needs no setting ([details](providers.md#codex-over-websockets)).
 
 ## Antigravity (Gemini)
 

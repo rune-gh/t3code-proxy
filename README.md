@@ -65,7 +65,7 @@ T3 Code can run agents on any connected home or cloud [environment](docs/environ
 - **Session affinity.** A conversation stays on one account, so the provider's prompt cache keeps
   working.
 - **Codex over WebSockets.** Codex clients that set `supports_websockets = true` use the
-  WebSocket transport through the hub, and the hub uploads only what is new in each turn.
+  WebSocket transport through the hub. With session affinity, only what is new in each turn is uploaded.
 - **Quota history.** The hub records each Claude and Codex account's quota windows over time.
   The panel's pooled charts support editable plan weights, so accounts on different plans can
   contribute different capacity. See [quota history](docs/quota-history.md) and the

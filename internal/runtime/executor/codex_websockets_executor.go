@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/MoeForge/moego/ojson"
@@ -80,7 +79,7 @@ func (e *CodexAutoExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth
 	if e == nil || e.httpExec == nil || e.wsExec == nil {
 		return cliproxyexecutor.Response{}, fmt.Errorf("codex auto executor: executor is nil")
 	}
-	if cliproxyexecutor.DownstreamWebsocket(ctx) && codexWebsocketsEnabled(auth) {
+	if cliproxyexecutor.DownstreamWebsocket(ctx) && cliproxyauth.UsesUpstreamWebsocket(ctx, auth) {
 		return e.wsExec.Execute(ctx, auth, req, opts)
 	}
 	if cliproxyexecutor.RequiredUpstreamWebsocket(ctx) {
@@ -93,7 +92,7 @@ func (e *CodexAutoExecutor) ExecuteStream(ctx context.Context, auth *cliproxyaut
 	if e == nil || e.httpExec == nil || e.wsExec == nil {
 		return nil, fmt.Errorf("codex auto executor: executor is nil")
 	}
-	if cliproxyexecutor.DownstreamWebsocket(ctx) && codexWebsocketsEnabled(auth) && !cliproxyexecutor.UpstreamHTTPOnly(ctx) {
+	if cliproxyexecutor.DownstreamWebsocket(ctx) && cliproxyauth.UsesUpstreamWebsocket(ctx, auth) && !cliproxyexecutor.UpstreamHTTPOnly(ctx) {
 		return e.wsExec.ExecuteStream(ctx, auth, req, opts)
 	}
 	if cliproxyexecutor.RequiredUpstreamWebsocket(ctx) {
@@ -117,11 +116,6 @@ func (e *CodexAutoExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.
 }
 
 func (e *CodexAutoExecutor) CloseExecutionSession(sessionID string) {
-	if sessionID = strings.TrimSpace(sessionID); sessionID == cliproxyauth.CloseAllExecutionSessionsID {
-		globalCodexDeltaStore.closeMatching("", "")
-	} else if sessionID != "" {
-		globalCodexDeltaStore.closeMatching(sessionID, "")
-	}
 	if e == nil || e.wsExec == nil {
 		return
 	}
@@ -136,9 +130,6 @@ func (e *CodexAutoExecutor) SharesExecutionSessionsWith(other cliproxyauth.Provi
 }
 
 func (e *CodexAutoExecutor) CloseAuthExecutionSessions(authID string) {
-	if authID = strings.TrimSpace(authID); authID != "" {
-		globalCodexDeltaStore.closeMatching("", authID)
-	}
 	if e == nil || e.wsExec == nil {
 		return
 	}
@@ -150,33 +141,6 @@ func (e *CodexAutoExecutor) UpstreamDisconnectChan(sessionID string) <-chan erro
 		return nil
 	}
 	return e.wsExec.UpstreamDisconnectChan(sessionID)
-}
-
-// codexWebsocketsEnabled reports whether the account passes a client's socket straight through.
-func codexWebsocketsEnabled(auth *cliproxyauth.Auth) bool {
-	enabled, _ := codexWebsocketsSetting(auth)
-	return enabled
-}
-
-// codexWebsocketsSetting returns the account's own websockets value and whether it has one.
-func codexWebsocketsSetting(auth *cliproxyauth.Auth) (enabled, explicit bool) {
-	if auth == nil {
-		return false, false
-	}
-	if raw := strings.TrimSpace(auth.Attributes["websockets"]); raw != "" {
-		if parsed, errParse := strconv.ParseBool(raw); errParse == nil {
-			return parsed, true
-		}
-	}
-	switch v := auth.Metadata["websockets"].(type) {
-	case bool:
-		return v, true
-	case string:
-		if parsed, errParse := strconv.ParseBool(strings.TrimSpace(v)); errParse == nil {
-			return parsed, true
-		}
-	}
-	return false, false
 }
 
 // SupportsApplyPatch requires both selectable transports to support the tool.

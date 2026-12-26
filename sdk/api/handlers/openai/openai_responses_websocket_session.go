@@ -3,10 +3,11 @@ package openai
 import (
 	"context"
 	"fmt"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/rune-oai/t3code-proxy/internal/interfaces"
 	"github.com/rune-oai/t3code-proxy/internal/registry"
 	"github.com/rune-oai/t3code-proxy/internal/thinking"
@@ -14,39 +15,30 @@ import (
 	coreauth "github.com/rune-oai/t3code-proxy/sdk/cliproxy/auth"
 )
 
-func websocketUpstreamSupportsIncrementalInput(attributes map[string]string, metadata map[string]any) bool {
-	if len(attributes) > 0 {
-		if raw := strings.TrimSpace(attributes["websockets"]); raw != "" {
-			parsed, errParse := strconv.ParseBool(raw)
-			if errParse == nil {
-				return parsed
-			}
-		}
-	}
-	if len(metadata) == 0 {
+// codexWebsocketByDefault reports whether this client's Codex turns may use an upstream websocket on
+// logins without a websockets setting. Only the official client does: it resends its input or
+// reconnects when the hub asks for that. The model must belong to Codex logins alone, and at least
+// one must have no setting, so pools where every login has one behave as they always did.
+func (h *OpenAIResponsesAPIHandler) codexWebsocketByDefault(c *gin.Context, modelName string) bool {
+	if h == nil || h.AuthManager == nil || !isCodexResponsesClientRequest(c) {
 		return false
 	}
-	raw, ok := metadata["websockets"]
-	if !ok || raw == nil {
+	if cfg := h.CurrentConfig(); cfg == nil || !cfg.CodexDefaultWebsocket {
 		return false
 	}
-	switch value := raw.(type) {
-	case bool:
-		return value
-	case string:
-		parsed, errParse := strconv.ParseBool(strings.TrimSpace(value))
-		if errParse == nil {
-			return parsed
-		}
-	default:
+	providers, _ := responsesWebsocketProviderSetForModel(responsesWebsocketResolvedModelName(modelName))
+	if _, ok := providers["codex"]; !ok || len(providers) != 1 {
+		return false
 	}
-	return false
+	return slices.ContainsFunc(h.AuthManager.List(), func(auth *coreauth.Auth) bool {
+		return auth != nil && !auth.Disabled && coreauth.UsesUpstreamWebsocketByDefault(auth)
+	})
 }
 
 func (h *OpenAIResponsesAPIHandler) websocketUpstreamSupportsIncrementalInputForModel(modelName string) bool {
 	auths, _ := h.responsesWebsocketAvailableAuthsForModel(modelName)
 	for _, auth := range auths {
-		if responsesWebsocketAuthSupportsIncrementalInput(auth) {
+		if coreauth.UsesUpstreamWebsocket(context.Background(), auth) {
 			return true
 		}
 	}
@@ -97,10 +89,10 @@ func (h *OpenAIResponsesAPIHandler) responsesWebsocketAlternativeReplayTarget(ct
 }
 
 func (h *OpenAIResponsesAPIHandler) responsesWebsocketUsesCodexWebsocketPassthrough(modelName string) bool {
-	return h.responsesWebsocketUsesUpstreamWebsocketPassthrough(modelName)
+	return h.responsesWebsocketUsesUpstreamWebsocketPassthrough(context.Background(), modelName)
 }
 
-func (h *OpenAIResponsesAPIHandler) responsesWebsocketUsesUpstreamWebsocketPassthrough(modelName string) bool {
+func (h *OpenAIResponsesAPIHandler) responsesWebsocketUsesUpstreamWebsocketPassthrough(ctx context.Context, modelName string) bool {
 	modelName = strings.TrimSpace(modelName)
 	if h == nil || h.AuthManager == nil || modelName == "" {
 		return false
@@ -126,18 +118,11 @@ func (h *OpenAIResponsesAPIHandler) responsesWebsocketUsesUpstreamWebsocketPasst
 		} else if authProvider != provider {
 			return false
 		}
-		if !websocketUpstreamSupportsIncrementalInput(auth.Attributes, auth.Metadata) {
+		if !coreauth.UsesUpstreamWebsocket(ctx, auth) {
 			return false
 		}
 	}
 	return provider != ""
-}
-
-func responsesWebsocketAuthSupportsIncrementalInput(auth *coreauth.Auth) bool {
-	if auth == nil {
-		return false
-	}
-	return websocketUpstreamSupportsIncrementalInput(auth.Attributes, auth.Metadata)
 }
 
 func responsesWebsocketPinnedAuthMatchesModel(auth *coreauth.Auth, modelName string, pinnedModelKey string, homeRuntime bool) bool {
