@@ -207,6 +207,9 @@ supports_websockets = true
 experimental_bearer_token = "<your access key>"
 ```
 
+With `supports_websockets = true`, Codex keeps one connection to the hub and sends only what is new
+in each turn. See [Codex over WebSockets](#codex-over-websockets) for what the account does.
+
 Choose an available model from the hub's catalog. These flags are supported by both installed
 clients.
 
@@ -222,6 +225,35 @@ takes the root hub URL and calls `/v1/messages`. A Gemini-compatible client call
 in `X-Goog-Api-Key`. Native Interactions calls use `/v1beta/interactions`.
 
 T3 Code uses these settings on the machine running the environment. See [T3 Code](t3code.md).
+
+### Codex over WebSockets
+
+The official Codex client keeps one WebSocket to the hub and sends only what is new in each turn. The hub
+connects it straight to a ChatGPT login over another WebSocket, so only the new part is uploaded. The login
+needs no setting. This needs:
+
+- `supports_websockets = true` in the Codex config
+- `routing.session-affinity: true`, because a connection stays on one account. Without it, turns rotate
+  between accounts and use HTTP.
+- no `payload` rule that edits or tests `input`. Such a rule needs the whole conversation, so turns stay on HTTP.
+- the official Codex client, which includes T3 Code. Other WebSocket clients get HTTP, because they may not
+  resend their input or reconnect when the hub asks for it.
+
+When a WebSocket cannot be opened, or a proxy lets it open but passes nothing on, the hub uses HTTP for that
+account for five minutes. The same happens after two connections in five minutes were cut during a turn. The
+client repeats a cut turn by itself.
+
+The `websockets` field in the account's login file overrides this. The panel's **WebSockets** switch on
+the account changes it.
+
+| `websockets` | What the hub does |
+| --- | --- |
+| not set (default) | As above. |
+| `false` | Always HTTP. The panel writes this when you turn the switch off. |
+| `true` | A WebSocket for every WebSocket client, also without session affinity. There, WebSocket clients prefer this account. Needed for `upstream.codex.response-steering`. |
+
+The default covers ChatGPT logins on the default endpoint. API keys, custom base URLs, Sign in with ChatGPT
+(`use_siwc`), Home and xAI accounts use a WebSocket only with `websockets: true`.
 
 ## API-key providers and custom upstreams
 

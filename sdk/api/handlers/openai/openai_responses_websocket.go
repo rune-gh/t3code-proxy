@@ -585,8 +585,10 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 	codexHTTPOnly := false
 	// The message that could not go to an upstream websocket and runs again over HTTP.
 	var httpRetry *cliproxyexecutor.WebsocketInput
+	// Carries whether the current message may use a websocket on logins without a setting.
+	transportCtx := context.Background()
 	upstreamModeForAuth := func(auth *coreauth.Auth) string {
-		if auth != nil && websocketUpstreamSupportsIncrementalInput(auth.Attributes, auth.Metadata) {
+		if coreauth.UsesUpstreamWebsocket(transportCtx, auth) {
 			provider := strings.ToLower(strings.TrimSpace(auth.Provider))
 			if (provider == "codex" && !codexHTTPOnly) || provider == "xai" {
 				return responsesWebsocketUpstreamModeWS
@@ -746,9 +748,13 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 				}
 			}
 		}
-		useUpstreamWebsocketPassthrough := h.responsesWebsocketUsesUpstreamWebsocketPassthrough(requestModelName)
+		transportCtx = context.Background()
+		if h.codexWebsocketByDefault(c, requestModelName) {
+			transportCtx = cliproxyexecutor.WithDefaultUpstreamWebsocket(transportCtx)
+		}
+		useUpstreamWebsocketPassthrough := h.responsesWebsocketUsesUpstreamWebsocketPassthrough(transportCtx, requestModelName)
 		if pinnedAuthID != "" {
-			if pinnedAuth, ok := sessionAuthByID(pinnedAuthID); ok && responsesWebsocketAuthSupportsIncrementalInput(pinnedAuth) {
+			if pinnedAuth, ok := sessionAuthByID(pinnedAuthID); ok && coreauth.UsesUpstreamWebsocket(transportCtx, pinnedAuth) {
 				provider := strings.ToLower(strings.TrimSpace(pinnedAuth.Provider))
 				useUpstreamWebsocketPassthrough = provider == "codex" || provider == "xai"
 			}
@@ -1011,6 +1017,9 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 					return buildResponsesWebsocketErrorPayload(errAuth)
 				})
 			}
+			if cliproxyexecutor.DefaultUpstreamWebsocket(transportCtx) {
+				cliCtx = cliproxyexecutor.WithDefaultUpstreamWebsocket(cliCtx)
+			}
 			if codexHTTPOnly {
 				cliCtx = cliproxyexecutor.WithUpstreamHTTPOnly(cliCtx)
 			}
@@ -1171,7 +1180,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 				// Nothing was sent. The same message runs again as a turn of an HTTP account,
 				// which also reports what is wrong with the account, if anything is.
 				codexHTTPUntil = time.Now().Add(cliproxyexecutor.UpstreamHTTPPeriod)
-				httpRetry = &cliproxyexecutor.WebsocketInput{Payload: payload, Epoch: msgEpoch}
+				httpRetry = &cliproxyexecutor.WebsocketInput{Payload: payload, Epoch: inputEpoch.Load()}
 				forgetPinnedAuth()
 				upstreamMode, upstreamWebsocketAuthID = responsesWebsocketUpstreamModeUnknown, ""
 				break

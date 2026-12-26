@@ -868,35 +868,45 @@ func sameCanonicalModelKey(left, right string) bool {
 }
 
 func authWebsocketsEnabled(auth *Auth) bool {
+	enabled, _ := authWebsocketsSetting(auth)
+	return enabled
+}
+
+func authWebsocketsSetting(auth *Auth) (enabled, explicit bool) {
 	if auth == nil {
-		return false
+		return false, false
 	}
-	if len(auth.Attributes) > 0 {
-		if raw := strings.TrimSpace(auth.Attributes["websockets"]); raw != "" {
-			parsed, errParse := strconv.ParseBool(raw)
-			if errParse == nil {
-				return parsed
-			}
+	if raw := strings.TrimSpace(auth.Attributes["websockets"]); raw != "" {
+		if parsed, errParse := strconv.ParseBool(raw); errParse == nil {
+			return parsed, true
 		}
 	}
-	if len(auth.Metadata) == 0 {
-		return false
-	}
-	raw, ok := auth.Metadata["websockets"]
-	if !ok || raw == nil {
-		return false
-	}
-	switch v := raw.(type) {
+	switch v := auth.Metadata["websockets"].(type) {
 	case bool:
-		return v
+		return v, true
 	case string:
-		parsed, errParse := strconv.ParseBool(strings.TrimSpace(v))
-		if errParse == nil {
-			return parsed
+		if parsed, errParse := strconv.ParseBool(strings.TrimSpace(v)); errParse == nil {
+			return parsed, true
 		}
-	default:
 	}
-	return false
+	return false, false
+}
+
+// UsesUpstreamWebsocketByDefault reports whether auth is a ChatGPT login on the default endpoint
+// without a websockets setting of its own.
+func UsesUpstreamWebsocketByDefault(auth *Auth) bool {
+	if auth == nil || !strings.EqualFold(strings.TrimSpace(auth.Provider), "codex") || auth.AuthKind() == AuthKindAPIKey ||
+		strings.TrimSpace(auth.Attributes["api_key"]) != "" || strings.TrimSpace(auth.Attributes["base_url"]) != "" || IsCodexUseSIWC(auth) {
+		return false
+	}
+	_, explicit := authWebsocketsSetting(auth)
+	return !explicit
+}
+
+// UsesUpstreamWebsocket reports whether a downstream websocket turn on auth goes to an upstream
+// websocket: the login's own setting decides, then the default for this request.
+func UsesUpstreamWebsocket(ctx context.Context, auth *Auth) bool {
+	return authWebsocketsEnabled(auth) || cliproxyexecutor.DefaultUpstreamWebsocket(ctx) && UsesUpstreamWebsocketByDefault(auth)
 }
 
 func preferCodexWebsocketAuths(ctx context.Context, provider string, available []*Auth) []*Auth {

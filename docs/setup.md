@@ -317,7 +317,8 @@ experimental_bearer_token = "<access key>"
 ```
 
 `supports_websockets = true` lets Codex use the WebSocket transport through the hub, which is
-noticeably faster than plain HTTP streaming.
+noticeably faster than plain HTTP streaming. The Codex account needs no setting: see
+[Codex over WebSockets](providers.md#codex-over-websockets).
 
 ### Keep your normal setup: a second config directory
 

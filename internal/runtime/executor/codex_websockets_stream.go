@@ -230,6 +230,9 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		}
 	}
 	cliproxyexecutor.MarkUpstreamAttempt(ctx)
+	if downstreamTurn {
+		sess.linkFor(conn).limitDelivery(true)
+	}
 	if errSend := writeCodexWebsocketMessage(sess, conn, wsReqBody); errSend != nil {
 		errSend = mapCodexWebsocketWriteError(sess, conn, errSend)
 		helps.RecordAPIWebsocketError(ctx, e.cfg, "send", errSend)
@@ -327,6 +330,10 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		sess.setMultiAgentV2Optimized(conn, optimizeMultiAgentV2 && !multiAgentV2Conflict)
 	}
 
+	if link := sess.linkFor(conn); downstreamTurn && link != nil && !link.data.Load() && ojson.GetBytesNoCopy(wsReqBody, "generate").Raw == "false" {
+		go link.expectData(closer)
+	}
+
 	if input := cliproxyexecutor.WebsocketInputFromContext(ctx); input != nil && e.cfg != nil && (e.cfg.Codex.ResponseSteering || e.cfg.CodexResponseSteering) {
 		return e.streamCodexDuplex(ctx, auth, req, opts, sess, conn, readCh, input, prepared, reporter, upstreamHeaders, unlockStreamSession), nil
 	}
@@ -388,8 +395,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 					_ = closer.Close()
 				}
 				helps.RecordAPIWebsocketError(ctx, e.cfg, "read", mappedErr)
-				reporter.PublishFailure(ctx, mappedErr)
-				return nil, mappedErr
+				return nil, mappedErr // the deferred TrackFailure reports it
 			}
 			// Count every message ReadMessage returns, including the ones this loop goes on to skip,
 			// so a peer sending only skippable text frames still closes the window. Control frames
@@ -715,7 +721,9 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 				terminateReason = "read_error"
 				terminateErr = mappedErr
 				helps.RecordAPIWebsocketError(ctx, e.cfg, "read", mappedErr)
-				reporter.PublishFailure(ctx, mappedErr)
+				if !cliproxyexecutor.UpstreamWebsocketUnavailable(mappedErr) {
+					reporter.PublishFailure(ctx, mappedErr)
+				}
 				_ = send(cliproxyexecutor.StreamChunk{Err: mappedErr})
 				return
 			}
@@ -928,7 +936,7 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 		if useSIWC {
 			baseURL = defaultOpenAISIWCBaseURL
 		} else {
-			baseURL = "https://chatgpt.com/backend-api/codex"
+			baseURL = codexDefaultBaseURL
 		}
 	}
 	var err error

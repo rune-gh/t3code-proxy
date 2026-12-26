@@ -48,6 +48,8 @@ func effectiveSDKConfig(cfg *config.Config) *config.SDKConfig {
 	sdkCfg := cfg.SDKConfig
 	sdkCfg.CodexOrphanDelegationCompatibility = cfg.Codex.OrphanDelegationCompatibility
 	sdkCfg.CodexResponseSteering = cfg.Codex.ResponseSteering
+	// Over a websocket, payload rules see only the new items of a turn, so a rule about input keeps HTTP.
+	sdkCfg.CodexDefaultWebsocket = cfg.Routing.SessionAffinity && !cfg.Home.Enabled && !cfg.Codex.ResponseSteering && !cfg.Payload.Touches("input")
 	if cfg.CommercialMode {
 		sdkCfg.RequestLog = false
 	}

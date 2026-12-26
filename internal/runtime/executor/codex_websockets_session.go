@@ -3,7 +3,9 @@ package executor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -843,9 +845,17 @@ func (e *CodexWebsocketsExecutor) readUpstreamLoop(sess *codexWebsocketSession, 
 		if errRead != nil {
 			sess.connMu.Lock()
 			recoverTransport := sess.recoverTransport
+			authID := sess.authID
 			sess.connMu.Unlock()
-			if recoverTransport {
+			if link != nil && link.deaf.Load() {
+				e.failures.add(authID)
+				errRead = &cliproxyexecutor.UpstreamWebsocketTurnError{Cause: errRead, NotSent: true, Unavailable: true}
+			} else if recoverTransport {
 				errRead = codexWebsocketTurnTransportError(errRead)
+				// net.ErrClosed is the hub's own close, for example because the client left.
+				if cliproxyexecutor.IsUpstreamWebsocketTurnError(errRead) && !errors.Is(errRead, net.ErrClosed) && sess.hasActiveTurn(conn) {
+					e.failures.lose(authID)
+				}
 			}
 			sess.markTerminalError(conn, errRead)
 			invalidate := func() {
@@ -871,6 +881,10 @@ func (e *CodexWebsocketsExecutor) readUpstreamLoop(sess *codexWebsocketSession, 
 			return
 		}
 		link.hear()
+		if link != nil {
+			link.data.Store(true)
+			link.limitDelivery(false)
+		}
 
 		if msgType != websocket.TextMessage {
 			if msgType == websocket.BinaryMessage {

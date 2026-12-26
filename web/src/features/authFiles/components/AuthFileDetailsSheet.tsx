@@ -264,7 +264,13 @@ export function AuthFileDetailsSheet(props: AuthFileDetailsSheetProps) {
                         disabled={disableControls || editor.saving || !editor.json}
                         ariaLabel={t('auth_files.websockets_label')}
                       />
-                      <div className="hint">{t('auth_files.websockets_hint')}</div>
+                      <div className="hint">
+                        {t(
+                          supportsAuthFileSiwc(editor.providerKey)
+                            ? 'auth_files.websockets_hint_codex'
+                            : 'auth_files.websockets_hint'
+                        )}
+                      </div>
                     </div>
                   )}
                   {supportsAuthFileSiwc(editor.providerKey) && (

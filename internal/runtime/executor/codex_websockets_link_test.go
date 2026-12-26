@@ -3,10 +3,13 @@ package executor
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -27,6 +30,7 @@ type linkFixture struct {
 	pings atomic.Int32
 	// silentFrom is the first connection that never answers, counted from 1.
 	silentFrom atomic.Int32
+	unanswered atomic.Bool // creates are received but not answered
 	creates    chan string
 	silence    chan struct{}
 }
@@ -63,6 +67,9 @@ func newLinkFixture(t *testing.T) *linkFixture {
 				return
 			}
 			f.creates <- string(body)
+			if f.unanswered.Load() {
+				continue
+			}
 			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.created","response":{"id":"resp-1"}}`))
 			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"resp-1","status":"completed","output":[]}}`))
 		}
@@ -238,5 +245,66 @@ func TestCodexWebsocketLinkFreshnessUsesWallClock(t *testing.T) {
 		if got := link.fresh(); got != tc.fresh {
 			t.Errorf("fresh() %v after the last frame = %v, want %v", tc.age, got, tc.fresh)
 		}
+	}
+}
+
+// Windows has its own numbers for a reset connection. A read deadline is the hub's own and no loss.
+func TestCodexWebsocketTurnTransportErrorRecognizesResets(t *testing.T) {
+	for err, lost := range map[error]bool{
+		syscall.ECONNRESET: true, syscall.Errno(10053): true, syscall.Errno(10054): true,
+		os.ErrDeadlineExceeded: false,
+	} {
+		wrapped := &net.OpError{Op: "read", Net: "tcp", Err: err}
+		if got := cliproxyexecutor.IsUpstreamWebsocketTurnError(codexWebsocketTurnTransportError(wrapped)); got != lost {
+			t.Errorf("%v (%d): lost = %v, want %v", err, err, got, lost)
+		}
+	}
+}
+
+// The limit must be on only while a create may be undelivered: a longer outage during an answer is
+// survived today.
+func TestCodexWebsocketDeliveryLimitEndsWithTheFirstAnswer(t *testing.T) {
+	f := newLinkFixture(t)
+	if errTurn := f.turn(false); errTurn != nil {
+		t.Fatal(errTurn)
+	}
+	link := f.exec.getOrCreateSession("link").link
+	if link.limited.Load() {
+		t.Fatal("the delivery limit stayed on after the answer")
+	}
+	raw, errRaw := link.conn.UnderlyingConn().(syscall.Conn).SyscallConn()
+	if errRaw != nil {
+		t.Fatal(errRaw)
+	}
+	errControl := raw.Control(func(fd uintptr) {
+		for _, limit := range []time.Duration{codexWebsocketDeliveryLimit, 0} {
+			if errLimit := setUndeliveredLimit(fd, limit); errLimit != nil {
+				t.Errorf("setUndeliveredLimit(%v): %v", limit, errLimit)
+			}
+		}
+	})
+	if errControl != nil {
+		t.Fatal(errControl)
+	}
+}
+
+// A user who stops a turn closes the connection from the hub's side. That says nothing about the
+// network and must not move the account to HTTP.
+func TestCodexWebsocketStoppedTurnsAreNoLosses(t *testing.T) {
+	f := newLinkFixture(t)
+	f.unanswered.Store(true)
+	for range 3 {
+		ended := make(chan error, 1)
+		go func() { ended <- f.turn(false) }()
+		select {
+		case <-f.creates:
+		case errTurn := <-ended:
+			t.Fatalf("the turn did not use the websocket: %v", errTurn)
+		}
+		f.exec.CloseExecutionSession("link")
+		<-ended
+	}
+	if f.exec.failures.active(f.auth.ID) {
+		t.Fatal("stopped turns moved the account to HTTP")
 	}
 }

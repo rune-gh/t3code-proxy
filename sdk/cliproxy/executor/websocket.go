@@ -86,6 +86,19 @@ func UpstreamWebsocketUnavailable(err error) bool {
 	return errors.As(err, &turnErr) && turnErr.Unavailable
 }
 
+type defaultUpstreamWebsocketContextKey struct{}
+
+// WithDefaultUpstreamWebsocket lets a downstream websocket turn use an upstream websocket on
+// logins that have no websockets setting.
+func WithDefaultUpstreamWebsocket(ctx context.Context) context.Context {
+	return context.WithValue(ctx, defaultUpstreamWebsocketContextKey{}, true)
+}
+
+// DefaultUpstreamWebsocket reports whether logins without a websockets setting use one.
+func DefaultUpstreamWebsocket(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(defaultUpstreamWebsocketContextKey{}) != nil
+}
+
 type upstreamHTTPOnlyContextKey struct{}
 
 // WithUpstreamHTTPOnly makes a downstream websocket turn use an HTTP upstream.

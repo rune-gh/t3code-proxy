@@ -331,6 +331,7 @@
     "use_siwc_hint": "Use the bound SIWC credential when enabled. Turning this off only disables SIWC and preserves binding data. Complete binding before enabling.",
     "websockets_label": "WebSockets (websockets)",
     "websockets_hint": "Use the Responses API websocket transport for this account.",
+    "websockets_hint_codex": "Upload only what is new in each turn when the official Codex client connects over a WebSocket and session affinity is on. On by default. The hub uses HTTP when a WebSocket does not work. Turn it off to always use HTTP.",
     "using_api_label": "Use official API (using_api)",
     "using_api_hint": "Use the official xAI API when enabled; use Grok CLI chat-proxy when disabled.",
     "policy_alias_name": "Alias",

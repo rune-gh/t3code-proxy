@@ -222,16 +222,29 @@ export const readAuthFileDisableCooling = (value: Record<string, unknown>): bool
 export const supportsAuthFileWebsockets = (providerKey: string): boolean =>
   AUTH_FILE_WEBSOCKET_PROVIDERS.has(normalizeProviderKey(providerKey));
 
-export const readAuthFileWebsockets = (value: Record<string, unknown>): boolean =>
-  parseDisableCoolingValue(value.websockets ?? value.websocket) ?? false;
+/** ChatGPT logins on the default endpoint use a WebSocket unless the file says otherwise. */
+export const usesWebsocketsByDefault = (
+  providerKey: string,
+  value: Record<string, unknown>
+): boolean =>
+  normalizeProviderKey(providerKey) === 'codex' && !value.base_url && !readAuthFileUseSiwc(value);
 
+export const readAuthFileWebsockets = (
+  providerKey: string,
+  value: Record<string, unknown>
+): boolean =>
+  parseDisableCoolingValue(value.websockets ?? value.websocket) ??
+  usesWebsocketsByDefault(providerKey, value);
+
+/** `null` removes the setting, which returns the account to its default. */
 export const applyAuthFileWebsockets = (
   value: Record<string, unknown>,
-  websockets: boolean
+  websockets: boolean | null
 ): Record<string, unknown> => {
   const next = { ...value };
   delete next.websocket;
-  next.websockets = websockets;
+  delete next.websockets;
+  if (websockets !== null) next.websockets = websockets;
   return next;
 };
 

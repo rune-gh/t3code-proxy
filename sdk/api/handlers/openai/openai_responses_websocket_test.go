@@ -4444,7 +4444,7 @@ func TestResponsesWebsocketUsesUpstreamWebsocketPassthroughForXAI(t *testing.T) 
 
 	base := handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager)
 	h := NewOpenAIResponsesAPIHandler(base)
-	if !h.responsesWebsocketUsesUpstreamWebsocketPassthrough(modelName) {
+	if !h.responsesWebsocketUsesUpstreamWebsocketPassthrough(context.Background(), modelName) {
 		t.Fatalf("expected xai websocket upstream passthrough for %s", modelName)
 	}
 }

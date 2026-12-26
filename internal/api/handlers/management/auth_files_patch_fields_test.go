@@ -232,6 +232,34 @@ func TestPatchAuthFileFields_WebsocketsFalseIsUpdate(t *testing.T) {
 	}
 }
 
+// The panel sends null to return an account to its default transport.
+func TestPatchAuthFileFields_WebsocketsNullClearsTheSetting(t *testing.T) {
+	t.Setenv("MANAGEMENT_PASSWORD", "")
+
+	manager := coreauth.NewManager(&memoryAuthStore{}, nil, nil)
+	record := &coreauth.Auth{
+		ID: "codex.json", FileName: "codex.json", Provider: "codex",
+		Attributes: map[string]string{"path": "/tmp/codex.json", "websockets": "false"},
+		Metadata:   map[string]any{"type": "codex", "websockets": false},
+	}
+	if _, errRegister := manager.Register(context.Background(), record); errRegister != nil {
+		t.Fatalf("failed to register auth record: %v", errRegister)
+	}
+	h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: t.TempDir()}, manager)
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodPatch, "/v8/management/auth-files/fields", strings.NewReader(`{"name":"codex.json","websockets":null}`))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	h.PatchAuthFileFields(ctx)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	updated, _ := manager.GetByID("codex.json")
+	if value, explicit := authWebsocketsValue(updated); explicit {
+		t.Fatalf("websockets = %v is still set", value)
+	}
+}
+
 func TestPatchAuthFileFields_ArbitraryFieldsPersistToFile(t *testing.T) {
 	t.Setenv("MANAGEMENT_PASSWORD", "")
 

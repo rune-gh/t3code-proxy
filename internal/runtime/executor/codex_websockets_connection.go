@@ -150,10 +150,17 @@ func codexWebsocketTurnTransportError(err error) error {
 	} else if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) &&
 		!errors.Is(err, net.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) &&
 		!errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.ECONNABORTED) &&
-		!errors.Is(err, syscall.EPIPE) {
+		!errors.Is(err, syscall.EPIPE) && !isWinsockLoss(err) {
 		return err
 	}
 	return &cliproxyexecutor.UpstreamWebsocketTurnError{Cause: err}
+}
+
+// isWinsockLoss covers what Windows reports for a reset connection. Its errors have their own
+// numbers, which the portable syscall names do not match.
+func isWinsockLoss(err error) bool {
+	const connAborted, connReset = syscall.Errno(10053), syscall.Errno(10054)
+	return errors.Is(err, connAborted) || errors.Is(err, connReset)
 }
 
 // codexWebsocketTurnEventID lets a lost turn's error carry the create's event_id.
