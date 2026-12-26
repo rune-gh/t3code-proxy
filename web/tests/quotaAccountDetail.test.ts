@@ -220,7 +220,7 @@ describe('accounts table rows', () => {
     );
     expect(markup).toContain('API usage');
     expect(markup).toContain('$0.39 of $15 spent');
-    expect(markup).toContain('Resets ');
+    expect(markup).toContain('resets ');
   });
 
   test('accounts without a pool get the same disclosure rows', () => {

@@ -1,7 +1,9 @@
 import { useTranslation } from 'react-i18next';
 import type { PluginQuotaMetric, PluginQuotaState } from '@/types';
-import { QuotaMeter } from '../../components/QuotaMeter';
-import type { QuotaBodyProps } from '../../types';
+import { QuotaMeter, TABLE_LOW_THRESHOLD } from '../../components/QuotaMeter';
+import { formatPoolPercent } from '../../poolFormat';
+import { QuotaResetLabel } from '../../components/QuotaResetLabel';
+import { namesPlan, type QuotaBodyProps } from '../../types';
 
 const formatReset = (value: string | undefined): string => {
   if (!value) return '-';
@@ -19,16 +21,16 @@ const formatMetric = (metric: PluginQuotaMetric): string => {
   return metric.unit ? `${value} ${metric.unit}` : value;
 };
 
-export function PluginQuotaBody({ quota, classes }: QuotaBodyProps<PluginQuotaState>) {
+export function PluginQuotaBody({ quota, classes, detail }: QuotaBodyProps<PluginQuotaState>) {
   const { t } = useTranslation();
   const plan =
     quota.subscription?.tierName || quota.subscription?.plan || quota.subscription?.tierId;
 
   return (
     <>
-      {(plan || quota.summary.length > 0) && (
+      {(namesPlan(plan, detail) || quota.summary.length > 0) && (
         <div className={classes.codexPlan}>
-          {plan && (
+          {namesPlan(plan, detail) && (
             <span className={classes.codexPlanItem} data-quota-plan="">
               <span className={classes.codexPlanLabel}>{t('plugin_quota.plan_label')}</span>
               <span className={classes.codexPlanValue}>{plan}</span>
@@ -65,12 +67,23 @@ export function PluginQuotaBody({ quota, classes }: QuotaBodyProps<PluginQuotaSt
                     </span>
                     <div className={classes.quotaMeta}>
                       <span className={classes.quotaPercent}>
-                        {t('plugin_quota.remaining_percent', { percent })}
+                        {detail
+                          ? formatPoolPercent(percent)
+                          : t('plugin_quota.remaining_percent', { percent })}
                       </span>
-                      <span className={classes.quotaReset}>{formatReset(bucket.resetTime)}</span>
+                      <QuotaResetLabel
+                        display={{ absolute: formatReset(bucket.resetTime), relative: null }}
+                        classes={classes}
+                        atMs={detail && bucket.resetAtMs}
+                      />
                     </div>
                   </div>
-                  <QuotaMeter percent={percent} classes={classes} index={index} />
+                  <QuotaMeter
+                    percent={percent}
+                    classes={classes}
+                    index={index}
+                    lowBelow={detail && TABLE_LOW_THRESHOLD}
+                  />
                 </div>
               );
             })}

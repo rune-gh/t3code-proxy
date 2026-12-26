@@ -2,6 +2,11 @@
 
 $line: 28px;
 
+// Sizes the opened row's details to the visible table, which can be narrower than the table itself.
+.container {
+  container-type: inline-size;
+}
+
 /* Accounts table under a pool. Meters are neutral; status shows as text too. */
 
 // Fixed layout: column widths come from the header, never from cell text, so a
@@ -47,8 +52,9 @@ $line: 28px;
   width: 76px;
 }
 
+// Fits "resets Wed 12:55 PM".
 .colWindow {
-  width: 122px;
+  width: 140px;
 }
 
 .colReset {
@@ -57,7 +63,7 @@ $line: 28px;
 
 // Fits the count over its expiry date plus the "Use reset" button.
 .colCredits {
-  width: 232px;
+  width: 214px;
 }
 
 .accountCell {
@@ -190,7 +196,7 @@ $line: 28px;
 // Count over the soonest expiry.
 .creditInfo {
   // Holds the longest expiry, so the buttons line up from row to row.
-  min-width: 112px;
+  min-width: 108px;
 
   span {
     display: block;
@@ -310,13 +316,25 @@ $line: 28px;
 
 .detailRow td,
 .detailRowOrdered td {
-  padding: var(--space-1) var(--space-3) var(--space-4) calc(var(--space-3) + 18px);
+  padding: var(--space-1) var(--space-3) var(--space-4) var(--detail-inset);
   border-bottom: 1px solid var(--border);
   white-space: normal;
 }
 
-.detailRowOrdered td {
-  padding-left: calc(var(--space-3) + 48px);
+.detailRow {
+  --detail-inset: calc(var(--space-3) + 18px);
+}
+
+.detailRowOrdered {
+  --detail-inset: calc(var(--space-3) + 48px);
+}
+
+// The table scrolls sideways from here down; the details stay in view (AccountDetail.module.scss).
+@container (max-width: 719px) {
+  .detailRow,
+  .detailRowOrdered {
+    --detail-inset: var(--space-3);
+  }
 }
 
 .detailRow:last-child td,

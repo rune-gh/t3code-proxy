@@ -27,6 +27,7 @@ import {
   TableRow,
 } from '@/components/ui/Table';
 import type { PoolAccountRow, WindowReading } from '../accountRows';
+import { listsLimitsByGroup } from '../liveWindows';
 import { countResets, validResets, type BankedResetsByAccount } from '../bankedResets/model';
 import type { PoolProvider } from '../poolModel';
 import {
@@ -72,6 +73,8 @@ export interface PoolAccountsTableProps {
   /** Auth index whose reset is being redeemed. */
   redeeming?: string | null;
   onUseReset?: (row: PoolAccountRow) => void;
+  /** Accounts whose last reset got no answer: they retry it instead of using another. */
+  unansweredResets?: ReadonlySet<string>;
   /** An account's full detail, shown in a row beneath it when its name is opened. */
   renderDetail?: (row: PoolAccountRow) => ReactNode;
 }
@@ -98,8 +101,8 @@ function Meter({
   reading: WindowReading | null;
   label: string;
   locale: string;
-  /** Shows the window's reset under the meter: how long from `now`, and the time if it fits. */
-  reset?: { now: number; exact: boolean };
+  /** Shows the window's reset under the meter: how long from `now`, and the time if there is room. */
+  reset?: { now: number; exact: boolean; stacked?: boolean };
 }) {
   const { t } = useTranslation();
   if (!reading) {
@@ -142,10 +145,14 @@ function Meter({
     <>
       {meter}
       <span className={styles.cellReset} title={time}>
-        {reset.exact
-          ? t('quota_accounts.resets_exact', { time, duration })
-          : t('quota_accounts.resets_in', { duration })}
+        {reset.stacked
+          ? t('quota_accounts.resets_at', { time })
+          : reset.exact
+            ? t('quota_accounts.resets_exact', { time, duration })
+            : t('quota_accounts.resets_in', { duration })}
       </span>
+      {/* A narrow column has no room for both on one line. */}
+      {reset.stacked && <span className={styles.cellReset}>{duration}</span>}
     </>
   );
 }
@@ -162,6 +169,7 @@ export function PoolAccountsTable({
   banked,
   redeeming,
   onUseReset,
+  unansweredResets,
   renderDetail,
 }: PoolAccountsTableProps) {
   const { t } = useTranslation();
@@ -216,11 +224,12 @@ export function PoolAccountsTable({
   // The window that orders accounts (each group's longest) always shows its reset. A shorter one
   // does once it is empty, because then it is what the account waits for.
   const resetKeys = new Set(generic ? resetColumns?.map((column) => column.key) : ['seven_day']);
-  const resetFor = (key: string, reading: WindowReading | null | undefined) =>
+  // Opening the row adds the others, in full, unless the details below list every limit anyway.
+  const resetFor = (key: string, reading: WindowReading | null | undefined, expanded: boolean) =>
     resetKeys.has(key)
       ? { now, exact: !grouped }
-      : reading?.remaining === 0
-        ? { now, exact: false }
+      : reading?.remaining === 0 || (expanded && !listsLimitsByGroup(provider))
+        ? { now, exact: !grouped, stacked: !grouped }
         : undefined;
 
   const columnCount = 3 + (generic ? windowColumns.length : 2) + (showCredits ? 1 : 0);
@@ -251,38 +260,42 @@ export function PoolAccountsTable({
 
   const renderCredits = (row: PoolAccountRow) => {
     const entry = banked?.[row.authIndex];
-    if (!entry || (entry.status === 'loading' && entry.resets.length === 0)) {
-      return <span className={styles.muted}>{t('quota_accounts.credits_loading')}</span>;
-    }
-    if (entry.status === 'error') {
-      return (
-        <span className={styles.muted} title={entry.error}>
-          {t('quota_accounts.credits_unavailable')}
-        </span>
-      );
-    }
-    const resets = validResets(entry.resets, now);
+    const loading = !entry || (entry.status === 'loading' && entry.resets.length === 0);
+    const resets = validResets(entry?.resets, now);
     const count = countResets(resets);
     const expiresAt = resets[0]?.expiresAt ?? null;
+    // Retrying does not depend on the listing: the lost claim may have spent the last reset.
+    const retry = unansweredResets?.has(row.authIndex) ?? false;
     return (
       <span className={styles.credits}>
         <span className={styles.creditInfo}>
-          <span className={styles.creditCount}>{count}</span>
-          {expiresAt !== null && (
-            <span className={styles.muted}>
-              {t('quota_accounts.credit_expires', { date: formatMonthDay(expiresAt, locale) })}
+          {loading ? (
+            <span className={styles.muted}>{t('quota_accounts.credits_loading')}</span>
+          ) : entry.status === 'error' ? (
+            <span className={styles.muted} title={entry.error}>
+              {t('quota_accounts.credits_unavailable')}
             </span>
+          ) : (
+            <>
+              <span className={styles.creditCount}>{count}</span>
+              {expiresAt !== null && (
+                <span className={styles.muted}>
+                  {t('quota_accounts.credit_expires', { date: formatMonthDay(expiresAt, locale) })}
+                </span>
+              )}
+            </>
           )}
         </span>
-        {count > 0 && onUseReset && (
+        {(retry || count > 0) && onUseReset && (
           <Button
             variant="secondary"
             size="sm"
             disabled={row.disabled || (redeeming !== null && redeeming !== undefined)}
             loading={redeeming === row.authIndex}
+            title={retry ? t('claude_reset.unknown') : undefined}
             onClick={() => onUseReset(row)}
           >
-            {t('quota_accounts.use_reset')}
+            {t(retry ? 'quota_accounts.retry_reset' : 'quota_accounts.use_reset')}
           </Button>
         )}
       </span>
@@ -348,236 +361,238 @@ export function PoolAccountsTable({
           </Button>
         </div>
       )}
-      <Table
-        className={grouped ? `${styles.table} ${styles.groupedTable}` : styles.table}
-        cols={
-          <>
-            <col className={routing ? styles.colOrderedAccount : styles.colAccount} />
-            <col className={styles.colPlan} />
-            <col className={styles.colWeight} />
-            {generic ? (
-              windowColumns.map((column) => (
-                <col
-                  key={column.key}
-                  className={
-                    resetKeys.has(column.key) && !grouped ? styles.colReset : styles.colWindow
-                  }
-                />
-              ))
-            ) : (
-              <>
-                <col className={styles.colWindow} />
-                <col className={styles.colReset} />
-              </>
-            )}
-            {showCredits && <col className={styles.colCredits} />}
-          </>
-        }
-        aria-label={t('quota_accounts.table_label', { provider: providerLabel })}
-      >
-        <TableHeader>
-          <TableRow>
-            <TableHead rowSpan={headRows}>{t('quota_accounts.col_account')}</TableHead>
-            <TableHead rowSpan={headRows}>{t('quota_accounts.col_plan')}</TableHead>
-            <TableHead alignRight rowSpan={headRows} title={t('quota_accounts.col_weight_hint')}>
-              {t('quota_accounts.col_weight')}
-            </TableHead>
-            {grouped ? (
-              groups.map((group) => (
-                <TableHead
-                  key={group.name}
-                  colSpan={group.span}
-                  scope="colgroup"
-                  className={styles.groupHead}
-                >
-                  {group.name}
-                </TableHead>
-              ))
-            ) : generic ? (
-              windowColumns.map((column) => (
-                <TableHead key={column.key} title={column.label}>
-                  {column.label}
-                </TableHead>
-              ))
-            ) : (
-              <>
-                <TableHead>{labels.fiveHour}</TableHead>
-                <TableHead>{labels.weekly}</TableHead>
-              </>
-            )}
-            {showCredits && <TableHead>{t('quota_accounts.col_banked')}</TableHead>}
-          </TableRow>
-          {grouped && (
+      <div className={styles.container}>
+        <Table
+          className={grouped ? `${styles.table} ${styles.groupedTable}` : styles.table}
+          cols={
+            <>
+              <col className={routing ? styles.colOrderedAccount : styles.colAccount} />
+              <col className={styles.colPlan} />
+              <col className={styles.colWeight} />
+              {generic ? (
+                windowColumns.map((column) => (
+                  <col
+                    key={column.key}
+                    className={
+                      resetKeys.has(column.key) && !grouped ? styles.colReset : styles.colWindow
+                    }
+                  />
+                ))
+              ) : (
+                <>
+                  <col className={styles.colWindow} />
+                  <col className={styles.colReset} />
+                </>
+              )}
+              {showCredits && <col className={styles.colCredits} />}
+            </>
+          }
+          aria-label={t('quota_accounts.table_label', { provider: providerLabel })}
+        >
+          <TableHeader>
             <TableRow>
-              {windowColumns!.map((column) => (
-                <TableHead
-                  key={column.key}
-                  scope="col"
-                  title={column.label}
-                  className={startsGroup(column.key) ? styles.periodFirst : styles.period}
-                >
-                  {column.period}
-                </TableHead>
-              ))}
+              <TableHead rowSpan={headRows}>{t('quota_accounts.col_account')}</TableHead>
+              <TableHead rowSpan={headRows}>{t('quota_accounts.col_plan')}</TableHead>
+              <TableHead alignRight rowSpan={headRows} title={t('quota_accounts.col_weight_hint')}>
+                {t('quota_accounts.col_weight')}
+              </TableHead>
+              {grouped ? (
+                groups.map((group) => (
+                  <TableHead
+                    key={group.name}
+                    colSpan={group.span}
+                    scope="colgroup"
+                    className={styles.groupHead}
+                  >
+                    {group.name}
+                  </TableHead>
+                ))
+              ) : generic ? (
+                windowColumns.map((column) => (
+                  <TableHead key={column.key} title={column.label}>
+                    {column.label}
+                  </TableHead>
+                ))
+              ) : (
+                <>
+                  <TableHead>{labels.fiveHour}</TableHead>
+                  <TableHead>{labels.weekly}</TableHead>
+                </>
+              )}
+              {showCredits && <TableHead>{t('quota_accounts.col_banked')}</TableHead>}
             </TableRow>
-          )}
-        </TableHeader>
-        <TableBody>
-          {rows.map((row, index) => {
-            const expanded = open.has(row.authIndex);
-            const detailId = `pool-account-${provider}-${row.authIndex}`;
-            const statuses = statusesOf(row);
-            const inlineReset = renderInlineReset(row);
-            return (
-              <Fragment key={row.authIndex}>
-                <TableRow
-                  onDragOver={(event) => {
-                    if (!dragging || routing?.disabled) return;
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = 'move';
-                    setTarget(row.authIndex);
-                  }}
-                  onDragLeave={(event) => {
-                    if (!event.currentTarget.contains(event.relatedTarget as Node | null))
-                      setTarget(null);
-                  }}
-                  onDrop={(event) => {
-                    if (!dragging) return;
-                    event.preventDefault();
-                    move(dragging, row.authIndex);
-                    cancelDrag();
-                  }}
-                  className={
-                    [
-                      row.disabled ? styles.disabledRow : '',
-                      expanded ? styles.openRow : '',
-                      dragging === row.authIndex ? styles.dragging : '',
-                      target === row.authIndex && dragging !== target
-                        ? rows.findIndex((item) => item.authIndex === dragging) > index
-                          ? styles.dropBefore
-                          : styles.dropAfter
-                        : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' ') || undefined
-                  }
-                >
-                  <TableCell className={styles.accountCell}>
-                    <div className={styles.account}>
-                      {routing && (
-                        <AccountGrip
-                          label={row.label}
-                          position={index}
-                          count={rows.length}
-                          disabled={routing.disabled || rows.length < 2}
-                          onStart={() => setDragging(row.authIndex)}
-                          onEnd={cancelDrag}
-                          onStep={(delta) => move(row.authIndex, rows[index + delta]?.authIndex)}
-                        />
-                      )}
-                      {renderDetail ? (
-                        <button
-                          type="button"
-                          className={styles.disclosure}
-                          aria-expanded={expanded}
-                          aria-controls={expanded ? detailId : undefined}
-                          title={row.label}
-                          onClick={() => toggle(row.authIndex)}
-                        >
-                          <IconChevronDown
-                            size={14}
-                            aria-hidden="true"
-                            className={expanded ? styles.chevronOpen : styles.chevron}
+            {grouped && (
+              <TableRow>
+                {windowColumns!.map((column) => (
+                  <TableHead
+                    key={column.key}
+                    scope="col"
+                    title={column.label}
+                    className={startsGroup(column.key) ? styles.periodFirst : styles.period}
+                  >
+                    {column.period}
+                  </TableHead>
+                ))}
+              </TableRow>
+            )}
+          </TableHeader>
+          <TableBody>
+            {rows.map((row, index) => {
+              const expanded = open.has(row.authIndex);
+              const detailId = `pool-account-${provider}-${row.authIndex}`;
+              const statuses = statusesOf(row);
+              const inlineReset = renderInlineReset(row);
+              return (
+                <Fragment key={row.authIndex}>
+                  <TableRow
+                    onDragOver={(event) => {
+                      if (!dragging || routing?.disabled) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = 'move';
+                      setTarget(row.authIndex);
+                    }}
+                    onDragLeave={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                        setTarget(null);
+                    }}
+                    onDrop={(event) => {
+                      if (!dragging) return;
+                      event.preventDefault();
+                      move(dragging, row.authIndex);
+                      cancelDrag();
+                    }}
+                    className={
+                      [
+                        row.disabled ? styles.disabledRow : '',
+                        expanded ? styles.openRow : '',
+                        dragging === row.authIndex ? styles.dragging : '',
+                        target === row.authIndex && dragging !== target
+                          ? rows.findIndex((item) => item.authIndex === dragging) > index
+                            ? styles.dropBefore
+                            : styles.dropAfter
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ') || undefined
+                    }
+                  >
+                    <TableCell className={styles.accountCell}>
+                      <div className={styles.account}>
+                        {routing && (
+                          <AccountGrip
+                            label={row.label}
+                            position={index}
+                            count={rows.length}
+                            disabled={routing.disabled || rows.length < 2}
+                            onStart={() => setDragging(row.authIndex)}
+                            onEnd={cancelDrag}
+                            onStep={(delta) => move(row.authIndex, rows[index + delta]?.authIndex)}
                           />
-                          <span className={styles.label} data-sensitive>
+                        )}
+                        {renderDetail ? (
+                          <button
+                            type="button"
+                            className={styles.disclosure}
+                            aria-expanded={expanded}
+                            aria-controls={expanded ? detailId : undefined}
+                            title={row.label}
+                            onClick={() => toggle(row.authIndex)}
+                          >
+                            <IconChevronDown
+                              size={14}
+                              aria-hidden="true"
+                              className={expanded ? styles.chevronOpen : styles.chevron}
+                            />
+                            <span className={styles.label} data-sensitive>
+                              {row.label}
+                            </span>
+                          </button>
+                        ) : (
+                          <span className={styles.label} data-sensitive title={row.label}>
                             {row.label}
                           </span>
-                        </button>
-                      ) : (
-                        <span className={styles.label} data-sensitive title={row.label}>
-                          {row.label}
-                        </span>
-                      )}
-                    </div>
-                    {(statuses.length > 0 || inlineReset) && (
-                      <div className={routing ? styles.statusLineOrdered : styles.statusLine}>
-                        {statuses.map((status) => (
-                          <span key={status.key} className={styles.status} title={status.hint}>
-                            <StatusDot
-                              tone={status.tone}
-                              className={styles.statusMark}
-                              aria-hidden="true"
-                            />
-                            {status.text}
-                          </span>
-                        ))}
-                        {inlineReset}
+                        )}
                       </div>
+                      {(statuses.length > 0 || inlineReset) && (
+                        <div className={routing ? styles.statusLineOrdered : styles.statusLine}>
+                          {statuses.map((status) => (
+                            <span key={status.key} className={styles.status} title={status.hint}>
+                              <StatusDot
+                                tone={status.tone}
+                                className={styles.statusMark}
+                                aria-hidden="true"
+                              />
+                              {status.text}
+                            </span>
+                          ))}
+                          {inlineReset}
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell className={styles.plan}>{formatPlanName(row.plan)}</TableCell>
+                    <TableCell
+                      alignRight
+                      className={styles.weight}
+                      title={t('quota_accounts.capacity_weight', {
+                        weight: formatWeight(row.weight),
+                      })}
+                    >
+                      {row.disabled || row.signIn === 'required'
+                        ? '—'
+                        : formatCapacity(capacityOf(row))}
+                    </TableCell>
+                    {generic ? (
+                      windowColumns.map((column) => (
+                        <TableCell
+                          key={column.key}
+                          className={startsGroup(column.key) ? styles.groupStart : undefined}
+                        >
+                          <Meter
+                            reading={row.windows[column.key] ?? null}
+                            label={column.label}
+                            locale={locale}
+                            reset={resetFor(column.key, row.windows[column.key], expanded)}
+                          />
+                        </TableCell>
+                      ))
+                    ) : (
+                      <>
+                        <TableCell>
+                          <Meter
+                            reading={row.fiveHour}
+                            label={labels.fiveHour}
+                            locale={locale}
+                            reset={resetFor('five_hour', row.fiveHour, expanded)}
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <Meter
+                            reading={row.weekly}
+                            label={labels.weekly}
+                            locale={locale}
+                            reset={resetFor('seven_day', row.weekly, expanded)}
+                          />
+                        </TableCell>
+                      </>
                     )}
-                  </TableCell>
-                  <TableCell className={styles.plan}>{formatPlanName(row.plan)}</TableCell>
-                  <TableCell
-                    alignRight
-                    className={styles.weight}
-                    title={t('quota_accounts.capacity_weight', {
-                      weight: formatWeight(row.weight),
-                    })}
-                  >
-                    {row.disabled || row.signIn === 'required'
-                      ? '—'
-                      : formatCapacity(capacityOf(row))}
-                  </TableCell>
-                  {generic ? (
-                    windowColumns.map((column) => (
-                      <TableCell
-                        key={column.key}
-                        className={startsGroup(column.key) ? styles.groupStart : undefined}
-                      >
-                        <Meter
-                          reading={row.windows[column.key] ?? null}
-                          label={column.label}
-                          locale={locale}
-                          reset={resetFor(column.key, row.windows[column.key])}
-                        />
-                      </TableCell>
-                    ))
-                  ) : (
-                    <>
-                      <TableCell>
-                        <Meter
-                          reading={row.fiveHour}
-                          label={labels.fiveHour}
-                          locale={locale}
-                          reset={resetFor('five_hour', row.fiveHour)}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <Meter
-                          reading={row.weekly}
-                          label={labels.weekly}
-                          locale={locale}
-                          reset={resetFor('seven_day', row.weekly)}
-                        />
-                      </TableCell>
-                    </>
+                    {showCredits && (
+                      <TableCell className={styles.creditsCell}>{renderCredits(row)}</TableCell>
+                    )}
+                  </TableRow>
+                  {expanded && renderDetail && (
+                    <tr
+                      className={routing ? styles.detailRowOrdered : styles.detailRow}
+                      id={detailId}
+                    >
+                      <td colSpan={columnCount}>{renderDetail(row)}</td>
+                    </tr>
                   )}
-                  {showCredits && (
-                    <TableCell className={styles.creditsCell}>{renderCredits(row)}</TableCell>
-                  )}
-                </TableRow>
-                {expanded && renderDetail && (
-                  <tr
-                    className={routing ? styles.detailRowOrdered : styles.detailRow}
-                    id={detailId}
-                  >
-                    <td colSpan={columnCount}>{renderDetail(row)}</td>
-                  </tr>
-                )}
-              </Fragment>
-            );
-          })}
-        </TableBody>
-      </Table>
+                </Fragment>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </div>
     </>
   );
 }

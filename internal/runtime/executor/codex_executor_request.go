@@ -7,7 +7,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	neturl "net/url"
 	"runtime"
 	"strconv"
 	"strings"
@@ -15,7 +14,6 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/klauspost/compress/zstd"
 	"github.com/rune-oai/t3code-proxy/internal/config"
 	"github.com/rune-oai/t3code-proxy/internal/misc"
 	"github.com/rune-oai/t3code-proxy/internal/registry"
@@ -196,23 +194,7 @@ func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.F
 	if doc != nil {
 		rawJSON = doc.Bytes()
 	}
-	wireBody := rawJSON
-	if e.cfg != nil && e.cfg.Codex.UpstreamRequestCompression && auth != nil &&
-		!codexAuthUsesAPIKey(auth) && !codexUseSIWCForRequest(ctx, auth, headers) &&
-		len(rawJSON) >= e.cfg.Codex.RequestCompressionMinBytes() {
-		parsedURL, errParse := neturl.Parse(url)
-		if errParse == nil && strings.EqualFold(parsedURL.Hostname(), "chatgpt.com") && strings.HasPrefix(parsedURL.Path, "/backend-api/codex/") {
-			encoder, errNewWriter := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
-			if errNewWriter == nil {
-				compressed := encoder.EncodeAll(rawJSON, nil)
-				if errClose := encoder.Close(); errClose != nil {
-					log.Errorf("codex executor: close request encoder error: %v", errClose)
-				} else if len(compressed) < len(rawJSON) {
-					wireBody = compressed
-				}
-			}
-		}
-	}
+	wireBody := e.compressRequest(url, rawJSON, auth, func() bool { return codexUseSIWCForRequest(ctx, auth, headers) })
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(wireBody))
 	if err != nil {
 		return nil, nil, err
@@ -315,7 +297,7 @@ func decodeCodexUpstreamResponse(resp *http.Response) error {
 }
 
 // doCodexRequest retries a rejected zstd body once without rerunning payload rules.
-func doCodexRequest(client *http.Client, req *http.Request, upstreamBody []byte, prepareHeaders func(*http.Request), responseReady func(*http.Response)) (*http.Response, error) {
+func (e *CodexExecutor) doCodexRequest(client *http.Client, req *http.Request, upstreamBody []byte, prepareHeaders func(*http.Request), responseReady func(*http.Response)) (*http.Response, error) {
 	alignCodexContentEncoding(req)
 	compressed := req.Header.Get("Content-Encoding") == "zstd"
 	resp, errDo := client.Do(req)
@@ -328,9 +310,10 @@ func doCodexRequest(client *http.Client, req *http.Request, upstreamBody []byte,
 	if errDecode := decodeCodexUpstreamResponse(resp); errDecode != nil {
 		return nil, errDecode
 	}
-	if !compressed || (resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusUnsupportedMediaType) {
+	if !compressed || !codexRefusalMayBeEncoding(resp, upstreamBody) {
 		return resp, nil
 	}
+	refusedStatus := resp.StatusCode
 	if errClose := resp.Body.Close(); errClose != nil {
 		log.Errorf("codex executor: close rejected response body error: %v", errClose)
 	}
@@ -351,6 +334,9 @@ func doCodexRequest(client *http.Client, req *http.Request, upstreamBody []byte,
 	}
 	if errDecode := decodeCodexUpstreamResponse(resp); errDecode != nil {
 		return nil, errDecode
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		e.compressionRefused.add(req.URL.Path, refusedStatus)
 	}
 	return resp, nil
 }

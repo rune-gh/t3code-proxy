@@ -246,7 +246,7 @@ describe('live reads as history windows', () => {
 });
 
 describe('recorded history with live reads filling the gaps', () => {
-  test('a provider the recorder lacks is fed live; recorded providers stay recorded', () => {
+  test('a provider the recorder lacks is fed live', () => {
     const recorded = owner();
     const withoutXai: QuotaHistory = {
       ...recorded,
@@ -277,9 +277,45 @@ describe('recorded history with live reads filling the gaps', () => {
     expect(poolProvidersFromHistory(merged)).toContain('xai');
     expect(merged.accounts.filter((account) => account.authIndex === 'o-g1')).toHaveLength(1);
     expect(view(merged, 'xai', 'weekly').current).toBe(50);
-    // Claude is recorded, so its live read does not leak in (still 38%, not 58%).
-    expect(view(merged, 'claude', 'weekly').current).toBeCloseTo(38);
     expect(mergeLiveHistory(recorded, historyFromLiveSnapshots([], NOW))).toBe(recorded);
+  });
+
+  test('a recorded account shows whichever reading is newer, once', () => {
+    const recorded = owner();
+    const last = Math.max(
+      ...recorded.samples.filter((sample) => sample.authIndex === 'o-c2').map((sample) => sample.t)
+    );
+    const merged = (readAt: number, now = last + 5 * 60_000) =>
+      mergeLiveHistory(
+        recorded,
+        historyFromLiveSnapshots(
+          [
+            {
+              authIndex: 'o-c2',
+              provider: 'claude',
+              label: 'max',
+              plan: 'max_5x',
+              disabled: false,
+              windows: [
+                { key: 'seven_day', usedPercent: 70, resetAtMs: NOW + H, periodHours: null },
+              ],
+              readAt,
+            },
+          ],
+          now
+        )
+      );
+    const weekly = (history: QuotaHistory) =>
+      history.samples
+        .filter((sample) => sample.authIndex === 'o-c2' && sample.windows.seven_day)
+        .at(-1)!.windows.seven_day;
+
+    // "Refresh quota" just after the recorder's sample wins; the period stays as recorded.
+    expect(weekly(merged(last + 60_000))).toMatchObject({ usedPercent: 70, periodHours: 168 });
+    // The page's minute clock can still be behind the read: it counts from that minute on.
+    expect(merged(last + 9 * 60_000).samples.at(-1)!.t).toBe(last + 5 * 60_000);
+    // Once the recorder has sampled again, its reading is the one everywhere.
+    expect(merged(last - 60_000)).toBe(recorded);
   });
 });
 

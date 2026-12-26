@@ -36,10 +36,12 @@ import { StableLabel } from '@/components/ui/StableLabel';
 import { useNow } from '@/hooks/useNow';
 import { useAuthStore, useNotificationStore, useQuotaStore, useThemeStore } from '@/stores';
 import type { AuthFileItem, ResolvedTheme } from '@/types';
+import { quotaReadKey } from '@/stores/useQuotaStore';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
 import { getAuthFileIcon, getTypeLabel } from '@/features/authFiles/constants';
 import {
   AccountDetail,
+  DetailNotice,
   HistoryAccountDetail,
   type HistoryAccountDetailProps,
 } from './components/AccountDetail';
@@ -69,7 +71,7 @@ import {
   type PoolSpan,
 } from './poolModel';
 import { formatPlanName, formatWeight } from './poolPrefs';
-import { liveReadFor, type LiveRead } from './liveWindows';
+import { listsLimitsByGroup, liveReadFor, type LiveRead } from './liveWindows';
 import { resetColumns, windowColumns } from './poolWindowLabels';
 import { QUOTA_HISTORY_POLL_MS, useQuotaHistory } from './hooks/useQuotaHistory';
 import { useAccountOrder } from './hooks/useAccountOrder';
@@ -84,13 +86,16 @@ import {
 } from './bankedResets/model';
 import { hasBankedResets, redeemBankedReset } from './bankedResets/sources';
 import {
+  ROW_WINDOW_KEYS,
   buildPoolAccountRows,
   isReadingStale,
   latestReadingAt,
   type PoolAccountInput,
   type PoolAccountRow,
 } from './accountRows';
+import type { AnthropicResetGrantStatus } from '@/services/api/claudeResetGrants';
 import { ClaudeUseReset } from './providers/claude/ClaudeUseReset';
+import { hasUnansweredClaim } from './providers/claude/ClaudeResetGrants';
 import { redeemConsumedCredit } from './providers/codex/resetCredits';
 import { startOfDay } from './quotaTimelineModel';
 import {
@@ -143,6 +148,17 @@ const isHistoryOnlyProvider = (value: string): boolean =>
 const poolOrder = (provider: string): number => {
   const index = (FILTER_ORDER as readonly string[]).indexOf(provider);
   return index < 0 ? FILTER_ORDER.length : index;
+};
+
+/** Enough to retry a claim, which repeats its own grant and request ID, when no listing is at hand. */
+const NOT_LISTED: AnthropicResetGrantStatus = {
+  eligible: false,
+  ineligibleReason: null,
+  atLimit: false,
+  grants: [],
+  nextGrantId: null,
+  weeklyResetsAt: null,
+  cooldownUntil: null,
 };
 
 export function QuotaPage() {
@@ -376,17 +392,21 @@ export function QuotaPage() {
   // A refresh keeps each account's last settled read until the new one arrives, so cards do not
   // blank and providers do not change section while loading.
   const settledQuota = useSettledQuota(quotaByType);
-  // Every account's latest live read, as history windows (any provider).
+  // Every account's latest successful live read, as history windows (any provider).
+  const quotaReads = useQuotaStore((state) => state.quotaReads);
   const liveReads = useMemo(() => {
     const out = new Map<string, LiveRead | null>();
     entries.forEach((entry) => {
       out.set(
         historyAuthIndex(entry.file),
-        liveReadFor(entry.type, settledQuota[entry.type][getQuotaCacheKey(entry.file)])
+        liveReadFor(
+          entry.type,
+          quotaReads[quotaReadKey(entry.type, getQuotaCacheKey(entry.file))]?.quota
+        )
       );
     });
     return out;
-  }, [entries, settledQuota]);
+  }, [entries, quotaReads]);
 
   // Without recorded history for a provider, the live reads still give a current point.
   const liveHistory = useMemo<QuotaHistory>(() => {
@@ -399,10 +419,11 @@ export function QuotaPage() {
         plan: read?.plan ?? null,
         disabled: Boolean(entry.file.disabled),
         windows: read?.windows.length ? read.windows : null,
+        readAt: quotaReads[quotaReadKey(entry.type, getQuotaCacheKey(entry.file))]?.at,
       };
     });
     return historyFromLiveSnapshots(inputs, now);
-  }, [entries, liveReads, now]);
+  }, [entries, liveReads, now, quotaReads]);
 
   const recordedProviders = useMemo(
     () => (historyReady ? poolProvidersFromHistory(quotaHistory.history!) : []),
@@ -741,10 +762,22 @@ export function QuotaPage() {
       const entry = entries.find((candidate) => historyAuthIndex(candidate.file) === row.authIndex);
       const listing = bankedResets.byAccount[row.authIndex];
       const resets = validResets(listing?.resets, Date.now());
-      if (!entry || row.disabled || listing?.status !== 'ready' || resets.length === 0) return;
+      if (!entry || row.disabled) return;
+      if (entry.type === 'claude' && hasUnansweredClaim(entry.file, Date.now())) {
+        setResetTarget({ entry, label: row.label, resets, claude: listing?.claude ?? NOT_LISTED });
+        return;
+      }
+      if (listing?.status !== 'ready' || resets.length === 0) return;
       setResetTarget({ entry, label: row.label, resets, claude: listing.claude });
     },
     [bankedResets.byAccount, entries]
+  );
+
+  // Read on every render: a claim that ends always reloads the listings, which renders this page.
+  const unansweredResets = new Set(
+    entries
+      .filter(({ type, file }) => type === 'claude' && hasUnansweredClaim(file, now))
+      .map(({ file }) => historyAuthIndex(file))
   );
 
   /** Read everything a used reset changed. */
@@ -800,7 +833,11 @@ export function QuotaPage() {
           ? codexCreditOverageCounts.get(codexCreditOverageKey(entry.file) ?? '')
           : undefined
       }
-      onRefresh={() => void refreshQuota(entry.file, QUOTA_ADAPTERS[entry.type])}
+      banked={bankedResets.byAccount[historyAuthIndex(entry.file)]}
+      onRefresh={() => {
+        void refreshQuota(entry.file, QUOTA_ADAPTERS[entry.type]);
+        if (hasBankedResets(entry.type)) void refreshBankedResets(entry);
+      }}
       onReset={() => resetQuota(entry.file, QUOTA_ADAPTERS[entry.type])}
     />
   );
@@ -820,7 +857,10 @@ export function QuotaPage() {
         key,
         label,
         reading: row.windows[key] ?? null,
+        // The Fable limit has no column.
+        inTable: key !== ROW_WINDOW_KEYS.scopedWeekly && !listsLimitsByGroup(provider),
       })),
+      plan: row.plan ? formatPlanName(row.plan) : '',
       lastReadAt: row.lastReadAt,
       error: row.error,
       now,
@@ -829,14 +869,13 @@ export function QuotaPage() {
     if (entry && row.signIn) {
       return (
         <>
-          <div className={styles.migration}>
-            <span className={styles.migrationText}>
-              {t(
-                row.signIn === 'required'
-                  ? 'quota_accounts.renew_expired'
-                  : 'quota_accounts.renew_soon'
-              )}
-            </span>
+          <DetailNotice
+            text={t(
+              row.signIn === 'required'
+                ? 'quota_accounts.renew_expired'
+                : 'quota_accounts.renew_soon'
+            )}
+          >
             <Button
               variant="secondary"
               size="sm"
@@ -858,7 +897,7 @@ export function QuotaPage() {
             >
               {t('quota_accounts.renew_now')}
             </Button>
-          </div>
+          </DetailNotice>
           {row.signIn === 'soon' && renderAccountDetail(entry, recorded)}
         </>
       );
@@ -1224,6 +1263,7 @@ export function QuotaPage() {
                       banked={hasBankedResets(provider) ? bankedResets.byAccount : undefined}
                       redeeming={redeeming}
                       onUseReset={canUseActions ? openUseReset : undefined}
+                      unansweredResets={unansweredResets}
                       renderDetail={(row) => renderPoolDetail(provider, row, detailWindows)}
                     />
                   )

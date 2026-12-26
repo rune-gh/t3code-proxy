@@ -1,3 +1,5 @@
+@use '../../../../styles/mixins' as *;
+
 /* Codex "use credits after the usage limit": card row state/action and dialog body.
  * The state badge mirrors QuotaBody's Claude extra-usage badge so both overage
  * settings read alike; tones only separate "unknown" and "spending" from neutral. */
@@ -74,7 +76,33 @@
   }
 }
 
+/* In an opened accounts-table row: the table's own text button, in the column of times. */
+.managePlain {
+  @include button-reset;
+
+  grid-column: -2 / -1;
+  justify-self: start;
+  color: var(--primary);
+  font-weight: 500;
+
+  &:disabled {
+    color: var(--muted-foreground);
+    cursor: default;
+  }
+
+  &:focus-visible {
+    border-radius: var(--radius-sm);
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
 @media (hover: hover) and (pointer: fine) {
+  .managePlain:hover:not(:disabled) {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
   .manage:hover:not(:disabled) {
     border-color: var(--border-hover);
     background: color-mix(in srgb, var(--bg-tertiary) 55%, transparent);
