@@ -2,6 +2,7 @@ package cliproxy
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -272,10 +273,27 @@ func (s *Service) applyConfigRuntime(ctx context.Context, commit configCommit, s
 	}
 	s.syncPluginModelRuntime(registrationCtx)
 	s.refreshUpstreamModelsDue()
+	s.noticeCodexWebsocketsOff(cfg)
 	if ctx.Err() == nil && s.hooks.OnConfigApplied != nil {
 		s.hooks.OnConfigApplied(s, cfg)
 	}
 	return ctx.Err() == nil
+}
+
+// noticeCodexWebsocketsOff logs that ChatGPT logins stay on HTTP only because session affinity is off.
+// That is the default, and nothing else shows it. Changed login files, such as after every token
+// refresh, take this path too, so the line appears only when this becomes true.
+func (s *Service) noticeCodexWebsocketsOff(cfg *config.Config) {
+	if s == nil || s.coreManager == nil || cfg == nil {
+		return
+	}
+	off := !cfg.Routing.SessionAffinity && !cfg.Home.Enabled && !cfg.Codex.ResponseSteering && !cfg.Payload.Touches("input") &&
+		slices.ContainsFunc(s.coreManager.List(), func(auth *coreauth.Auth) bool {
+			return !auth.Disabled && coreauth.UsesUpstreamWebsocketByDefault(auth)
+		})
+	if !s.codexWebsocketsOffNoticed.Swap(off) && off {
+		log.Info("routing.session-affinity is off, so Codex uploads the whole conversation to ChatGPT in every turn; turn it on to upload only what is new over a WebSocket")
+	}
 }
 
 func (s *Service) applyManagerConfig(ctx context.Context, commit configCommit) bool {
