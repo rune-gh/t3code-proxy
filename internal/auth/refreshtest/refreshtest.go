@@ -1,4 +1,4 @@
-// Package refreshtest checks that shutdown never loses a provider's rotated token.
+// Package refreshtest checks that neither a failure nor shutdown loses a provider's rotated token.
 package refreshtest
 
 import (
@@ -32,6 +32,7 @@ type provider struct {
 	*httptest.Server
 	received chan string   // unbuffered when set: announces each token before answering
 	answer   chan struct{} // when set, holds the answer until closed
+	lose     bool          // hang up instead of answering
 
 	mu   sync.Mutex
 	seen map[string]bool
@@ -53,6 +54,9 @@ func newProvider(t *testing.T, http2 bool) *provider {
 			if p.answer != nil {
 				<-p.answer
 			}
+		}
+		if p.lose {
+			panic(http.ErrAbortHandler)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"access_token":"access","refresh_token":"new-%s","token_type":"Bearer","expires_in":3600}`, strings.TrimPrefix(token, "old-"))
@@ -84,6 +88,44 @@ func (p *provider) client(http2 bool) *http.Client {
 type outcome struct {
 	token string
 	err   error
+}
+
+// RunFailures checks that a failed refresh knows whether its token can have left.
+func RunFailures(t *testing.T, refresh Refresh) {
+	hangUp := func(conn net.Conn) { _ = conn.Close() }
+	for name, test := range map[string]struct {
+		dial  func(context.Context, *provider) (net.Conn, error)
+		never bool
+	}{
+		"no network": {func(context.Context, *provider) (net.Conn, error) { return nil, errors.New("network is unreachable") }, true},
+		"handshake cut": {func(context.Context, *provider) (net.Conn, error) {
+			client, server := net.Pipe()
+			go hangUp(server)
+			return client, nil
+		}, true},
+		"answer lost": {func(ctx context.Context, p *provider) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", p.Listener.Addr().String())
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProvider(t, false)
+			p.lose = true
+			client := &http.Client{Transport: &http.Transport{
+				DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return test.dial(ctx, p) },
+				TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+				DisableKeepAlives: true,
+			}}
+			token := "old-fail-" + strings.ReplaceAll(name, " ", "-")
+			ctx, finish := new(baseauth.RefreshStop).Track(context.Background())
+			defer finish()
+			if _, err := refresh(ctx, client, token); err == nil {
+				t.Fatal("the refresh succeeded")
+			}
+			if got := baseauth.RefreshNeverSent(ctx); got != test.never || p.sawToken(token) == test.never {
+				t.Fatalf("never sent = %v, want %v; provider saw the token = %v", got, test.never, p.sawToken(token))
+			}
+		})
+	}
 }
 
 // Run checks a refresh that is stopped before, after and while its token is sent.

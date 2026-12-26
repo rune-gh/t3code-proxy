@@ -148,6 +148,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Logins no longer stay locked out for five minutes when the hub starts before the
+  network. A login whose access token has expired is tried again after 5 seconds, then at growing
+  intervals up to the old five minutes, as long as its refresh token cannot have left the hub.
 - Antigravity lists a model Google has released before the model catalog includes it. When an
   account's model list declares a thinking group the catalog lacks, such as `gemini-helium` on
   2026-12-18, the hub lists it as `gemini-helium-xhigh` with its effort levels, using the closest

@@ -29,8 +29,8 @@ type RefreshStop struct {
 type trackedRefreshKey struct{}
 
 type trackedRefresh struct {
-	stop            *RefreshStop
-	sent, abandoned bool // guarded by stop.mu
+	stop                   *RefreshStop
+	asked, sent, abandoned bool // guarded by stop.mu
 }
 
 // Stop ends the refreshes that wait for a connection and lets no new one start. The
@@ -98,6 +98,7 @@ func (r *trackedRefresh) awaitConn(cancel context.CancelFunc) {
 	s := r.stop
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	r.asked = true
 	switch {
 	case r.sent:
 	case s.stopped:
@@ -122,6 +123,20 @@ func (r *trackedRefresh) gotConn() bool {
 		delete(s.waiting, r)
 	}
 	return !r.abandoned
+}
+
+// RefreshNeverSent reports that the token of the refresh tracked by ctx cannot have left:
+// the refresh asked for a connection, and none of its requests got one. A proxy that
+// refuses the tunnel and a failed TLS handshake count as no connection. It is false when
+// nobody knows, and must be asked before the function returned by Track runs.
+func RefreshNeverSent(ctx context.Context) bool {
+	r, _ := ctx.Value(trackedRefreshKey{}).(*trackedRefresh)
+	if r == nil {
+		return false
+	}
+	r.stop.mu.Lock()
+	defer r.stop.mu.Unlock()
+	return r.asked && !r.sent
 }
 
 // DoRefresh sends a request that carries a refresh token. It is client.Do, plus two

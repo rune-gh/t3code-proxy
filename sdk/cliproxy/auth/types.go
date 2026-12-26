@@ -156,7 +156,10 @@ type Auth struct {
 	forceCooldownUntil   time.Time `json:"-"`
 	credQuotaForceUntil  time.Time `json:"-"`
 	credentialRetryAfter time.Time `json:"-"`
-	forceCooldownSeeded  bool      `json:"-"`
+	// unsentRefreshSince is when refreshes of this unusable login began to fail without a
+	// connection. A later LastRefreshedAt makes it obsolete. See unsentRefreshBackoff.
+	unsentRefreshSince  time.Time `json:"-"`
+	forceCooldownSeeded bool      `json:"-"`
 
 	recentRequests recentRequestRing `json:"-"`
 	indexAssigned  bool              `json:"-"`
