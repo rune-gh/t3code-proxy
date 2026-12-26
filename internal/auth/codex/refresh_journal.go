@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
+	baseauth "github.com/rune-oai/t3code-proxy/internal/auth"
 )
 
 // RefreshJournal records consumption before sending a refresh grant. Claims never
@@ -514,8 +515,11 @@ func (o *CodexAuth) doRefreshRequest(req *http.Request) (*http.Response, error) 
 		defer isolated.CloseIdleConnections()
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, errDo := client.Do(req)
+	resp, errDo := baseauth.DoRefresh(&client, req)
 	if errDo != nil {
+		if errors.Is(errDo, baseauth.ErrRefreshAbandoned) {
+			return nil, &RefreshPreSendError{Stage: "stopped", Cause: errDo}
+		}
 		if !sawConnReady.Load() && !sawBodyRead.Load() && (sawPreConn.Load() || isTypedPreConnectRefreshError(errDo)) {
 			return nil, &RefreshPreSendError{Stage: "connect", Cause: errDo}
 		}

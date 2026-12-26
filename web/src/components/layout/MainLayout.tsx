@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { PageTransition } from '@/components/common/PageTransition';
+import { useReopenFailedPage } from '@/hooks/useReopenFailedPage';
 import { MainRoutes } from '@/router/MainRoutes';
 import { useConfigStore } from '@/stores';
 import { Sidebar } from './Sidebar';
@@ -49,6 +50,7 @@ export function MainLayout() {
   const mainRef = useRef<HTMLDivElement | null>(null);
   const fill = isFillRoute(pathname);
   const isPluginPage = pathname.startsWith('/plugin-pages');
+  const attempt = useReopenFailedPage(pathname);
 
   useContentCenter(mainRef);
 
@@ -97,7 +99,7 @@ export function MainLayout() {
           }`}
         >
           <PageTransition
-            render={(location) => <MainRoutes location={location} />}
+            render={(location) => <MainRoutes key={attempt} location={location} />}
             scrollContainerRef={mainRef}
           />
         </main>
