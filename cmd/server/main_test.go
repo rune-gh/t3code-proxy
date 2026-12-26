@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rune-oai/t3code-proxy/internal/config"
+	"github.com/rune-oai/t3code-proxy/internal/hubstop"
 	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
 )
@@ -28,12 +30,39 @@ func TestArgvEnablesBoolFlag(t *testing.T) {
 		{name: "bare discover", args: []string{"--discover"}, flag: "discover", want: true},
 		{name: "stops at terminator", args: []string{"--", "--discover-json"}, flag: "discover-json", want: false},
 		{name: "stops at non-flag", args: []string{"foo", "--discover-json"}, flag: "discover-json", want: false},
+		{name: "stop before config", args: []string{"-stop", "-config", "c.yaml"}, flag: "stop", want: true},
 		{name: "skips config value", args: []string{"--config", "config.yaml", "--discover-json"}, flag: "discover-json", want: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := argvEnablesBoolFlag(tt.args, tt.flag); got != tt.want {
 				t.Fatalf("argvEnablesBoolFlag(%v, %q) = %t, want %t", tt.args, tt.flag, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunStopTellsScriptsWhatHappened(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"stopped", nil, 0},
+		{"none running", hubstop.ErrNotRunning, 3},
+		{"still running", hubstop.ErrTimeout, 1},
+		{"not Windows", hubstop.ErrUnsupported, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr strings.Builder
+			got := runStop("hub.yaml", func(path string, wait time.Duration) error {
+				if path != "hub.yaml" || wait <= 30*time.Second {
+					t.Errorf("request(%q, %v): a shutdown may take 30 seconds", path, wait)
+				}
+				return tt.err
+			}, &stdout, &stderr)
+			if got != tt.want || (stderr.Len() > 0) != (tt.err != nil) {
+				t.Fatalf("exit %d, stdout %q, stderr %q, want exit %d", got, stdout.String(), stderr.String(), tt.want)
 			}
 		})
 	}

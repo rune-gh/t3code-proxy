@@ -124,3 +124,9 @@ jobs:
       - name: Windows installer PATH
         shell: pwsh
         run: ./test/windows-install-path.ps1
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Windows clean stop
+        run: go test -trimpath ./internal/hubstop

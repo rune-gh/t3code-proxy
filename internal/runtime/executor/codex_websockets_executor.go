@@ -23,7 +23,8 @@ import (
 type CodexWebsocketsExecutor struct {
 	*CodexExecutor
 
-	store *codexWebsocketSessionStore
+	store    *codexWebsocketSessionStore
+	failures *codexWebsocketFailures // shared by the copies ForAPIKey makes
 
 	// Set before execution by concurrency tests; never mutated during a session.
 	duplexStateObserver func(event string, ready bool)
@@ -33,6 +34,7 @@ func NewCodexWebsocketsExecutor(cfg *config.Config) *CodexWebsocketsExecutor {
 	return &CodexWebsocketsExecutor{
 		CodexExecutor: NewCodexExecutor(cfg),
 		store:         globalCodexWebsocketSessionStore,
+		failures:      &codexWebsocketFailures{},
 	}
 }
 
@@ -91,7 +93,7 @@ func (e *CodexAutoExecutor) ExecuteStream(ctx context.Context, auth *cliproxyaut
 	if e == nil || e.httpExec == nil || e.wsExec == nil {
 		return nil, fmt.Errorf("codex auto executor: executor is nil")
 	}
-	if cliproxyexecutor.DownstreamWebsocket(ctx) && codexWebsocketsEnabled(auth) {
+	if cliproxyexecutor.DownstreamWebsocket(ctx) && codexWebsocketsEnabled(auth) && !cliproxyexecutor.UpstreamHTTPOnly(ctx) {
 		return e.wsExec.ExecuteStream(ctx, auth, req, opts)
 	}
 	if cliproxyexecutor.RequiredUpstreamWebsocket(ctx) {

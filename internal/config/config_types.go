@@ -318,9 +318,10 @@ func (c ResponseCompressionConfig) EffectiveMinBytes() int {
 type CodexConfig struct {
 	// WebsocketCompression controls upstream and downstream permessage-deflate; unset means enabled.
 	WebsocketCompression *bool `yaml:"websocket-compression,omitempty" json:"websocket-compression,omitempty"`
-	// UpstreamRequestCompression enables zstd request bodies for the ChatGPT Codex backend.
-	UpstreamRequestCompression bool `yaml:"upstream-request-compression" json:"upstream-request-compression"`
-	// UpstreamRequestCompressionMinBytes defaults to 1024 when zero or negative.
+	// UpstreamRequestCompression sends zstd request bodies to the ChatGPT Codex backend; unset means enabled.
+	UpstreamRequestCompression *bool `yaml:"upstream-request-compression,omitempty" json:"upstream-request-compression,omitempty"`
+	// UpstreamRequestCompressionMinBytes defaults to 8192 when zero or negative. Smaller requests fit
+	// in the first packets of a connection, so compressing them saves no time.
 	UpstreamRequestCompressionMinBytes int `yaml:"upstream-request-compression-min-bytes,omitempty" json:"upstream-request-compression-min-bytes,omitempty"`
 	// DisableCodexCloaking disables forcing the official Codex identity headers on HTTP/SSE and WebSocket requests.
 	DisableCodexCloaking bool `yaml:"disable-codex-cloaking" json:"disable-codex-cloaking"`
@@ -373,10 +374,15 @@ func (c *CodexConfig) WebsocketCompressionEnabled() bool {
 	return c == nil || c.WebsocketCompression == nil || *c.WebsocketCompression
 }
 
+// RequestCompressionEnabled reports whether requests to the ChatGPT Codex backend are compressed.
+func (c *CodexConfig) RequestCompressionEnabled() bool {
+	return c == nil || c.UpstreamRequestCompression == nil || *c.UpstreamRequestCompression
+}
+
 // RequestCompressionMinBytes returns the minimum request size eligible for compression.
 func (c *CodexConfig) RequestCompressionMinBytes() int {
 	if c == nil || c.UpstreamRequestCompressionMinBytes <= 0 {
-		return 1024
+		return 8 << 10
 	}
 	return c.UpstreamRequestCompressionMinBytes
 }
@@ -1155,8 +1161,9 @@ type OpenAICompatibility struct {
 	// Headers optionally adds extra HTTP headers for requests sent to this provider.
 	Headers map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`
 
-	// SupportPromptCacheKey enables derived prompt_cache_key injection for supported requests.
-	SupportPromptCacheKey bool `yaml:"support-prompt-cache-key,omitempty" json:"support-prompt-cache-key,omitempty"`
+	// SupportPromptCacheKey controls derived prompt_cache_key injection for supported requests.
+	// Nil enables it for Mistral's own API, which documents the field, and disables it elsewhere.
+	SupportPromptCacheKey *bool `yaml:"support-prompt-cache-key,omitempty" json:"support-prompt-cache-key,omitempty"`
 
 	// DisableCooling overrides the global cooling policy for this provider when set.
 	// True disables auth/model cooldowns; false explicitly enables them.

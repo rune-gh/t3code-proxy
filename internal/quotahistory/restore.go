@@ -11,20 +11,23 @@ import (
 // supersedes earlier windows. Removed, disabled and untracked accounts are ignored.
 func (r *Recorder) restoreRouting(store *Store, settings Settings) error {
 	now := r.now()
-	latest := make(map[string]record)
 	tracked := r.trackable(r.pluginProviders(context.Background(), false))
-	wanted := make(map[string]bool, len(tracked))
+	since := make(map[string]int64, len(tracked))
 	for _, auth := range tracked {
-		if !isDisabled(auth) {
-			wanted[auth.Index] = true
+		if isDisabled(auth) || !routed(auth) {
+			continue
 		}
+		// A sample from before the credential existed is never restored, so the
+		// search for a new account's reading ends there.
+		oldest := max(now.Add(-settings.Retention).UnixMilli(), auth.CreatedAt.UnixMilli())
+		if other, shared := since[auth.Index]; shared {
+			oldest = min(oldest, other)
+		}
+		since[auth.Index] = oldest
 	}
-	if errScan := store.scan(now.Add(-settings.Retention).UnixMilli(), now.UnixMilli(), func(rec record) {
-		if wanted[rec.AuthIndex] && rec.Error == "" {
-			latest[rec.AuthIndex] = rec
-		}
-	}); errScan != nil {
-		return errScan
+	latest, errLatest := store.latest(since, now.UnixMilli())
+	if errLatest != nil {
+		return errLatest
 	}
 	for _, auth := range tracked {
 		rec, found := latest[auth.Index]

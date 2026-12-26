@@ -36,7 +36,7 @@ func SetQuotaCooldownDisabled(disable bool) {
 }
 
 // SetTransientErrorCooldownSeconds configures cooldowns for 408/500/502/503/504.
-// 0 keeps the legacy default; negative values disable transient error cooldowns.
+// 0 uses transientHoldSteps; negative values disable transient error cooldowns.
 func SetTransientErrorCooldownSeconds(seconds int) {
 	transientErrorCooldownSeconds.Store(int64(seconds))
 }
@@ -943,6 +943,7 @@ func clearDisabledCooldownStateForAuth(auth *Auth, now time.Time) bool {
 			applyCooldownFields(&state.Quota, QuotaState{})
 			state.cooldownRecordedSeq = 0
 			state.forceCooldownUntil = time.Time{}
+			state.transientHoldUntil = time.Time{}
 			state.credentialQuotaShadow = nil
 			state.credentialQuotaPropagated = false
 			state.UpdatedAt = now
@@ -1025,6 +1026,7 @@ func clearCooldownStateForAuth(auth *Auth, now time.Time) bool {
 		}
 		state.forceCooldownUntil = time.Time{}
 		state.cooldownRecordedSeq = 0
+		state.transientHoldUntil = time.Time{}
 		if state.Status == StatusDisabled {
 			if !state.NextRetryAfter.IsZero() || state.Quota.Exceeded || !state.Quota.NextRecoverAt.IsZero() || state.credentialQuotaShadow != nil || state.credentialQuotaPropagated {
 				state.NextRetryAfter = time.Time{}
@@ -2039,6 +2041,12 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 							state.NextRetryAfter = recoverableFailureRetryAfter(now, disableCooling)
 							state.Unavailable = !state.NextRetryAfter.IsZero()
 						}
+						if !isForceResult && !state.NextRetryAfter.IsZero() && usesTransientHoldSteps(statusCode, result.RetryAfter) {
+							startedAfterLastHold := result.ExecutionSeq == 0 || result.ExecutionSeq > state.cooldownRecordedSeq
+							state.shortenTransientHold(now, startedAfterLastHold && !prevModelRetryAfter.After(now))
+						} else if disableCooling || transientErrorCooldownSeconds.Load() != 0 {
+							state.transientHoldUntil = time.Time{}
+						}
 					}
 
 					if disableCooling && !isTOSViolationResultError(result.Error) && state.NextRetryAfter.IsZero() && state.Quota.NextRecoverAt.IsZero() {
@@ -2297,7 +2305,7 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 			}
 		}
 
-		_ = m.persistLocked(ctx, auth)
+		_ = m.persistLocked(withBookkeepingSave(ctx), auth)
 		authSnapshot = auth.Clone()
 		if trackCooldownState {
 			cooldownRecordsAfter := m.cooldownStateRecordsForAuthLocked(auth, now)
@@ -2434,7 +2442,7 @@ func (m *Manager) recordAvailabilityNeutralResult(ctx context.Context, result Re
 		}
 		auth.Generation++
 		auth.UpdatedAt = now
-		_ = m.persistLocked(ctx, auth)
+		_ = m.persistLocked(withBookkeepingSave(ctx), auth)
 		authSnapshot = auth.Clone()
 	}
 	m.mu.Unlock()
@@ -2572,7 +2580,12 @@ func mergeModelState(target, source *ModelState) *ModelState {
 			BackoffLevel:      target.Quota.BackoffLevel,
 			cooldownEvaluated: target.Quota.cooldownEvaluated || source.Quota.cooldownEvaluated,
 		},
-		UpdatedAt: target.UpdatedAt,
+		UpdatedAt:          target.UpdatedAt,
+		transientHoldStep:  max(target.transientHoldStep, source.transientHoldStep),
+		transientHoldUntil: target.transientHoldUntil,
+	}
+	if source.transientHoldUntil.After(merged.transientHoldUntil) {
+		merged.transientHoldUntil = source.transientHoldUntil
 	}
 	merged.Quota = mergeQuotaObservation(merged.Quota, fallback.Quota)
 	merged.Quota = mergeQuotaObservation(merged.Quota, preferred.Quota)
@@ -2658,6 +2671,8 @@ func resetModelState(state *ModelState, now time.Time) {
 	state.forceCooldownUntil = time.Time{}
 	state.credentialQuotaShadow = nil
 	state.credentialQuotaPropagated = false
+	state.transientHoldStep = 0
+	state.transientHoldUntil = time.Time{}
 	state.UpdatedAt = now
 }
 

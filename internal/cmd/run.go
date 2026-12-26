@@ -12,6 +12,7 @@ import (
 
 	"github.com/rune-oai/t3code-proxy/internal/api"
 	"github.com/rune-oai/t3code-proxy/internal/config"
+	"github.com/rune-oai/t3code-proxy/internal/hubstop"
 	"github.com/rune-oai/t3code-proxy/internal/pluginhost"
 	"github.com/rune-oai/t3code-proxy/sdk/cliproxy"
 	log "github.com/sirupsen/logrus"
@@ -46,10 +47,17 @@ func StartServiceWithPluginHost(cfg *config.Config, configPath string, localPass
 	ctxSignal, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	runCtx := ctxSignal
+	runCtx, stop := context.WithCancel(ctxSignal)
+	defer stop()
+	if errListen := hubstop.Listen(configPath, func() {
+		log.Info("stop requested, shutting down")
+		stop()
+	}); errListen != nil {
+		log.WithError(errListen).Warn("t3code-proxy -stop will not reach this hub")
+	}
 	if localPassword != "" {
 		var keepAliveCancel context.CancelFunc
-		runCtx, keepAliveCancel = context.WithCancel(ctxSignal)
+		runCtx, keepAliveCancel = context.WithCancel(runCtx)
 		builder = builder.WithServerOptions(api.WithKeepAliveEndpoint(10*time.Second, func() {
 			log.Warn("keep-alive endpoint idle for 10s, shutting down")
 			keepAliveCancel()

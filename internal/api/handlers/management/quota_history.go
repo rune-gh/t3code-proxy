@@ -38,6 +38,7 @@ func (h *Handler) quotaHistoryRecorder() *quotahistory.Recorder {
 	h.quotaHistory.once.Do(func() {
 		h.quotaHistory.rec = quotahistory.NewRecorder(quotahistory.Deps{
 			ListAuths:       h.quotaHistoryAuths,
+			GetAuth:         h.quotaHistoryAuth,
 			Do:              h.quotaHistoryDo,
 			DoRequest:       h.quotaHistoryRequest,
 			PluginProviders: h.quotaHistoryPluginProviders,
@@ -84,6 +85,17 @@ func (h *Handler) quotaHistoryAuths() []*coreauth.Auth {
 		return nil
 	}
 	return manager.List()
+}
+
+func (h *Handler) quotaHistoryAuth(id string) *coreauth.Auth {
+	h.mu.Lock()
+	manager := h.authManager
+	h.mu.Unlock()
+	if manager == nil {
+		return nil
+	}
+	auth, _ := manager.GetByID(id)
+	return auth
 }
 
 // quotaHistoryRecover clears a quota cooldown that a usage poll showed has
@@ -243,7 +255,15 @@ func (h *Handler) GetQuotaHistory(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "since must not be after until"})
 		return
 	}
-	history, errHistory := h.quotaHistoryRecorder().History(since, until)
+	var window int64
+	if c.GetBool(ConfigV8ContextKey) {
+		var okWindow bool
+		if window, okWindow = parseUnixMsQuery(c, "window"); !okWindow {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "window must be unix milliseconds"})
+			return
+		}
+	}
+	history, errHistory := h.quotaHistoryRecorder().HistorySince(window, since, until)
 	if errHistory != nil {
 		log.WithError(errHistory).Warn("quota-history: query failed")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to read quota history"})

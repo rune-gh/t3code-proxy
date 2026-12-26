@@ -7,13 +7,13 @@ import { useTranslation } from 'react-i18next';
 import type { KimiQuotaState } from '@/types';
 import { buildResetDisplay, formatKimiResetHint } from '@/utils/quota';
 import { useNow } from '@/hooks/useNow';
-import { QuotaMeter } from '../../components/QuotaMeter';
+import { QuotaMeter, TABLE_LOW_THRESHOLD } from '../../components/QuotaMeter';
 import { QuotaResetLabel } from '../../components/QuotaResetLabel';
 import { collectQuotaRowInstants, pickUrgentRowId } from '../../resetSchedule';
 import { planValueClassForTier, resolveKimiCardTier } from '../../cardTier';
-import type { QuotaBodyProps } from '../../types';
+import { namesPlan, type QuotaBodyProps } from '../../types';
 
-export function KimiQuotaBody({ quota, classes }: QuotaBodyProps<KimiQuotaState>) {
+export function KimiQuotaBody({ quota, classes, detail }: QuotaBodyProps<KimiQuotaState>) {
   const { t, i18n } = useTranslation();
   const now = useNow();
   const soonestRowId = useMemo(
@@ -24,15 +24,17 @@ export function KimiQuotaBody({ quota, classes }: QuotaBodyProps<KimiQuotaState>
 
   return (
     <>
-      <div className={classes.codexPlan}>
-        <span className={classes.codexPlanItem} data-quota-plan="">
-          <span className={classes.codexPlanLabel}>{t('kimi_quota.plan_label')}</span>
-          <span className={planValueClassForTier(resolveKimiCardTier(quota.planName), classes)}>
-            {quota.planName || t('kimi_quota.plan_unknown')}
+      {(!detail || namesPlan(quota.planName, detail)) && (
+        <div className={classes.codexPlan}>
+          <span className={classes.codexPlanItem} data-quota-plan="">
+            <span className={classes.codexPlanLabel}>{t('kimi_quota.plan_label')}</span>
+            <span className={planValueClassForTier(resolveKimiCardTier(quota.planName), classes)}>
+              {quota.planName || t('kimi_quota.plan_unknown')}
+            </span>
           </span>
-        </span>
-      </div>
-      {rows.length === 0 && (
+        </div>
+      )}
+      {rows.length === 0 && !detail?.windows.size && (
         <div className={classes.quotaMessage}>{t('kimi_quota.empty_data')}</div>
       )}
       {rows.map((row, index) => {
@@ -67,11 +69,21 @@ export function KimiQuotaBody({ quota, classes }: QuotaBodyProps<KimiQuotaState>
               <div className={classes.quotaMeta}>
                 <span className={classes.quotaPercent}>{percentLabel}</span>
                 {resetDisplay && (
-                  <QuotaResetLabel display={resetDisplay} classes={classes} soon={soon} />
+                  <QuotaResetLabel
+                    display={resetDisplay}
+                    classes={classes}
+                    soon={soon}
+                    atMs={detail && row.resetAtMs}
+                  />
                 )}
               </div>
             </div>
-            <QuotaMeter percent={remaining} classes={classes} index={index} />
+            <QuotaMeter
+              percent={remaining}
+              classes={classes}
+              index={index}
+              lowBelow={detail && TABLE_LOW_THRESHOLD}
+            />
           </div>
         );
       })}

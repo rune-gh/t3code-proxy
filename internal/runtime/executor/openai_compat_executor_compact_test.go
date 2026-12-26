@@ -39,7 +39,7 @@ func TestOpenAICompatExecutorCompactPassthrough(t *testing.T) {
 	executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{
 		OpenAICompatibility: []config.OpenAICompatibility{{
 			Name:                  "compat",
-			SupportPromptCacheKey: true,
+			SupportPromptCacheKey: new(true),
 		}},
 	})
 	auth := &cliproxyauth.Auth{
@@ -217,7 +217,7 @@ func TestOpenAICompatExecutorApplyPromptCacheKey(t *testing.T) {
 			executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{
 				OpenAICompatibility: []config.OpenAICompatibility{{
 					Name:                  "compat",
-					SupportPromptCacheKey: test.support,
+					SupportPromptCacheKey: &test.support,
 				}},
 			})
 			auth := &cliproxyauth.Auth{
@@ -257,7 +257,7 @@ func TestOpenAICompatExecutorPromptCacheKeyCallerValueWinsPayloadOverride(t *tes
 	executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{
 		OpenAICompatibility: []config.OpenAICompatibility{{
 			Name:                  "compat",
-			SupportPromptCacheKey: true,
+			SupportPromptCacheKey: new(true),
 		}},
 	})
 	auth := &cliproxyauth.Auth{
@@ -308,7 +308,7 @@ func TestOpenAICompatExecutorPromptCacheKeyIsModelAndProtocolScoped(t *testing.T
 	executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{
 		OpenAICompatibility: []config.OpenAICompatibility{{
 			Name:                  "compat",
-			SupportPromptCacheKey: true,
+			SupportPromptCacheKey: new(true),
 		}},
 	})
 	auth := &cliproxyauth.Auth{
@@ -351,8 +351,8 @@ func TestOpenAICompatExecutorPromptCacheKeyIsModelAndProtocolScoped(t *testing.T
 func TestOpenAICompatExecutorPromptCacheKeyUsesConfigIndex(t *testing.T) {
 	executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{
 		OpenAICompatibility: []config.OpenAICompatibility{
-			{Name: "duplicate", SupportPromptCacheKey: false},
-			{Name: "duplicate", SupportPromptCacheKey: true},
+			{Name: "duplicate", SupportPromptCacheKey: new(false)},
+			{Name: "duplicate", SupportPromptCacheKey: new(true)},
 		},
 	})
 	payload := []byte(`{"model":"gpt-5.6","metadata":{"user_id":"{\"session_id\":\"cache-session\"}"}}`)
@@ -397,8 +397,8 @@ func TestOpenAICompatExecutorPromptCacheKeyUsesConfigIndex(t *testing.T) {
 func TestOpenAICompatExecutorPromptCacheKeyIgnoresConfigIndexForNonConfigAuth(t *testing.T) {
 	executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{
 		OpenAICompatibility: []config.OpenAICompatibility{
-			{Name: "duplicate", SupportPromptCacheKey: false},
-			{Name: "duplicate", SupportPromptCacheKey: true},
+			{Name: "duplicate", SupportPromptCacheKey: new(false)},
+			{Name: "duplicate", SupportPromptCacheKey: new(true)},
 		},
 	})
 	auth := &cliproxyauth.Auth{
@@ -438,7 +438,7 @@ func TestOpenAICompatExecutorPromptCacheKeyExecute(t *testing.T) {
 	executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{
 		OpenAICompatibility: []config.OpenAICompatibility{{
 			Name:                  "compat",
-			SupportPromptCacheKey: true,
+			SupportPromptCacheKey: new(true),
 		}},
 	})
 	auth := &cliproxyauth.Auth{
@@ -478,7 +478,7 @@ func TestOpenAICompatExecutorPromptCacheKeyExecuteStream(t *testing.T) {
 	executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{
 		OpenAICompatibility: []config.OpenAICompatibility{{
 			Name:                  "compat",
-			SupportPromptCacheKey: true,
+			SupportPromptCacheKey: new(true),
 		}},
 	})
 	auth := &cliproxyauth.Auth{
@@ -524,7 +524,7 @@ func TestOpenAICompatExecutorPromptCacheKeyStreamCompactSkipped(t *testing.T) {
 	executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{
 		OpenAICompatibility: []config.OpenAICompatibility{{
 			Name:                  "compat",
-			SupportPromptCacheKey: true,
+			SupportPromptCacheKey: new(true),
 		}},
 	})
 	auth := &cliproxyauth.Auth{
@@ -575,7 +575,7 @@ func TestOpenAICompatExecutorImagesGenerationsPassthrough(t *testing.T) {
 	executor := NewOpenAICompatExecutor("openai-compatibility", &config.Config{
 		OpenAICompatibility: []config.OpenAICompatibility{{
 			Name:                  "compat",
-			SupportPromptCacheKey: true,
+			SupportPromptCacheKey: new(true),
 		}},
 	})
 	auth := &cliproxyauth.Auth{

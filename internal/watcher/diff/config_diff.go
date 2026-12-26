@@ -158,6 +158,9 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 		changes = append(changes, fmt.Sprintf("antigravity.connection-pool.max-idle-conns-per-host: %s -> %s", oldMaxIdle, newMaxIdle))
 	}
 
+	if oldCompress, newCompress := oldCfg.Codex.RequestCompressionEnabled(), newCfg.Codex.RequestCompressionEnabled(); oldCompress != newCompress {
+		changes = append(changes, fmt.Sprintf("codex.upstream-request-compression: %t -> %t", oldCompress, newCompress))
+	}
 	if oldCfg.Codex.DisableCodexCloaking != newCfg.Codex.DisableCodexCloaking {
 		changes = append(changes, fmt.Sprintf("codex.disable-codex-cloaking: %t -> %t", oldCfg.Codex.DisableCodexCloaking, newCfg.Codex.DisableCodexCloaking))
 	}

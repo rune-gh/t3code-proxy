@@ -135,6 +135,24 @@ func TestQuotaHistoryEndpoints(t *testing.T) {
 		t.Fatalf("sample t missing: %v", sample)
 	}
 
+	// The digest covers window to until, not only the samples sent. /v0 is frozen and ignores window.
+	target := "/quota-history?since=" + jsonNumber(time.Now().Add(time.Hour).UnixMilli()) + "&until=" + jsonNumber(time.Now().Add(2*time.Hour).UnixMilli()) + "&window=1"
+	if _, body = serve(t, r, http.MethodGet, target); body["window"] != nil {
+		t.Fatalf("/v0 response gained a field: %v", body["window"])
+	}
+	v8 := gin.New()
+	v8.GET("/quota-history", func(c *gin.Context) { c.Set(ConfigV8ContextKey, true) }, h.GetQuotaHistory)
+	_, body = serve(t, v8, http.MethodGet, target)
+	if digest, ok := body["window"].(map[string]any); !ok || digest["samples"] != 1.0 || len(body["samples"].([]any)) != 0 {
+		t.Fatalf("v8 = %v", body)
+	}
+	if _, body = serve(t, v8, http.MethodGet, "/quota-history"); body["window"] != nil {
+		t.Fatalf("a plain read gained a field: %v", body["window"])
+	}
+	if code, _ = serve(t, v8, http.MethodGet, "/quota-history?window=x"); code != http.StatusBadRequest {
+		t.Fatalf("bad window = %d", code)
+	}
+
 	// A range in the past excludes the sample but still lists accounts.
 	past := time.Now().Add(-48 * time.Hour).UnixMilli()
 	_, body = serve(t, r, http.MethodGet, "/quota-history?since=1&until="+jsonNumber(past))
@@ -153,6 +171,32 @@ func TestQuotaHistoryEndpoints(t *testing.T) {
 func jsonNumber(v int64) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// A restore looks each account up right before it publishes a reading, so the
+// lookup must follow the credential and not remember an earlier one.
+func TestQuotaHistoryAuthIsLive(t *testing.T) {
+	if auth := (&Handler{}).quotaHistoryAuth("a"); auth != nil {
+		t.Fatalf("auth without a manager = %+v", auth)
+	}
+	manager := coreauth.NewManager(nil, nil, nil)
+	h := NewHandler(&config.Config{}, "", manager)
+	register := func(label string) {
+		t.Helper()
+		if _, errRegister := manager.Register(context.Background(), &coreauth.Auth{ID: "a", Provider: "codex", Label: label}); errRegister != nil {
+			t.Fatal(errRegister)
+		}
+	}
+	for _, label := range []string{"first", "second"} {
+		register(label)
+		if auth := h.quotaHistoryAuth("a"); auth == nil || auth.Label != label {
+			t.Fatalf("auth = %+v, want %s", auth, label)
+		}
+		manager.Remove(context.Background(), "a")
+		if auth := h.quotaHistoryAuth("a"); auth != nil {
+			t.Fatalf("removed auth = %+v", auth)
+		}
+	}
 }
 
 func TestQuotaHistoryDoInjectsToken(t *testing.T) {

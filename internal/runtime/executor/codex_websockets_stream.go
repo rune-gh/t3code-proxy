@@ -3,6 +3,7 @@ package executor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -63,7 +64,12 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 	}
 
 	reporter := helps.NewExecutorUsageReporter(ctx, e, baseModel, auth)
-	defer reporter.TrackFailure(ctx, &err)
+	defer func() {
+		// Without a connection the turn runs over HTTP, which reports its own result.
+		if !cliproxyexecutor.UpstreamWebsocketUnavailable(err) {
+			reporter.TrackFailure(ctx, &err)
+		}
+	}()
 
 	prepared, err := e.prepareCodexWebsocketStream(ctx, auth, req, opts)
 	if err != nil {
@@ -137,6 +143,11 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 	var respHS *http.Response
 	var errDial error
 	dialCtx := ctx
+	// Home binds a connection to a dispatched selection and has its own rules for a lost one.
+	downstreamTurn := sess != nil && !isEphemeralSession && cliproxyexecutor.DownstreamWebsocket(ctx) && opts.ExecutionLifecycle == nil
+	if downstreamTurn {
+		e.dropIfSilent(ctx, sess)
+	}
 	if cliproxyexecutor.RequiredUpstreamWebsocket(ctx) {
 		conn, closer = existingWebsocketSessionConn(sess, authID, wsURL, executionProxyURL(ctx, sess.effectiveConfig(authID, e.cfg), auth), useSIWC)
 		if conn == nil {
@@ -154,7 +165,11 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		}
 	} else {
 		dialCtx = cliproxyexecutor.WithUpstreamAttemptTracker(ctx)
-		conn, closer, respHS, errDial = e.ensureUpstreamConnWithSIWC(dialCtx, auth, sess, authID, wsURL, wsHeaders, useSIWC)
+		if downstreamTurn {
+			conn, closer, respHS, errDial = e.openTurnConn(dialCtx, auth, sess, authID, wsURL, wsHeaders, useSIWC)
+		} else {
+			conn, closer, respHS, errDial = e.ensureUpstreamConnWithSIWC(dialCtx, auth, sess, authID, wsURL, wsHeaders, useSIWC)
+		}
 	}
 	var upstreamHeaders http.Header
 	if respHS != nil {
@@ -163,6 +178,9 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 	if errDial != nil {
 		if cliproxyexecutor.IsUpstreamWebsocketTurnError(errDial) {
 			unlockStreamSession()
+			if errCause := errors.Unwrap(errDial); errCause != nil && cliproxyexecutor.UpstreamWebsocketUnavailable(errDial) {
+				_ = recordWebsocketDialFailure(ctx, e.cfg, wsReqLog, respHS, errCause)
+			}
 			return nil, codexWebsocketTurnEventID(errDial, originalPayload)
 		}
 		bodyErr := recordWebsocketDialFailure(ctx, e.cfg, wsReqLog, respHS, errDial)

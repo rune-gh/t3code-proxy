@@ -580,10 +580,15 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 		auth, _, ok := sessionAuthByIDWithSource(authID)
 		return auth, ok
 	}
+	// After a failed upstream handshake, Codex turns of this client use HTTP until this time.
+	var codexHTTPUntil time.Time
+	codexHTTPOnly := false
+	// The message that could not go to an upstream websocket and runs again over HTTP.
+	var httpRetry *cliproxyexecutor.WebsocketInput
 	upstreamModeForAuth := func(auth *coreauth.Auth) string {
 		if auth != nil && websocketUpstreamSupportsIncrementalInput(auth.Attributes, auth.Metadata) {
 			provider := strings.ToLower(strings.TrimSpace(auth.Provider))
-			if provider == "codex" || provider == "xai" {
+			if (provider == "codex" && !codexHTTPOnly) || provider == "xai" {
 				return responsesWebsocketUpstreamModeWS
 			}
 		}
@@ -616,8 +621,16 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 		var payload []byte
 		var msgEpoch uint64
 		var errReadMessage error
+		messages := input
+		isHTTPRetry := httpRetry != nil
+		if isHTTPRetry {
+			retry := make(chan cliproxyexecutor.WebsocketInput, 1)
+			retry <- *httpRetry
+			messages, httpRetry = retry, nil
+		}
+		codexHTTPOnly = time.Now().Before(codexHTTPUntil)
 		select {
-		case message, ok := <-input:
+		case message, ok := <-messages:
 			if !ok {
 				errReadMessage = context.Cause(socketCtx)
 			} else {
@@ -657,8 +670,10 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 		// 	websocketPayloadEventType(payload),
 		// 	websocketPayloadPreview(payload),
 		// )
-		wsTimelineLog.BeginRequest()
-		wsTimelineLog.Append("request", payload, time.Now())
+		if !isHTTPRetry {
+			wsTimelineLog.BeginRequest()
+			wsTimelineLog.Append("request", payload, time.Now())
+		}
 
 		explicitRequestModelName := strings.Clone(strings.TrimSpace(ojson.GetBytesNoCopy(payload, "model").String()))
 		requestModelName := explicitRequestModelName
@@ -737,6 +752,9 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 				provider := strings.ToLower(strings.TrimSpace(pinnedAuth.Provider))
 				useUpstreamWebsocketPassthrough = provider == "codex" || provider == "xai"
 			}
+		}
+		if codexHTTPOnly && upstreamMode != responsesWebsocketUpstreamModeWS {
+			useUpstreamWebsocketPassthrough = false
 		}
 		nativeWebsocketPassthrough := !routeOverridesModelResolution && responsesWebsocketNativePassthroughAllowed(
 			upstreamMode,
@@ -993,6 +1011,9 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 					return buildResponsesWebsocketErrorPayload(errAuth)
 				})
 			}
+			if codexHTTPOnly {
+				cliCtx = cliproxyexecutor.WithUpstreamHTTPOnly(cliCtx)
+			}
 			if nativeWebsocketPassthrough && requestRequiresCurrentUpstreamWebsocket {
 				cliCtx = cliproxyexecutor.WithRequiredUpstreamWebsocket(cliCtx)
 			}
@@ -1038,6 +1059,9 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 			var failoverInPlace bool
 			var downstreamCommitted atomic.Bool
 			replayPinnedAuthFailure := func(errMsg *interfaces.ErrorMessage) bool {
+				if cliproxyexecutor.UpstreamWebsocketUnavailable(errMsg.Error) {
+					return true
+				}
 				if cliproxyexecutor.IsUpstreamWebsocketTurnError(errMsg.Error) {
 					// The upstream websocket was lost: tell the client, keep its socket open, and
 					// fence the input it sent before the loss. A refused continuation is not a loss.
@@ -1142,6 +1166,15 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 					log.Warnf("responses websocket: forward failed id=%s error=%v", passthroughSessionID, errForward)
 				}
 				return
+			}
+			if forwardErrMsg != nil && cliproxyexecutor.UpstreamWebsocketUnavailable(forwardErrMsg.Error) {
+				// Nothing was sent. The same message runs again as a turn of an HTTP account,
+				// which also reports what is wrong with the account, if anything is.
+				codexHTTPUntil = time.Now().Add(cliproxyexecutor.UpstreamHTTPPeriod)
+				httpRetry = &cliproxyexecutor.WebsocketInput{Payload: payload, Epoch: msgEpoch}
+				forgetPinnedAuth()
+				upstreamMode, upstreamWebsocketAuthID = responsesWebsocketUpstreamModeUnknown, ""
+				break
 			}
 			if forwardErrMsg != nil && cliproxyexecutor.IsUpstreamWebsocketTurnError(forwardErrMsg.Error) {
 				if lossWriteErr != nil {

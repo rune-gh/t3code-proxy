@@ -90,7 +90,8 @@ func serveUntilPing(conn *tls.Conn, firstByteSent, goAway bool) (err error) {
 			defer func() { err = errors.Join(err, <-headersWritten) }()
 		case *http2.PingFrame:
 			if goAway {
-				return framer.WriteGoAway(1, http2.ErrCodeEnhanceYourCalm, []byte("too_many_pings"))
+				// A Framer is not safe for two writers, and the goroutine above may still use the other one.
+				return http2.NewFramer(conn, nil).WriteGoAway(1, http2.ErrCodeEnhanceYourCalm, []byte("too_many_pings"))
 			}
 		}
 	}

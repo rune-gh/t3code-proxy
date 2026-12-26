@@ -348,6 +348,29 @@ describe('accounts table', () => {
     expect(render('claude', [])).not.toContain('Use reset');
   });
 
+  test('a reset whose answer was lost is retried in place of using another', () => {
+    const unansweredResets = new Set(['a']);
+    const buttons = (markup: string) =>
+      [...markup.matchAll(/<button[^>]*>(?:<[^>]*>)*([^<]+)/g)].map(([, text]) => text);
+    expect(buttons(render('claude', [reset()]))).toEqual(['Use reset']);
+    expect(buttons(render('claude', [reset()], { unansweredResets }))).toEqual(['Retry']);
+    // The lost claim may have spent the last one, and the listing may be unreadable.
+    expect(buttons(render('claude', [], { unansweredResets }))).toEqual(['Retry']);
+    const banked = { a: { status: 'error', resets: [], error: '503 down' } };
+    const failed = render('claude', [], { banked, unansweredResets });
+    expect(buttons(failed)).toEqual(['Retry']);
+    expect(failed).toContain('title="503 down"');
+    expect(render('claude', [], { unansweredResets: new Set(['b']) })).not.toContain('<button');
+  });
+
+  test('an empty 5-hour limit writes its reset like the others, over two lines', () => {
+    const resetsAt = NOW + 90 * 60_000;
+    const markup = render('claude', [], {
+      rows: [{ ...row, fiveHour: { remaining: 0, resetsAt, readAt: NOW } }],
+    });
+    expect(markup).toMatch(/>resets [A-Z][a-z]{2} \d{1,2}:30 [AP]M<\/span><span[^>]*>1h 30m</);
+  });
+
   test('elsewhere only an account that holds one offers it', () => {
     expect(render('xai', [reset({ count: 2 })])).toContain('Use reset (2)');
     expect(render('xai', [])).not.toMatch(/reset/i);

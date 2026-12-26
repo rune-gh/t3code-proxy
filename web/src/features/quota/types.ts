@@ -8,6 +8,7 @@
  */
 
 import type { ReactNode } from 'react';
+import { planKey } from './poolPrefs';
 
 export interface QuotaClassMap {
   // 额度行（五个提供商共用）
@@ -103,11 +104,31 @@ export function bindQuotaClasses(module: Record<string, string>, source: string)
   return bound;
 }
 
+/** What the accounts table already says about the account whose row is open. */
+export interface QuotaDetailContext {
+  /** Its plan column; empty when the table has none or knows no plan. */
+  plan: string;
+  /** Backend keys of the windows it has a reading for. */
+  windows: ReadonlySet<string>;
+}
+
 export interface QuotaBodyProps<TState> {
   quota: TState;
   classes: QuotaClassMap;
   /** Host-owned chips appended to the provider's plan row (`codexPlanItem` spans). */
   planItems?: ReactNode;
-  /** Host-owned content placed right after the plan row, before usage rows. */
+  /**
+   * Host-owned content placed right after the plan row, before usage rows; in an opened row
+   * (`detail`) after them, because what is left comes first there.
+   */
   afterPlan?: ReactNode;
+  /**
+   * Set in an opened accounts-table row: leave out what the table says, and write times as the
+   * table does.
+   */
+  detail?: QuotaDetailContext;
 }
+
+/** Whether a body names the plan: always on its own, in an opened row only when the table says it differently. */
+export const namesPlan = (label: string | null | undefined, detail?: QuotaDetailContext): boolean =>
+  Boolean(label) && (!detail || planKey(label!) !== planKey(detail.plan));

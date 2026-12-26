@@ -60,6 +60,7 @@ type codexWebsocketSession struct {
 	recoverTransport          bool
 	turnContext               context.Context // attempt context of the current downstream turn
 	conn                      *websocket.Conn
+	link                      *codexWebsocketLink // of the newest connection
 	connCloser                *websocketConnectionCloser
 	wsURL                     string
 	authID                    string
@@ -339,7 +340,12 @@ func (s *codexWebsocketSession) configureConn(conn *websocket.Conn) {
 	}
 	s.resetTerminalError(conn)
 	s.resetUpstreamDisconnectError(conn)
+	link := newCodexWebsocketLink(conn)
+	s.connMu.Lock()
+	s.link = link
+	s.connMu.Unlock()
 	conn.SetPingHandler(func(appData string) error {
+		link.hear()
 		sessionID := ""
 		if s != nil {
 			sessionID = s.sessionID
@@ -362,6 +368,7 @@ func (s *codexWebsocketSession) configureConn(conn *websocket.Conn) {
 		return errPong
 	})
 	conn.SetPongHandler(func(string) error {
+		link.hear()
 		if s.hasActiveTurn(conn) {
 			extendCodexWebsocketReadDeadline(conn)
 		}
@@ -782,7 +789,9 @@ func (e *CodexWebsocketsExecutor) ensureUpstreamConnWithSIWC(ctx context.Context
 	}
 
 	dialProxyURL := executionProxyURL(ctx, e.cfg, auth)
+	dialStart := time.Now()
 	conn, closer, resp, errDial := e.dialCodexWebsocket(ctx, auth, wsURL, headers)
+	handshake := time.Since(dialStart)
 	if errDial != nil {
 		return nil, closer, resp, errDial
 	}
@@ -811,6 +820,10 @@ func (e *CodexWebsocketsExecutor) ensureUpstreamConnWithSIWC(ctx context.Context
 	sess.connMu.Unlock()
 
 	sess.configureConn(conn)
+	if link := sess.linkFor(conn); link != nil {
+		link.probe = min(max(handshake, codexWebsocketMinProbe), codexWebsocketMaxProbe)
+		go link.keepFresh(sess)
+	}
 	go e.readUpstreamLoop(sess, conn)
 	logCodexWebsocketConnectedWithReused(sess, sess.sessionID, authID, wsURL, false)
 	return conn, closer, resp, nil
@@ -819,6 +832,10 @@ func (e *CodexWebsocketsExecutor) ensureUpstreamConnWithSIWC(ctx context.Context
 func (e *CodexWebsocketsExecutor) readUpstreamLoop(sess *codexWebsocketSession, conn *websocket.Conn) {
 	if e == nil || sess == nil || conn == nil {
 		return
+	}
+	link := sess.linkFor(conn)
+	if link != nil {
+		defer close(link.done)
 	}
 	for {
 		extendCodexWebsocketReadDeadline(conn)
@@ -853,6 +870,7 @@ func (e *CodexWebsocketsExecutor) readUpstreamLoop(sess *codexWebsocketSession, 
 			}
 			return
 		}
+		link.hear()
 
 		if msgType != websocket.TextMessage {
 			if msgType == websocket.BinaryMessage {
@@ -1037,6 +1055,7 @@ func (e *CodexWebsocketsExecutor) CloseAuthExecutionSessions(authID string) {
 	if e == nil {
 		return
 	}
+	e.failures.forget(authID)
 	closeCodexWebsocketSessionsInStoreForAuthID(e.sessionStore(), authID, "auth_removed")
 }
 

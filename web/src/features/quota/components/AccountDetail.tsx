@@ -1,36 +1,34 @@
 /**
- * An account's full quota read, opened from its row in an accounts table.
- * Everything the old per-account card showed lives here, in the table's own
- * visual language: the provider body (plan, every window with its reset,
- * xAI usage breakdown and pay-as-you-go, Antigravity groups and their models,
- * Codex banked resets and credit overage, Claude extra usage), the read's
- * error, and the per-account actions (read again, Claude reset grants, Codex
- * reset quota).
+ * An account's detail, opened from its row in an accounts table: what the row has no room for, one
+ * line per fact on a shared set of columns. What is left leads (the limits without a column of
+ * their own), then the resets the account holds, then what can cost money, then the read itself
+ * and the actions.
  *
- * Accounts the hub records without a credential file (API keys such as
- * Mistral) have no live read; `HistoryAccountDetail` lists their recorded
- * windows instead.
+ * - A limit the table reads is not repeated: opening the row adds its reset under its meter. Where
+ *   the table scrolls sideways (phones) those limits are listed here too, from the same readings.
+ * - Limits and banked resets come from what the page already has, so they are there before a live
+ *   read, and the last read stays through a refresh or a failure. Only the status line changes.
+ *
+ * Accounts the hub records without a credential file (API keys such as Mistral) have no live read;
+ * `HistoryAccountDetail` lists their recorded windows instead.
  */
 
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
-import { IconRefreshCw } from '@/components/ui/icons';
+import { IconRefreshCw, IconTimer } from '@/components/ui/icons';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { StableLabel } from '@/components/ui/StableLabel';
+import { layoutBreakpoint, useRememberedSize } from '@/hooks/useRememberedSize';
+import { quotaReadKey, useQuotaStore } from '@/stores/useQuotaStore';
 import type { ClaudeQuotaState, CodexQuotaState } from '@/types';
-import { resolveQuotaErrorMessage } from '@/utils/quota';
-import { getQuotaDisplayName } from '@/utils/quota/identity';
-import { bindQuotaClasses } from '../types';
-import { QUOTA_ADAPTERS, type QuotaCardState } from '../providers';
-import { isQuotaRefreshDisabled, type QuotaFileEntry } from '../logic';
-import { useClaudeResetGrants } from '../providers/claude/ClaudeResetGrants';
-import { ClaudeResetGrantDialog } from '../providers/claude/ClaudeResetGrantDialog';
-import { ClaudeResetGrantDetails } from '../providers/claude/ClaudeResetGrantDetails';
-import { hasClaudeUsageData } from '../providers/claude/data';
-import { CodexCreditOverageDialog } from '../providers/codex/CodexCreditOverageDialog';
-import { CodexCreditOverageRow } from '../providers/codex/CodexCreditOverageRow';
-import { useCodexCreditOverage } from '../providers/codex/useCodexCreditOverage';
+import { parseIsoToMs, resolveQuotaErrorMessage } from '@/utils/quota';
+import { getQuotaCacheKey, getQuotaDisplayName } from '@/utils/quota/identity';
+import { resolveTimeZoneLabel } from '@/utils/time/timezone';
 import type { WindowReading } from '../accountRows';
+import type { BankedResetsEntry } from '../bankedResets/model';
+import { listsLimitsByGroup, quotaBesideTable } from '../liveWindows';
+import { isQuotaRefreshDisabled, type QuotaFileEntry } from '../logic';
 import {
   formatDuration,
   formatMoney,
@@ -38,10 +36,23 @@ import {
   formatResetInstant,
   formatWeekdayTime,
 } from '../poolFormat';
+import { QUOTA_ADAPTERS, type QuotaCardState } from '../providers';
+import { ClaudeExtraUsageLine } from '../providers/claude/ClaudeExtraUsageLine';
+import { useClaudeResetGrants } from '../providers/claude/ClaudeResetGrants';
+import { ClaudeResetGrantDialog } from '../providers/claude/ClaudeResetGrantDialog';
+import { hasClaudeUsageData } from '../providers/claude/data';
+import { CodexCreditOverageDialog } from '../providers/codex/CodexCreditOverageDialog';
+import { CodexCreditOverageRow } from '../providers/codex/CodexCreditOverageRow';
+import { useCodexCreditOverage } from '../providers/codex/useCodexCreditOverage';
+import { bindQuotaClasses, type QuotaDetailContext } from '../types';
+import { BankedResetRows, type BankedResetRow } from './BankedResetRows';
+import { TABLE_LOW_THRESHOLD } from './QuotaMeter';
 import detailStyles from './AccountDetail.module.scss';
 
 /** The provider bodies, dressed for a table row rather than a card. */
 const quotaClasses = bindQuotaClasses(detailStyles, 'AccountDetail.module.scss');
+
+const NO_WINDOWS: ReadonlySet<string> = new Set();
 
 export interface AccountDetailProps {
   entry: QuotaFileEntry;
@@ -52,8 +63,10 @@ export interface AccountDetailProps {
   creditOverageSharedCount?: number;
   onRefresh: () => void;
   onReset: () => void;
-  /** The hub's recorded windows, shown until a live read replaces them. */
+  /** The account's row in a pool table; absent in a table without windows. */
   recorded?: HistoryAccountDetailProps;
+  /** The page's own listing of the account's banked resets. */
+  banked?: BankedResetsEntry;
 }
 
 export function AccountDetail(props: AccountDetailProps) {
@@ -66,19 +79,27 @@ export function AccountDetail(props: AccountDetailProps) {
     onRefresh,
     onReset,
     recorded,
+    banked,
   } = props;
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const adapter = QUOTA_ADAPTERS[entry.type];
   const file = entry.file;
+  const isClaude = entry.type === 'claude';
   const displayName = getQuotaDisplayName(file);
   const status = quota?.status ?? 'idle';
   const loading = status === 'loading';
-  const retainedClaudeUsage =
-    entry.type === 'claude' && hasClaudeUsageData(quota as ClaudeQuotaState | undefined);
+  const lastRead = useQuotaStore(
+    (state) => state.quotaReads[quotaReadKey(entry.type, getQuotaCacheKey(file))]
+  );
+  // A refresh, or one that fails, keeps showing the last read.
+  const shown =
+    status === 'success' || (isClaude && hasClaudeUsageData(quota as ClaudeQuotaState | undefined))
+      ? quota
+      : (lastRead?.quota as QuotaCardState | undefined);
 
   const claudeReset = useClaudeResetGrants(
     file,
-    entry.type === 'claude' && status !== 'idle',
+    isClaude && status !== 'idle',
     !canRefresh || loading || resetting,
     quota,
     onRefresh
@@ -89,23 +110,51 @@ export function AccountDetail(props: AccountDetailProps) {
     !canRefresh || loading || resetting
   );
 
-  const showClaudeReset = entry.type === 'claude' && status === 'success';
-  const claudePlanItems = showClaudeReset ? (
-    <span className={quotaClasses.codexPlanItem}>
-      <span className={quotaClasses.codexPlanLabel}>{t('claude_reset.remaining')}</span>
-      <span className={quotaClasses.codexPlanValue}>{claudeReset.count ?? '--'}</span>
-    </span>
-  ) : undefined;
-  const claudeAfterPlan = showClaudeReset ? (
-    <>
-      <ClaudeResetGrantDetails grants={claudeReset.grants} classes={quotaClasses} />
-      {claudeReset.message && (
-        <div role="status" className={quotaClasses.codexResetCreditsError}>
-          {t(`claude_reset.${claudeReset.message}`)}
-        </div>
-      )}
-    </>
-  ) : undefined;
+  // The table offers it too, unless it scrolls sideways or has no such account.
+  const tableHasReset = recorded ? detailStyles.tableHasIt : undefined;
+  const showReset =
+    status === 'success' &&
+    Boolean(adapter.resetQuota) &&
+    quota !== undefined &&
+    Boolean(adapter.canResetQuota?.(quota));
+
+  // The page's listing also feeds the row, so the two agree on what is banked.
+  const grants = banked?.claude?.grants ?? claudeReset.listed;
+  const resetRows: BankedResetRow[] = isClaude
+    ? (grants ?? []).map((grant) => ({
+        id: grant.id,
+        label: grant.label,
+        expiresAt: parseIsoToMs(grant.endsAt),
+        left: grant.resetsLeft,
+        total: grant.resetsTotal,
+      }))
+    : (banked?.resets ?? []).map(({ id, label, expiresAt, count }) => ({
+        id,
+        label,
+        expiresAt,
+        left: count,
+      }));
+  // Codex lists its own from the live read. Elsewhere only an account that holds one says so.
+  const bankedRows =
+    isClaude || (entry.type !== 'codex' && resetRows.length > 0) ? (
+      <BankedResetRows
+        classes={quotaClasses}
+        resets={resetRows}
+        empty={t(
+          grants
+            ? 'quota_accounts.banked_none'
+            : banked?.status === 'error' || claudeReset.message
+              ? 'quota_accounts.credits_unavailable'
+              : banked?.status === 'loading' || (canRefresh && status !== 'idle')
+                ? 'quota_accounts.credits_loading'
+                : 'claude_quota.extra_unread'
+        )}
+      />
+    ) : null;
+
+  const nothingBanked =
+    grants !== null && claudeReset.buttonLabel === 'use' && !resetRows.some(({ left }) => left > 0);
+
   const codexAfterPlan = creditOverage.visible ? (
     <CodexCreditOverageRow
       entry={creditOverage.entry}
@@ -113,76 +162,112 @@ export function AccountDetail(props: AccountDetailProps) {
       disabled={creditOverage.blocked}
       name={displayName}
       onManage={creditOverage.openDialog}
+      plain
     />
   ) : undefined;
-  const showReset =
-    status === 'success' &&
-    Boolean(adapter.resetQuota) &&
-    quota !== undefined &&
-    Boolean(adapter.canResetQuota?.(quota));
+
+  const readings = Object.fromEntries(
+    (recorded?.windows ?? []).map(({ key, reading }) => [key, reading])
+  );
+  const detail: QuotaDetailContext = {
+    plan: recorded?.plan ?? '',
+    windows: recorded
+      ? new Set(Object.keys(readings).filter((key) => readings[key] !== null))
+      : NO_WINDOWS,
+  };
+  const limits =
+    recorded && !(shown && listsLimitsByGroup(entry.type)) ? <LimitRows {...recorded} /> : null;
+
+  // Nothing read yet: hold the height this provider's details had last time.
+  const [bodyRef, rememberedHeight] = useRememberedSize<HTMLDivElement>(
+    `quota.detail.${entry.type}.${layoutBreakpoint()}`,
+    Boolean(shown)
+  );
+
   const errorMessage = resolveQuotaErrorMessage(
     t,
     quota?.errorStatus,
     quota?.error || t('common.unknown_error')
   );
-
-  const body =
-    status === 'idle' ? (
-      recorded && recorded.windows.some((line) => line.reading) ? (
-        <RecordedWindows {...recorded} />
-      ) : (
-        <p className={detailStyles.note}>{t(`${adapter.i18nPrefix}.idle`)}</p>
-      )
-    ) : loading && !retainedClaudeUsage ? (
-      <div className={detailStyles.loading} aria-busy="true">
-        <span className="sr-only">{t(`${adapter.i18nPrefix}.loading`)}</span>
-        <Skeleton height={12} width="60%" />
-        <Skeleton height={12} width="45%" />
-      </div>
-    ) : status === 'error' && !retainedClaudeUsage ? (
-      <p className={detailStyles.error} role="alert">
-        {t(`${adapter.i18nPrefix}.load_failed`, { message: errorMessage })}
-      </p>
-    ) : quota ? (
-      <>
-        {loading && (
-          <p role="status" aria-busy="true" className={detailStyles.note}>
-            {t(`${adapter.i18nPrefix}.loading`)}
-          </p>
-        )}
-        <adapter.Body
-          quota={quota}
-          classes={quotaClasses}
-          planItems={claudePlanItems}
-          afterPlan={entry.type === 'codex' ? codexAfterPlan : claudeAfterPlan}
-        />
-      </>
-    ) : null;
+  const problem =
+    status === 'error' ? t(`${adapter.i18nPrefix}.load_failed`, { message: errorMessage }) : '';
 
   return (
     <div className={detailStyles.detail}>
-      <div className={detailStyles.body}>{body}</div>
-      <div className={detailStyles.actions}>
-        {entry.type === 'claude' && status !== 'idle' && (
+      <div
+        ref={bodyRef}
+        className={detailStyles.body}
+        style={shown ? undefined : { minHeight: rememberedHeight }}
+      >
+        {limits}
+        {!isClaude && bankedRows}
+        {shown ? (
+          <adapter.Body
+            quota={quotaBesideTable(entry.type, shown, readings)}
+            classes={quotaClasses}
+            detail={detail}
+            afterPlan={entry.type === 'codex' ? codexAfterPlan : bankedRows}
+          />
+        ) : isClaude ? (
+          <>
+            {bankedRows}
+            <ClaudeExtraUsageLine extraUsage={undefined} classes={quotaClasses} />
+          </>
+        ) : loading ? (
+          <div className={detailStyles.loading} aria-hidden="true">
+            <Skeleton height={12} width="60%" />
+            <Skeleton height={12} width="45%" />
+          </div>
+        ) : (
+          <p className={detailStyles.note}>{t('quota_accounts.detail_unread')}</p>
+        )}
+      </div>
+      <DetailFoot
+        busy={loading ? t(`${adapter.i18nPrefix}.loading`) : ''}
+        problem={
+          problem ||
+          (recorded?.error
+            ? t('quota_accounts.read_failed_message', { message: recorded.error })
+            : '')
+        }
+        notice={claudeReset.message ? t(`claude_reset.${claudeReset.message}`) : ''}
+        kept={Boolean(shown) || detail.windows.size > 0}
+        readAt={recorded?.lastReadAt ?? lastRead?.at ?? null}
+        locale={recorded?.locale ?? i18n.resolvedLanguage ?? 'en'}
+      >
+        {isClaude && status !== 'idle' && (
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
-            disabled={claudeReset.blocked}
+            className={tableHasReset}
+            disabled={claudeReset.blocked || nothingBanked}
+            title={nothingBanked ? t('claude_reset.no_grants') : undefined}
             onClick={claudeReset.openDialog}
             aria-haspopup="dialog"
           >
-            {t(`claude_reset.${claudeReset.buttonLabel}`)}
+            <span className={detailStyles.buttonInner}>
+              <IconTimer size={14} aria-hidden="true" />
+              {t(
+                claudeReset.buttonLabel === 'retry'
+                  ? 'quota_accounts.retry_reset'
+                  : 'quota_accounts.use_reset'
+              )}
+            </span>
           </Button>
         )}
         {showReset && (
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
+            className={tableHasReset}
             onClick={onReset}
             disabled={!canRefresh || loading || resetting}
             loading={resetting}
           >
-            {t('codex_quota.reset_button')}
+            <span className={detailStyles.buttonInner}>
+              <IconTimer size={14} aria-hidden="true" />
+              {t('quota_accounts.use_reset')}
+            </span>
           </Button>
         )}
         <Button
@@ -203,7 +288,7 @@ export function AccountDetail(props: AccountDetailProps) {
             />
           </span>
         </Button>
-      </div>
+      </DetailFoot>
       {entry.type === 'claude' && (
         <ClaudeResetGrantDialog
           open={claudeReset.open}
@@ -245,10 +330,14 @@ export interface HistoryWindowLine {
   key: string;
   label: string;
   reading: WindowReading | null;
+  /** The table above has a column for it, with its reset. */
+  inTable?: boolean;
 }
 
 export interface HistoryAccountDetailProps {
   windows: readonly HistoryWindowLine[];
+  /** The table's plan column. */
+  plan?: string;
   /** Newest successful reading. */
   lastReadAt: number | null;
   error: string;
@@ -256,78 +345,139 @@ export interface HistoryAccountDetailProps {
   locale: string;
 }
 
-/** Recorded windows of an account the hub reads without a credential file. */
-export function HistoryAccountDetail(props: HistoryAccountDetailProps) {
+/** Something the account needs from its owner, with the button that does it. */
+export function DetailNotice({ text, children }: { text: string; children: ReactNode }) {
   return (
-    <div className={detailStyles.detail}>
-      <div className={detailStyles.body}>
-        <RecordedWindows {...props} />
-      </div>
+    <div className={`${detailStyles.detail} ${detailStyles.notice}`}>
+      <p>{text}</p>
+      {children}
     </div>
   );
 }
 
-/** The hub's recorded reading of each window: what is known before any live read. */
-function RecordedWindows({ windows, lastReadAt, error, now, locale }: HistoryAccountDetailProps) {
+/** Recorded windows of an account the hub reads without a credential file. */
+export function HistoryAccountDetail(props: HistoryAccountDetailProps) {
   const { t } = useTranslation();
   return (
-    <>
-      {error && (
-        <p className={detailStyles.error} role="alert">
-          {t('quota_accounts.read_failed_message', { message: error })}
-        </p>
-      )}
-      {windows.map(({ key, label, reading }) => {
-        const remaining = reading ? Math.round(reading.remaining) : null;
-        const budget = reading?.budget;
-        return (
-          <div key={key} className={detailStyles.quotaRow}>
-            <div className={detailStyles.quotaRowHeader}>
-              <span className={detailStyles.quotaModel}>{label}</span>
-              <div className={detailStyles.quotaMeta}>
-                <span className={detailStyles.quotaPercent}>
-                  {remaining === null ? '—' : formatPoolPercent(remaining)}
-                </span>
-                {budget && remaining !== null && (
-                  <span className={detailStyles.quotaAmount}>
-                    {t('quota_accounts.money_spent', {
-                      spent: formatMoney(
-                        (budget.amount * (100 - reading!.remaining)) / 100,
-                        budget.currency,
-                        locale
-                      ),
-                      budget: formatMoney(budget.amount, budget.currency, locale),
-                    })}
-                  </span>
-                )}
-                {reading?.resetsAt != null && (
-                  <span className={detailStyles.quotaReset}>
-                    {t('quota_accounts.resets_at', {
-                      time: formatResetInstant(reading.resetsAt, now, locale),
-                      duration: formatDuration(reading.resetsAt - now),
-                    })}
-                  </span>
-                )}
-              </div>
-            </div>
-            <div className={detailStyles.quotaBar}>
-              <div
-                className={`${detailStyles.quotaBarFill} ${
-                  remaining !== null && remaining < 30
-                    ? detailStyles.quotaBarFillLow
-                    : detailStyles.quotaBarFillHigh
-                }`}
-                style={{ width: `${remaining ?? 0}%` }}
-              />
-            </div>
-          </div>
-        );
-      })}
-      {lastReadAt !== null && (
-        <p className={detailStyles.note}>
-          {t('quota_pool.last_reading', { time: formatWeekdayTime(lastReadAt, locale) })}
-        </p>
-      )}
-    </>
+    <div className={detailStyles.detail}>
+      <div className={detailStyles.body}>
+        <LimitRows {...props} />
+      </div>
+      <DetailFoot
+        busy=""
+        problem={
+          props.error ? t('quota_accounts.read_failed_message', { message: props.error }) : ''
+        }
+        kept={props.lastReadAt !== null}
+        readAt={props.lastReadAt}
+        locale={props.locale}
+      />
+    </div>
+  );
+}
+
+/**
+ * The account's limits, from the readings its row shows. One the row tells in full is listed only
+ * where the table scrolls sideways; of a budget, which the row has no room for, just the money.
+ */
+function LimitRows({ windows, now, locale }: HistoryAccountDetailProps) {
+  const { t } = useTranslation();
+  return windows.map(({ key, label, reading, inTable }) => {
+    if (!reading) return null;
+    const { remaining, resetsAt, budget } = reading;
+    const percent = Math.round(remaining);
+    return (
+      <div
+        key={key}
+        className={
+          inTable
+            ? `${detailStyles.quotaRow} ${budget ? detailStyles.budget : detailStyles.inTable}`
+            : detailStyles.quotaRow
+        }
+      >
+        <span className={detailStyles.quotaModel}>{label}</span>
+        <div className={detailStyles.quotaBar} aria-hidden="true">
+          <div
+            className={`${detailStyles.quotaBarFill} ${
+              percent < TABLE_LOW_THRESHOLD
+                ? detailStyles.quotaBarFillLow
+                : detailStyles.quotaBarFillHigh
+            }`}
+            style={{ width: `${percent}%` }}
+          />
+        </div>
+        <span className={detailStyles.quotaPercent}>{formatPoolPercent(percent)}</span>
+        {budget && (
+          <span className={detailStyles.quotaAmount}>
+            {t('quota_accounts.money_spent', {
+              spent: formatMoney(
+                (budget.amount * (100 - remaining)) / 100,
+                budget.currency,
+                locale
+              ),
+              budget: formatMoney(budget.amount, budget.currency, locale),
+            })}
+          </span>
+        )}
+        {resetsAt !== null && (
+          <span className={detailStyles.quotaReset}>
+            {t('quota_accounts.resets_exact', {
+              time: formatResetInstant(resetsAt, now, locale),
+              duration: formatDuration(resetsAt - now),
+            })}
+          </span>
+        )}
+      </div>
+    );
+  });
+}
+
+/**
+ * How the read went, and the actions. The status has a fixed place of two lines, so reading, a
+ * failure and a new time replace each other without moving anything.
+ */
+function DetailFoot({
+  busy,
+  problem,
+  notice = '',
+  kept,
+  readAt,
+  locale,
+  children,
+}: {
+  busy: string;
+  problem: string;
+  /** About the banked resets rather than the read; it comes first. */
+  notice?: string;
+  /** Older readings are on show beside the problem. */
+  kept: boolean;
+  readAt: number | null;
+  locale: string;
+  children?: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const time = readAt === null ? '' : formatWeekdayTime(readAt, locale);
+  const text =
+    busy ||
+    notice ||
+    (problem && kept && time
+      ? t('quota_accounts.detail_kept', { message: problem, time })
+      : problem) ||
+    (time
+      ? t('quota_accounts.detail_read', { time, timezone: resolveTimeZoneLabel() })
+      : t('quota_accounts.detail_never_read'));
+  const failed = !busy && Boolean(notice || problem);
+  return (
+    <div className={detailStyles.foot}>
+      <p
+        className={failed ? detailStyles.error : detailStyles.note}
+        role={failed ? 'alert' : 'status'}
+        aria-busy={Boolean(busy) || undefined}
+        title={text}
+      >
+        {text}
+      </p>
+      {children && <div className={detailStyles.actions}>{children}</div>}
+    </div>
   );
 }

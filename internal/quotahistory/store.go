@@ -5,8 +5,10 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"go.etcd.io/bbolt"
@@ -104,7 +106,8 @@ func (s *Store) put(rec record) error {
 }
 
 // scan calls fn for every record with since <= t <= until in time order.
-func (s *Store) scan(since, until int64, fn func(record)) error {
+func (s *Store) scan(since, until int64, fn func(record)) (err error) {
+	defer catchDamage(&err)()
 	return s.db.View(func(tx *bbolt.Tx) error {
 		c := tx.Bucket(samplesBucket).Cursor()
 		untilKey := timeKey(until)
@@ -117,6 +120,40 @@ func (s *Store) scan(since, until int64, fn func(record)) error {
 		}
 		return nil
 	})
+}
+
+// digest summarizes which samples a full read of the range returns, from the keys alone. It is nil
+// when an account has more than limit samples, because a full read would thin those out.
+func (s *Store) digest(since, until int64, limit int, hidden func(authIndex string) bool) (digest *Digest, err error) {
+	defer catchDamage(&err)()
+	hash := fnv.New32a()
+	perAccount := make(map[string]int)
+	total, most := 0, 0
+	line := make([]byte, 0, 64)
+	err = s.db.View(func(tx *bbolt.Tx) error {
+		c := tx.Bucket(samplesBucket).Cursor()
+		for k, _ := c.Seek(timeKey(since)); len(k) >= 8; k, _ = c.Next() {
+			t := int64(binary.BigEndian.Uint64(k[:8]))
+			if t > until {
+				break
+			}
+			authIndex := string(k[8:])
+			if hidden(authIndex) {
+				continue
+			}
+			perAccount[authIndex]++
+			most = max(most, perAccount[authIndex])
+			total++
+			line = append(append(strconv.AppendInt(line[:0], t, 10), authIndex...), '\n')
+			// hash.Hash documents that Write never returns an error.
+			_, _ = hash.Write(line)
+		}
+		return nil
+	})
+	if err != nil || most > limit {
+		return nil, err
+	}
+	return &Digest{Samples: total, Hash: hash.Sum32()}, nil
 }
 
 // lastTime returns the newest sample timestamp, or 0 when empty.
@@ -192,8 +229,8 @@ func (s *Store) mistralCustomers() (map[string]string, error) {
 }
 
 // prune deletes samples older than before (unix ms) and returns the count.
-func (s *Store) prune(before int64) (int, error) {
-	deleted := 0
+func (s *Store) prune(before int64) (deleted int, err error) {
+	defer catchDamage(&err)()
 	limit := timeKey(before)
 	errUpdate := s.db.Update(func(tx *bbolt.Tx) error {
 		bucket := tx.Bucket(samplesBucket)

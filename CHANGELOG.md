@@ -106,6 +106,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The Overview downloads only new quota samples when it polls, instead of seven days of history
+  every minute. The hub sends a digest of the whole range along, and the panel reads everything
+  again when its samples do not match it.
 - Web panel Overview: Mistral's API usage and Vibe Code each have their own row, capacity, reset
   and place in the pool, weighted by the money they allow. An empty limit no longer marks the other
   one exhausted. Opening a row shows its spending.
@@ -121,6 +124,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `auto` model follows that order and resolves to the provider's newest chat model.
 - The standalone hub reserves its Claude subscription credentials for Claude Code. OpenCode and other hub clients
   list and use models supplied by their eligible credentials, including Anthropic API keys.
+- Long chats can reuse cached input on Mistral, Kimi and xAI. These providers find a conversation's
+  cache by its `prompt_cache_key` (xAI also by `x-grok-conv-id`), and the hub sent none for clients
+  that name their own session, such as OpenCode, Claude Code and Vibe. It now sends an opaque key
+  that stays the same for a conversation and differs between conversations, sub-agents and hub
+  access keys. A key the client sent is kept, Grok Build's own `x-grok-conv-id` reaches xAI as it
+  was sent, and payload rules can still change or remove the key.
+  `support-prompt-cache-key` on an OpenAI-compatible upstream now has three states: omitted means
+  on for Mistral's own API and off elsewhere, `false` means the hub never adds a key. The panel
+  offers the same choice.
 - Google Antigravity logins are reserved for the standalone Antigravity CLI (`antigravity/cli/…`) the same
   way. OpenCode, Claude Code and other clients no longer list Antigravity's Gemini, Claude or GPT-OSS
   models, and a request for one gets `403` unless an API key or another account also supplies it.
@@ -140,6 +152,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   default (`routing.plan-headroom-reserve: 10`; `0` turns it off), and tied accounts are spread
   by plan weight instead of evenly.
 - New logo: a fox head in profile, white and silver on the black tile.
+- Web panel Overview: an opened account is one line per fact, on the same columns as the table
+  around it. Limits the table already shows are not repeated: opening a row adds each one's reset
+  time under its meter. Banked resets show before the first live read, a refresh or a failed read
+  moves nothing, and extra usage that is off takes one word. "Use reset" is the one way to spend a
+  Claude or Codex reset; for Claude it turns into "Retry" when the answer was lost. On a phone the details fit the
+  screen while the table scrolls.
+- Requests of ChatGPT logins to the Codex backend are now zstd-compressed by default, as the
+  official Codex client does. Long chats upload about 3.5 times fewer bytes. Requests under 8 KB
+  and requests that are mostly images are sent as they are. If ChatGPT refuses a compressed request
+  and accepts it uncompressed, the hub warns and stops compressing for an hour. Set
+  `upstream.codex.upstream-request-compression: false` to switch it off. A configuration copied from
+  an older `config.example.yaml` may contain that `false`; remove the line to get the default.
 
 ### Added
 
@@ -148,6 +172,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Windows: `t3code-proxy -stop -config <file>` stops the running hub cleanly. Task Scheduler can only
+  kill it, which could lose a login that was being renewed. The installer uses it for updates and
+  removal; the hub that runs during the first update to this version is still killed.
+- Windows: updating with `install.ps1` no longer fails with "being used by another process", which
+  left the machine without the hub's scheduled task. The installer waits until the old hub is gone.
+- A Codex login with `websockets: true` no longer hangs or fails with its WebSocket. A turn that
+  arrives on a connection that died more than 1.5 seconds ago is moved to a new one within about
+  three seconds; it hung for up to five minutes. The hub sends pings for 30 seconds after each
+  answer and before a later turn to know this. When no connection can be opened, turns run over
+  HTTP for five minutes; before, every turn failed. Home mode only changes with response steering.
+- Logins no longer stay locked out for five minutes when the hub starts before the
+  network. A login whose access token has expired is tried again after 5 seconds, then at growing
+  intervals up to the old five minutes, as long as its refresh token cannot have left the hub.
 - Antigravity lists a model Google has released before the model catalog includes it. When an
   account's model list declares a thinking group the catalog lacks, such as `gemini-helium` on
   2026-12-18, the hub lists it as `gemini-helium-xhigh` with its effort levels, using the closest
@@ -158,8 +195,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the credential file and the account's models are not republished. Retry backoff still
   remembers failures for 6 hours. When the 32-entry `agy` model list leaves out models or effort
   levels, the hub logs which ones, once per distinct set.
+- The hub starts answering sooner when quota history is on. It used to read every stored sample
+  before its first answer; now it reads back only until each account's last successful reading is
+  found. A damaged page among older samples is now logged instead of stopping the hub at start.
 - Failed or rejected model catalog refreshes log each source and its error instead of a bare
   warning, and failed Codex account model reads log a warning instead of a debug line.
+- Deleting many accounts no longer blocks the auth directory watcher. It waited about 128 ms for each
+  removed file in turn, so an account added right after deleting 500 others took a minute to load. The
+  waits now overlap. A deleted account no longer comes back when a request it was serving ends, or stays
+  when its file was re-created just before.
 - A model that every account's upstream rejects as unknown (Anthropic `not_found_error`, for
   example `claude-mythos-5-2`) now keeps answering `404 model_not_found`. Before, only the first
   request got the 404. Later requests got `503 auth_unavailable: no auth available`, which Claude
@@ -220,6 +264,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   answer put the usable Codex account on a five-minute hold and the next conversations were
   refused by the spent account with "usage limit reached", valid for two days. The hub now
   answers with a cooldown error and the short wait.
+- Web panel Overview: **Refresh quota** on an account now updates its row and its pool too. The row
+  kept the recorder's last sample, so one limit could read 65% in the row and 64% below it.
 
 ## [0.1.0]
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/base64"
+	baseauth "github.com/rune-oai/t3code-proxy/internal/auth"
 	"github.com/rune-oai/t3code-proxy/internal/config"
 	"github.com/rune-oai/t3code-proxy/internal/util"
 	log "github.com/sirupsen/logrus"
@@ -389,7 +390,7 @@ func (a *XAIAuth) postTokenForm(ctx context.Context, tokenEndpoint string, form 
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	resp, err := a.httpClient.Do(req)
+	resp, err := baseauth.DoRefresh(a.httpClient, req)
 	if err != nil {
 		return nil, fmt.Errorf("xai token request failed: %w", err)
 	}

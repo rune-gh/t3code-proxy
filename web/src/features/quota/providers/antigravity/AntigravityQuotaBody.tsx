@@ -7,9 +7,11 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { AntigravityQuotaState, AntigravityQuotaSubscription } from '@/types';
 import { planValueClassForTier, resolveAntigravityCardTier } from '../../cardTier';
-import { QuotaMeter } from '../../components/QuotaMeter';
+import { QuotaMeter, TABLE_LOW_THRESHOLD } from '../../components/QuotaMeter';
+import { formatPoolPercent } from '../../poolFormat';
 import { collectQuotaRowInstants, pickUrgentRowId } from '../../resetSchedule';
-import type { QuotaBodyProps } from '../../types';
+import { QuotaResetLabel } from '../../components/QuotaResetLabel';
+import { namesPlan, type QuotaBodyProps } from '../../types';
 import { getNextAntigravityCountdownUpdateDelay } from './countdown';
 import {
   resolveAntigravityBucketLabelKey,
@@ -94,7 +96,11 @@ const getAntigravityPlanLabel = (
   );
 };
 
-export function AntigravityQuotaBody({ quota, classes }: QuotaBodyProps<AntigravityQuotaState>) {
+export function AntigravityQuotaBody({
+  quota,
+  classes,
+  detail,
+}: QuotaBodyProps<AntigravityQuotaState>) {
   const { t } = useTranslation();
   const groups = quota.groups ?? [];
   const planLabel = getAntigravityPlanLabel(quota.subscription, t);
@@ -142,7 +148,7 @@ export function AntigravityQuotaBody({ quota, classes }: QuotaBodyProps<Antigrav
 
   return (
     <>
-      {planLabel && (
+      {namesPlan(planLabel, detail) && (
         <div className={classes.codexPlan}>
           <span className={classes.codexPlanItem} data-quota-plan="">
             <span className={classes.codexPlanLabel}>{t('antigravity_quota.plan_label')}</span>
@@ -179,11 +185,13 @@ export function AntigravityQuotaBody({ quota, classes }: QuotaBodyProps<Antigrav
               {group.buckets.map((bucket, index) => {
                 const clamped = Math.max(0, Math.min(1, bucket.remainingFraction));
                 const percent = clamped * 100;
-                const percentLabel = shouldShowAntigravityQuotaAvailable(bucket, group.buckets)
-                  ? t('antigravity_quota.quota_available')
-                  : t('antigravity_quota.remaining_percent', {
-                      percent: Math.round(percent),
-                    });
+                const percentLabel = detail
+                  ? formatPoolPercent(percent)
+                  : shouldShowAntigravityQuotaAvailable(bucket, group.buckets)
+                    ? t('antigravity_quota.quota_available')
+                    : t('antigravity_quota.remaining_percent', {
+                        percent: Math.round(percent),
+                      });
                 const resetLabel = formatAntigravityResetLabel(bucket.resetTime, t, nowMs);
                 const bucketLabel = translateAntigravityQuotaLabel(
                   bucket.label,
@@ -205,19 +213,33 @@ export function AntigravityQuotaBody({ quota, classes }: QuotaBodyProps<Antigrav
                       </span>
                       <div className={classes.quotaMeta}>
                         <span className={classes.quotaPercent}>{percentLabel}</span>
-                        <span
-                          className={
-                            soon
-                              ? `${classes.quotaReset} ${classes.quotaResetRelativeSoon}`
-                              : classes.quotaReset
-                          }
-                          title={soon ? t('quota_management.soonest_row_hint') : undefined}
-                        >
-                          {resetLabel}
-                        </span>
+                        {detail && bucket.resetAtMs ? (
+                          <QuotaResetLabel
+                            display={{ absolute: resetLabel, relative: null }}
+                            classes={classes}
+                            soon={soon}
+                            atMs={bucket.resetAtMs}
+                          />
+                        ) : (
+                          <span
+                            className={
+                              soon
+                                ? `${classes.quotaReset} ${classes.quotaResetRelativeSoon}`
+                                : classes.quotaReset
+                            }
+                            title={soon ? t('quota_management.soonest_row_hint') : undefined}
+                          >
+                            {resetLabel}
+                          </span>
+                        )}
                       </div>
                     </div>
-                    <QuotaMeter percent={percent} classes={classes} index={index} />
+                    <QuotaMeter
+                      percent={percent}
+                      classes={classes}
+                      index={index}
+                      lowBelow={detail && TABLE_LOW_THRESHOLD}
+                    />
                   </div>
                 );
               })}
