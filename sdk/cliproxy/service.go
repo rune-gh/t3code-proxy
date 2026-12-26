@@ -47,6 +47,9 @@ type Service struct {
 	configSequence         uint64
 	appliedRoutingState    *routingRuntimeState
 
+	// codexWebsocketsOffNoticed is set while the log line about it holds.
+	codexWebsocketsOffNoticed atomic.Bool
+
 	// proxyPoolPublisher scopes connection-pool fencing to this service, so a reload
 	// here never retires config snapshots served by another service.
 	proxyPoolPublisher uint64

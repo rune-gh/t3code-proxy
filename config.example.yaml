@@ -232,6 +232,8 @@ routing:
   # An established binding outranks credential priority: once a session is bound, that
   # credential is kept even if a higher-priority credential recovers. Credential priority
   # still decides cold bindings, requests without a session, and post-failover rebinding.
+  # Codex over WebSockets needs this for ChatGPT logins without a websockets setting. While it is
+  # false, every Codex turn uploads the whole conversation; the hub logs a line about it.
   session-affinity: false # default: false
   # How long session-to-auth bindings are retained. Default: 1h
   session-affinity-ttl: "1h"

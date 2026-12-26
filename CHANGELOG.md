@@ -110,6 +110,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The hub logs one line when ChatGPT logins upload the whole conversation in every Codex turn only
+  because `routing.session-affinity` is off, at start and when a config or login change makes it so.
 - ChatGPT logins need no setting for fast Codex turns anymore. With `routing.session-affinity` and the
   official Codex client on a WebSocket, a login without a `websockets` field now works as with
   `websockets: true`: only what is new in each turn is uploaded. Set it to `false`, or use the panel's
