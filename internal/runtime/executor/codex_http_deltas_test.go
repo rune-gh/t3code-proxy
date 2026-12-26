@@ -696,8 +696,20 @@ func TestCodexHTTPDeltasLimitConnections(t *testing.T) {
 	if open := p.sockets.Load(); open != codexDeltaPerLogin+1 {
 		t.Fatalf("%d connections, want one more for another login", open)
 	}
-	// A conversation that has been quiet for a while gives its connection up.
+	// A quiet conversation that has no connection has none to give up.
 	store := client.exec.deltas.store
+	store.mu.Lock()
+	for _, sess := range store.sessions {
+		if sess.delta.login == "login" && sess.conn == nil {
+			sess.delta.used.Add(-int64(2 * codexDeltaMinQuiet))
+		}
+	}
+	store.mu.Unlock()
+	client.converse(t, deltaSettings("full"), 3)
+	if open := p.sockets.Load(); open != codexDeltaPerLogin+1 {
+		t.Fatalf("%d connections, want still %d", open, codexDeltaPerLogin+1)
+	}
+	// A conversation that has been quiet for a while gives its connection up.
 	store.mu.Lock()
 	for _, sess := range store.sessions {
 		if sess.delta.login == "login" && sess.conn != nil {

@@ -266,7 +266,7 @@ func (e *CodexWebsocketsExecutor) deltaSession(key, login string) *codexWebsocke
 		return sess
 	}
 	for id, other := range store.sessions {
-		if !strings.HasPrefix(id, codexDeltaSessionPrefix) || id == key || own >= codexDeltaPerLogin && other.delta.login != login {
+		if !strings.HasPrefix(id, codexDeltaSessionPrefix) || id == key || !other.deltaOpen() || own >= codexDeltaPerLogin && other.delta.login != login {
 			continue
 		}
 		if quietest == nil || other.delta.used.Load() < quietest.delta.used.Load() {
