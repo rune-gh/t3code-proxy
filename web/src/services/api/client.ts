@@ -15,6 +15,7 @@ import {
 } from '@/utils/constants';
 import { computeApiUrl } from '@/utils/connection';
 import { parseApiErrorResponse } from './apiError';
+import { hubLink, noteHubFailure } from './hubLink';
 
 /**
  * DEV-only transport override (fixture previews). Applied per request so that
@@ -51,6 +52,7 @@ class ApiClient {
     const apiBase = computeApiUrl(config.apiBase);
     if (apiBase !== this.apiBase || config.managementKey !== this.managementKey) {
       this.connectionRevision += 1;
+      hubLink.connect(apiBase);
     }
     this.apiBase = apiBase;
     this.managementKey = config.managementKey;
@@ -148,6 +150,7 @@ class ApiClient {
         if (this.managementKey) {
           config.headers.Authorization = `Bearer ${this.managementKey}`;
         }
+        hubLink.sent(config);
 
         return config;
       },
@@ -180,9 +183,13 @@ class ApiClient {
           );
         }
 
+        if (this.emitEvents()) hubLink.answered(response.config);
         return response;
       },
-      (error) => Promise.reject(this.handleError(error))
+      (error) => {
+        if (this.emitEvents()) noteHubFailure(error);
+        return Promise.reject(this.handleError(error));
+      }
     );
   }
 
