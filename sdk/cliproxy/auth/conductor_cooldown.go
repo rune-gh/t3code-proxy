@@ -2041,7 +2041,7 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 							state.NextRetryAfter = recoverableFailureRetryAfter(now, disableCooling)
 							state.Unavailable = !state.NextRetryAfter.IsZero()
 						}
-						if !isForceResult && !state.NextRetryAfter.IsZero() && usesTransientHoldSteps(statusCode, result.RetryAfter) {
+						if !isForceResult && !state.NextRetryAfter.IsZero() && usesTransientHoldSteps(result) {
 							startedAfterLastHold := result.ExecutionSeq == 0 || result.ExecutionSeq > state.cooldownRecordedSeq
 							state.shortenTransientHold(now, startedAfterLastHold && !prevModelRetryAfter.After(now))
 						} else if disableCooling || transientErrorCooldownSeconds.Load() != 0 {

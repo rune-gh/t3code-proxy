@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
@@ -13,9 +14,13 @@ import (
 
 	"github.com/rune-oai/t3code-proxy/internal/registry"
 	cliproxyexecutor "github.com/rune-oai/t3code-proxy/sdk/cliproxy/executor"
+	"golang.org/x/net/http2"
 )
 
 const transientHoldModel = "transient-hold-model"
+
+// errStreamReset is what a request returns when the provider resets its HTTP/2 stream.
+var errStreamReset error = http2.StreamError{StreamID: 1, Code: http2.ErrCodeInternal, Cause: errors.New("received from peer")}
 
 type upstreamCall struct {
 	auth string
@@ -235,7 +240,10 @@ func TestOtherHoldsKeepTheirLength(t *testing.T) {
 		{"off", -1, Result{Error: &Error{HTTPStatus: 503}}, 0},
 		{"provider hint", 0, Result{Error: &Error{HTTPStatus: 503}, RetryAfter: &hint}, hint},
 		{"forced", 0, Result{Error: &Error{HTTPStatus: 503, Code: ErrorCodeForceCooldown}}, time.Minute},
-		{"unknown failure", 0, Result{Error: &Error{Message: "upstream exploded"}}, time.Minute},
+		{"no status, fixed", 60, Result{Error: &Error{Message: "stream error"}}, time.Minute},
+		{"no status, off", -1, Result{Error: &Error{Message: "stream error"}}, 0},
+		{"no status, classified", 0, Result{Error: &Error{Code: "some_code", Message: "refused"}}, time.Minute},
+		{"no error", 0, Result{}, time.Minute},
 		{"401", 0, Result{Error: &Error{HTTPStatus: 401}}, 30 * time.Minute},
 		{"403", 0, Result{Error: &Error{HTTPStatus: 403}}, 30 * time.Minute},
 		{"429", 0, Result{Error: &Error{HTTPStatus: 429}}, time.Second},
@@ -273,15 +281,19 @@ func TestSentRequestWaitsForTheFullTransientHold(t *testing.T) {
 		slices.SortFunc(failures, func(a, b upstreamCall) int { return int(a.at - b.at) })
 		latency := time.Duration(random.IntN(4)) * 4 * time.Second
 		maxCredentials := random.IntN(3)
+		errDown := error(&Error{HTTPStatus: 503, Message: "down"})
+		if trial%2 == 1 {
+			errDown = errStreamReset
+		}
 		for name, send := range transientHoldRequests {
 			synctest.Test(t, func(t *testing.T) {
 				upstream := &flakyUpstream{latency: latency}
-				upstream.fail = func(string, time.Duration) error { return &Error{HTTPStatus: 503, Message: "down"} }
+				upstream.fail = func(string, time.Duration) error { return errDown }
 				m := newTransientHoldManager(t, accounts, upstream)
 				m.SetRetryConfig(3, 30*time.Second, maxCredentials)
 				for _, failure := range failures {
 					advanceClock(failure.at - time.Since(upstream.start))
-					m.MarkResult(context.Background(), Result{AuthID: failure.auth, Provider: "gemini", Model: transientHoldModel, Error: &Error{HTTPStatus: 503}, ExecutionSeq: m.nextExecutionSeq()})
+					m.MarkResult(context.Background(), Result{AuthID: failure.auth, Provider: "gemini", Model: transientHoldModel, Error: resultErrorFromError(errDown), ExecutionSeq: m.nextExecutionSeq()})
 					lastError[failure.auth] = failure.at
 				}
 				advanceClock(begin - time.Since(upstream.start))
@@ -342,13 +354,16 @@ func TestSentAntigravityRequestStillSeesTheFullTransientHold(t *testing.T) {
 func TestTransientOutageStaysBounded(t *testing.T) {
 	withQuotaCooldownEnabled(t)
 	const clients, outage = 50, 10 * time.Minute
-	for _, accounts := range []int{1, 2} {
+	for _, testCase := range []struct {
+		accounts int
+		down     error
+	}{{1, &Error{HTTPStatus: 503, Message: "down"}}, {2, &Error{HTTPStatus: 503, Message: "down"}}, {1, &Error{Message: "stream error"}}} {
 		sends := func(seconds int) (count int) {
 			setTransientCooldownForTest(t, seconds)
 			synctest.Test(t, func(t *testing.T) {
 				upstream := &flakyUpstream{latency: 10 * time.Second}
-				upstream.fail = func(string, time.Duration) error { return &Error{HTTPStatus: 503, Message: "down"} }
-				m := newTransientHoldManager(t, accounts, upstream)
+				upstream.fail = func(string, time.Duration) error { return testCase.down }
+				m := newTransientHoldManager(t, testCase.accounts, upstream)
 				var running sync.WaitGroup
 				for client := range clients {
 					running.Go(func() {
@@ -367,7 +382,7 @@ func TestTransientOutageStaysBounded(t *testing.T) {
 			return count
 		}
 		fixed, short := sends(60), sends(0)
-		t.Logf("%d accounts: %d upstream requests, %d with a fixed hold", accounts, short, fixed)
+		t.Logf("%v, %d accounts: %d upstream requests, %d with a fixed hold", testCase.down, testCase.accounts, short, fixed)
 		if short > fixed*3/2 {
 			t.Fatal("the short steps let too many requests through")
 		}

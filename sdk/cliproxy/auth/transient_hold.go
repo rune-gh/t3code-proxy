@@ -13,11 +13,15 @@ import (
 // as with a fixed hold of that length plus twice, after 2 and 15 seconds.
 var transientHoldSteps = [...]time.Duration{2 * time.Second, 13 * time.Second, 45 * time.Second, transientErrorCooldown}
 
-func usesTransientHoldSteps(statusCode int, retryAfter *time.Duration) bool {
-	if transientErrorCooldownSeconds.Load() != 0 || (retryAfter != nil && *retryAfter > 0) {
+func usesTransientHoldSteps(result Result) bool {
+	if transientErrorCooldownSeconds.Load() != 0 || (result.RetryAfter != nil && *result.RetryAfter > 0) {
 		return false
 	}
-	switch statusCode {
+	switch statusCodeFromResult(result.Error) {
+	case 0:
+		// The provider never answered, or its answer broke off: a reset stream, a GOAWAY, a
+		// refusing proxy, a certificate error. That says nothing about the account.
+		return result.Error != nil && result.Error.Code == ""
 	case http.StatusRequestTimeout, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout,
 		520, 521, 522, 523, 524, 525, 526, 529:
 		return true
