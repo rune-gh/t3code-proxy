@@ -228,6 +228,19 @@ can therefore be returned as follows.
 When the recorder is off the response is `200` with `"enabled": false` and empty arrays. A bad
 `since` or `until` returns `400`.
 
+To poll without reading everything again, add `window` under `/v8/management`: keep `since` at the
+newest `t` you hold and set `window` to the start of the range you show. The response then also has
+
+```json
+"window": { "samples": 8064, "hash": 4227503994 }
+```
+
+for all stored samples from `window` to `until`. `hash` is the 32-bit FNV-1a hash of
+`<t><auth_index>` and a newline for each, in time order. Replace what you hold from `since` on with
+the returned samples and drop those before `window`. If count and hash do not match the result, or
+`window` is missing, read the whole range. It is missing when a full read would be thinned out,
+which happens above 2000 samples for one account. The Overview polls this way.
+
 ### Poll now
 
 ```sh

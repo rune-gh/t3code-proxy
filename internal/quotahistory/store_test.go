@@ -106,3 +106,29 @@ func TestStoreReopenKeepsData(t *testing.T) {
 		t.Fatalf("reopened data: %+v", got)
 	}
 }
+
+func TestStoreDigest(t *testing.T) {
+	store := openTestStore(t)
+	put := func(at int64, index string) {
+		t.Helper()
+		if errPut := store.put(record{Sample: Sample{T: at, AuthIndex: index}}); errPut != nil {
+			t.Fatal(errPut)
+		}
+	}
+	const first, second = int64(1766650000000), int64(1766650003000)
+	put(first-1, "00000000000000aa")
+	put(first, "00000000000000aa")
+	put(second, "00000000000000bb")
+	put(second, "hidden")
+	put(second+1, "00000000000000aa")
+	hidden := func(index string) bool { return index == "hidden" }
+
+	// web/tests/quotaHistoryReader.test.ts has the same samples and hash.
+	got, errDigest := store.digest(first, second, 1, hidden)
+	if errDigest != nil || got == nil || *got != (Digest{Samples: 2, Hash: 4227503994}) {
+		t.Fatalf("digest = %+v, %v", got, errDigest)
+	}
+	if got, errDigest = store.digest(first, second+1, 1, hidden); errDigest != nil || got != nil {
+		t.Fatalf("digest of samples a full read thins out = %+v, %v", got, errDigest)
+	}
+}

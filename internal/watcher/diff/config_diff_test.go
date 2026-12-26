@@ -153,6 +153,17 @@ func TestBuildConfigChangeDetails(t *testing.T) {
 	expectContains(t, details, "  provider updated: compat-a (models 1 -> 2)")
 }
 
+func TestBuildConfigChangeDetailsCodexRequestCompression(t *testing.T) {
+	on, off := true, false
+	unset, enabled, disabled := &config.Config{}, &config.Config{}, &config.Config{}
+	enabled.Codex.UpstreamRequestCompression, disabled.Codex.UpstreamRequestCompression = &on, &off
+	expectContains(t, BuildConfigChangeDetails(unset, disabled), "codex.upstream-request-compression: true -> false")
+	expectContains(t, BuildConfigChangeDetails(disabled, unset), "codex.upstream-request-compression: false -> true")
+	if changes := BuildConfigChangeDetails(unset, enabled); len(changes) != 0 {
+		t.Fatalf("writing the default down changed something: %v", changes)
+	}
+}
+
 func TestBuildConfigChangeDetails_NoChanges(t *testing.T) {
 	cfg := &config.Config{
 		Port: 8080,
