@@ -232,8 +232,9 @@ type DevinConfig struct {
 // ProxyConnectionPoolConfig configures upstream connection reuse for one api-key
 // credential (group level or per key).
 //
-// Pools are per credential: two API keys never share a connection, and OAuth
-// credentials are not poolable at all (Antigravity keeps its own switch). The
+// Pools are per credential: two of them never share a connection. An OAuth login
+// opts in with the same fields under proxy_connection_pool in its login file, except
+// Antigravity, which has its own switch. The
 // transport cache is bounded, so a deployment with very many keys degrades to the
 // historical one-transport-per-request behavior instead of growing without limit.
 type ProxyConnectionPoolConfig struct {

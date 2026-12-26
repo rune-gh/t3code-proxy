@@ -45,6 +45,7 @@ export type AuthFileFieldsPatch = {
   websockets?: boolean | null;
   using_api?: boolean;
   use_siwc?: boolean;
+  proxy_connection_pool?: boolean | Record<string, unknown>;
   note?: string;
   excluded_models?: string[];
   'excluded-models'?: string[];

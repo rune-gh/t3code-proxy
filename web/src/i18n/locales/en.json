@@ -329,6 +329,8 @@
     "disable_cooling_hint": "Skip failure cooldown and exponential backoff for this account only.",
     "use_siwc_label": "Use SIWC (use_siwc)",
     "use_siwc_hint": "Use the bound SIWC credential when enabled. Turning this off only disables SIWC and preserves binding data. Complete binding before enabling.",
+    "connection_reuse_label": "Reuse connections (proxy_connection_pool)",
+    "connection_reuse_hint": "Replies start sooner because the connection to ChatGPT stays open between requests. Each request first checks that it still works and opens a new one if not. Has no effect on WebSockets, which already do this.",
     "websockets_label": "WebSockets (websockets)",
     "websockets_hint": "Use the Responses API websocket transport for this account.",
     "websockets_hint_codex": "Upload only what is new in each turn when the official Codex client connects over a WebSocket and session affinity is on. On by default. The hub uses HTTP when a WebSocket does not work. Turn it off to always use HTTP.",

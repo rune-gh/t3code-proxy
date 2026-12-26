@@ -16,12 +16,15 @@ import { useNotificationStore } from '@/stores';
 import {
   applyAuthFileWebsockets,
   applyAuthFileUsingApi,
+  nextAuthFileConnectionPool,
   normalizeProviderKey,
   parsePriorityValue,
+  readAuthFileConnectionReuse,
   readAuthFileDisableCooling,
   readAuthFileWebsockets,
   readAuthFileUsingApi,
   readAuthFileUseSiwc,
+  supportsAuthFileConnectionReuse,
   supportsAuthFileSiwc,
   supportsAuthFileWebsockets,
   usesWebsocketsByDefault,
@@ -51,6 +54,7 @@ export type PrefixProxyEditorField =
   | 'priority'
   | 'weight'
   | 'disableCooling'
+  | 'connectionReuse'
   | 'websockets'
   | 'usingApi'
   | 'useSiwc'
@@ -80,6 +84,8 @@ export type PrefixProxyEditorState = {
   priorityError?: string | null;
   disableCooling: boolean;
   disableCoolingTouched: boolean;
+  connectionReuse: boolean;
+  connectionReuseTouched: boolean;
   websockets: boolean;
   websocketsTouched: boolean;
   useSiwc: boolean;
@@ -365,6 +371,12 @@ export const buildAuthFileFieldsPatch = (
     }
   }
 
+  if (supportsAuthFileConnectionReuse(editor.providerKey) && editor.connectionReuseTouched) {
+    if (editor.connectionReuse !== readAuthFileConnectionReuse(original)) {
+      patch.proxy_connection_pool = nextAuthFileConnectionPool(original, editor.connectionReuse);
+    }
+  }
+
   if (supportsAuthFileWebsockets(editor.providerKey) && editor.websocketsTouched) {
     const originalWebsockets = readAuthFileWebsockets(editor.providerKey, original);
     const nextWebsockets = Boolean(editor.websockets);
@@ -469,6 +481,10 @@ const buildPrefixProxyUpdatedText = (
   applyCredentialPolicyPatch(next, patch);
   applyHeadersPatch(next, patch.headers);
 
+  if (patch.proxy_connection_pool !== undefined) {
+    next.proxy_connection_pool = patch.proxy_connection_pool;
+  }
+
   if (patch.websockets !== undefined) {
     next = applyAuthFileWebsockets(next, patch.websockets);
   }
@@ -552,6 +568,8 @@ export function useAuthFilesPrefixProxyEditor(
       weightError: null,
       disableCooling: false,
       disableCoolingTouched: false,
+      connectionReuse: false,
+      connectionReuseTouched: false,
       websockets: false,
       websocketsTouched: false,
       useSiwc: false,
@@ -640,6 +658,9 @@ export function useAuthFilesPrefixProxyEditor(
           weightError: null,
           disableCooling,
           disableCoolingTouched: false,
+          connectionReuse:
+            supportsAuthFileConnectionReuse(providerKey) && readAuthFileConnectionReuse(json),
+          connectionReuseTouched: false,
           websockets,
           websocketsTouched: false,
           useSiwc: supportsAuthFileSiwc(providerKey) && readAuthFileUseSiwc(json),
@@ -710,6 +731,9 @@ export function useAuthFilesPrefixProxyEditor(
           disableCooling: Boolean(value),
           disableCoolingTouched: true,
         };
+      }
+      if (field === 'connectionReuse') {
+        return { ...prev, connectionReuse: Boolean(value), connectionReuseTouched: true };
       }
       if (field === 'websockets') {
         return { ...prev, websockets: Boolean(value), websocketsTouched: true };

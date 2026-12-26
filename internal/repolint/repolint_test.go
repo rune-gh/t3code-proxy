@@ -321,7 +321,9 @@ var ratchets = []ratchet{
 			"timeout of account and discover-models upstream model-list reads (sdk/cliproxy/account_models.go; like the " +
 			"quota-history sample, a background read, not client traffic), the HTTP/2 liveness PING deadline " +
 			"(cmd/server/http2_liveness.go; it closes a silent connection whose peer does not answer PINGs or " +
-			"refuses them, a cutoff the owner accepted), and cmd/fetch_* utilities. " +
+			"refuses them, a cutoff the owner accepted), the ping before a Codex request reuses a connection " +
+			"(internal/runtime/executor/helps/chrome_reuse.go; no request is waiting on the connection yet, and " +
+			"without a pong the request opens a new one), and cmd/fetch_* utilities. " +
 			"If the new site is credential acquisition or one of those, regenerate the baseline with -update.",
 		count: func(f goFile) int {
 			if f.test || !f.main || strings.HasPrefix(f.rel, "test/") {

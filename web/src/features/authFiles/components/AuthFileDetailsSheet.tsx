@@ -14,6 +14,7 @@ import type {
   PrefixProxyEditorState,
 } from '@/features/authFiles/hooks/useAuthFilesPrefixProxyEditor';
 import {
+  supportsAuthFileConnectionReuse,
   supportsAuthFileSiwc,
   supportsAuthFileUsingApi,
   supportsAuthFileWebsockets,
@@ -255,6 +256,18 @@ export function AuthFileDetailsSheet(props: AuthFileDetailsSheetProps) {
                     />
                     <div className="hint">{t('auth_files.disable_cooling_hint')}</div>
                   </div>
+                  {supportsAuthFileConnectionReuse(editor.providerKey) && (
+                    <div className="form-group">
+                      <label>{t('auth_files.connection_reuse_label')}</label>
+                      <ToggleSwitch
+                        checked={editor.connectionReuse}
+                        onChange={(value) => onChange('connectionReuse', value)}
+                        disabled={disableControls || editor.saving || !editor.json}
+                        ariaLabel={t('auth_files.connection_reuse_label')}
+                      />
+                      <div className="hint">{t('auth_files.connection_reuse_hint')}</div>
+                    </div>
+                  )}
                   {supportsAuthFileWebsockets(editor.providerKey) && (
                     <div className="form-group">
                       <label>{t('auth_files.websockets_label')}</label>

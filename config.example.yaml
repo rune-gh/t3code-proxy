@@ -329,7 +329,9 @@ requests:
   proxy-url: ""
   # Connection pooling has no global switch: it is enabled per api-key credential with
   # `connection-pool` on an api-keys entry (group level, overridable per key). See the
-  # api-keys section below. OAuth credentials are never pooled by this setting;
+  # api-keys section below. An OAuth login opts in with "proxy_connection_pool" in its
+  # login file: true, or an object with the same fields as `connection-pool`. For Codex
+  # that is the "Reuse connections" switch in the panel's account settings.
   # Antigravity keeps its own antigravity.connection-pool switch.
 
   # Maximum time, in seconds, for upstream TLS handshakes made by the shared built-in
