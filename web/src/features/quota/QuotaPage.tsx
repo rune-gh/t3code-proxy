@@ -677,7 +677,7 @@ export function QuotaPage() {
 
   /* ---------- Per-account rows and Codex banked resets ---------- */
 
-  // Each scan reads every sample, and a new array or object here makes a card draw its pool again.
+  // Each scan reads every sample, and a new `chart` array makes its card project the pool again.
   const windowsByProvider = useMemo(
     () =>
       new Map(
@@ -685,15 +685,9 @@ export function QuotaPage() {
           const windows = isLivePoolProvider(provider)
             ? []
             : providerWindows(poolHistory, provider);
-          return [
-            provider,
-            {
-              windows,
-              labels: providerWindowLabels(windows),
-              chart: poolChartWindows(provider, poolHistory),
-              orderingKey: orderingWindowKey(poolHistory, provider, windows),
-            },
-          ];
+          const chart = poolChartWindows(provider, poolHistory);
+          const orderingKey = orderingWindowKey(poolHistory, provider, windows);
+          return [provider, { windows, chart, orderingKey }];
         })
       ),
     [poolHistory, pooledProviders]
@@ -1152,13 +1146,9 @@ export function QuotaPage() {
             const rows = rowsByProvider[provider] ?? [];
             const readable = providerEntries.filter(canRead);
             const lastReadAt = historyReady ? latestReadingAt(rows) : null;
-            const {
-              windows,
-              labels: windowLabels,
-              chart,
-              orderingKey,
-            } = windowsByProvider.get(provider)!;
+            const { windows, chart, orderingKey } = windowsByProvider.get(provider)!;
             const providerLabel = getTypeLabel(t, provider);
+            const windowLabels = providerWindowLabels(windows);
             const columns = isLivePoolProvider(provider)
               ? undefined
               : windowColumns(t, windows, windowLabels);

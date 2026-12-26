@@ -171,16 +171,12 @@ export function QuotaPoolCard(props: QuotaPoolCardProps) {
   );
 
   const units = POOL_UNITS;
-  const series = useMemo<PoolChartSeries[]>(
-    () =>
-      lines.map((line, index) => ({
-        key: line.window,
-        label: windowLabel(t, line.window, windowLabels),
-        color: seriesColor(index),
-        view: line.view,
-      })),
-    [lines, t, windowLabels]
-  );
+  const series: PoolChartSeries[] = lines.map((line, index) => ({
+    key: line.window,
+    label: windowLabel(t, line.window, windowLabels),
+    color: seriesColor(index),
+    view: line.view,
+  }));
   const primary = series[0];
   const multi = series.length > 1;
 

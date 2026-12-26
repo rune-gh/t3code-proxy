@@ -27,25 +27,23 @@ const DATE_FORMATS = {
 } as const satisfies Record<string, Intl.DateTimeFormatOptions>;
 
 const dateFormatters = new Map<string, Intl.DateTimeFormat>();
-let dateFormattersAt = 0;
 
 /**
- * Building a formatter costs about 40 times what using one does, and a page of accounts prints
- * hundreds of dates. One keeps the time zone it was built in, so none is kept past a minute.
+ * Same text as `toLocaleString`, which builds a formatter on every call at about 40 times the cost
+ * of using one. A formatter keeps the time zone it was built in, so these print UTC and the date is
+ * moved by the offset it has now: a change of time zone or to daylight saving time needs no reset.
  */
 const formatDate = (ms: number, locale: string, format: keyof typeof DATE_FORMATS): string => {
-  const now = Date.now();
-  if (Math.abs(now - dateFormattersAt) > MINUTE_MS) {
-    dateFormatters.clear();
-    dateFormattersAt = now;
-  }
+  const date = new Date(ms);
+  // `toLocaleString` prints an impossible date as "Invalid Date"; a formatter would throw.
+  if (Number.isNaN(date.getTime())) return String(date);
   const key = `${format} ${locale}`;
   let formatter = dateFormatters.get(key);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, DATE_FORMATS[format]);
+    formatter = new Intl.DateTimeFormat(locale, { ...DATE_FORMATS[format], timeZone: 'UTC' });
     dateFormatters.set(key, formatter);
   }
-  return formatter.format(ms);
+  return formatter.format(ms - date.getTimezoneOffset() * MINUTE_MS);
 };
 
 /** "Fri 23" */

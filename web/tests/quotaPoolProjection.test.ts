@@ -1,7 +1,7 @@
 /**
- * The pool projection keeps only the points where an account's line bends.
- * These tests hold it to a plain reference that visits every account at every
- * step, so what the chart draws cannot drift from the simple definition.
+ * The pool model leaves out the points inside a flat stretch of an account's
+ * line. Everything else must stay exactly as when it stored every account at
+ * every step, to the last digit.
  */
 
 import { describe, expect, test } from 'bun:test';
@@ -13,16 +13,15 @@ import {
   formatResetInstant,
   formatWeekdayTime,
 } from '../src/features/quota/poolFormat';
+import { simulateDrain as drainEveryStep } from './fixtures/drainEveryStep';
 import {
   buildPoolView,
   DAY_MS as D,
   HOUR_MS as H,
   MINUTE_MS as M,
-  nextResetAfter,
   remainingAt,
   sampleGrid,
   simulateDrain,
-  type DrainOptions,
   type PoolView,
   type PoolViewOptions,
   type SeriesPoint,
@@ -30,7 +29,6 @@ import {
 } from '../src/features/quota/poolModel';
 
 const NOW = Date.UTC(2026, 10, 14, 12, 7);
-const EPS = 1e-6;
 
 /** Repeatable pseudo-random numbers in [0, 1). */
 function randomFrom(seed: number) {
@@ -51,87 +49,6 @@ function sides(line: readonly SeriesPoint[], t: number): [number, number] {
   const b = line[next];
   const value = a.value + ((b.value - a.value) * (t - a.t)) / (b.t - a.t);
   return [value, value];
-}
-
-/** Largest difference between two lines, read at every instant `full` has a point. */
-function largestGap(full: readonly SeriesPoint[], sparse: readonly SeriesPoint[]): number {
-  let gap = 0;
-  [...new Set(full.map((point) => point.t))].forEach((t) => {
-    const [before, after] = sides(full, t);
-    const [sparseBefore, sparseAfter] = sides(sparse, t);
-    gap = Math.max(gap, Math.abs(before - sparseBefore), Math.abs(after - sparseAfter));
-  });
-  return gap;
-}
-
-/** Soonest-reset-first drain with nothing kept between steps: sort, sum and record everything. */
-function referenceDrain(input: readonly SimAccount[], options: Required<DrainOptions>) {
-  const { start, end, ratePerHour, sustainedRatePerHour, stepMs } = options;
-  const accounts = input.map((a) => ({ ...a, short: a.shortWindow && { ...a.shortWindow } }));
-  const points: SeriesPoint[] = [];
-  const lines = new Map<string, SeriesPoint[]>(accounts.map((a) => [a.authIndex, []]));
-  const resets: { t: number; amount: number; value: number }[] = [];
-  const total = () => accounts.reduce((sum, a) => sum + a.remaining * a.share, 0);
-  const record = (t: number) => {
-    points.push({ t, value: total() });
-    accounts.forEach((a) => lines.get(a.authIndex)!.push({ t, value: a.remaining * a.share }));
-  };
-  let emptyAt: number | null = total() <= EPS ? start : null;
-  record(start);
-  for (let t = start; t < end;) {
-    const instants = accounts.flatMap((a) => [a.nextReset, a.short?.nextReset]);
-    const next = Math.min(
-      t + stepMs,
-      end,
-      ...instants.filter((at): at is number => at != null && at > t)
-    );
-    const decay = (at: number) => Math.exp(-(at - start) / (24 * H));
-    const hours = (next - t) / H;
-    const rate =
-      sustainedRatePerHour +
-      (ratePerHour - sustainedRatePerHour) * (24 / hours) * (decay(t) - decay(next));
-    const before = total();
-    let demand = rate * hours;
-    [...accounts]
-      .sort(
-        (a, b) =>
-          (a.nextReset ?? Infinity) - (b.nextReset ?? Infinity) ||
-          (a.authIndex < b.authIndex ? -1 : 1)
-      )
-      .forEach((a) => {
-        const limit = a.short ? a.short.remaining * a.short.ratio * a.share : Infinity;
-        const take = Math.min(a.remaining * a.share, limit, demand);
-        if (demand <= EPS || take <= EPS) return;
-        demand -= take;
-        a.remaining -= take / a.share;
-        if (a.remaining <= EPS) a.remaining = 0;
-        if (a.short) a.short.remaining -= take / a.share / a.short.ratio;
-      });
-    if (emptyAt === null && before > EPS && total() <= EPS) {
-      emptyAt = t + (before / rate) * H;
-      if (emptyAt < next) points.push({ t: emptyAt, value: 0 });
-    }
-    t = next;
-    record(t);
-    let amount = 0;
-    accounts.forEach((a) => {
-      if (a.short && a.short.nextReset <= t) {
-        a.short.remaining = 100;
-        a.short.nextReset = nextResetAfter(a.short.nextReset, a.short.periodMs / H, t)!;
-      }
-      if (a.nextReset === null || a.nextReset > t) return;
-      amount += (100 - a.remaining) * a.share;
-      a.remaining = 100;
-      a.nextReset = a.periodMs && nextResetAfter(a.nextReset, a.periodMs / H, t);
-    });
-    if (amount <= EPS) continue;
-    record(t);
-    const last = resets[resets.length - 1];
-    if (last && t - last.t <= M) Object.assign(last, { amount: last.amount + amount });
-    else resets.push({ t, amount, value: 0 });
-    resets[resets.length - 1].value = total();
-  }
-  return { points, lines, resets, emptyAt };
 }
 
 /** Mixed pool: every plan size, empty and full accounts, no reset, monthly and shared resets. */
@@ -161,34 +78,53 @@ function randomPool(size: number, seed: number): SimAccount[] {
   });
 }
 
-describe('drain projection against the plain reference', () => {
+/** `line` must be `full` without points that lie inside, or repeat an end of, a flat stretch. */
+function expectSameLine(line: readonly SeriesPoint[], full: readonly SeriesPoint[]) {
+  let next = 0;
+  full.forEach((point) => {
+    if (line[next]?.t === point.t && line[next].value === point.value) {
+      next += 1;
+      return;
+    }
+    const before = line[next - 1];
+    if (before?.t === point.t && before.value === point.value) return;
+    expect([before?.value, line[next]?.value]).toEqual([point.value, point.value]);
+    expect(line[next].t).toBeGreaterThan(point.t);
+  });
+  expect(next).toBe(line.length);
+}
+
+describe('drain projection against the version that stores every step', () => {
   const cases = [1, 2, 7, 30].flatMap((size) =>
     [0, 0.3, 4].flatMap((load) => [1, 2, 3].map((seed) => ({ size, load, seed })))
   );
-  test.each(cases)('$size accounts, load $load, seed $seed', ({ size, load, seed }) => {
+  test.each(cases)('$size accounts, load $load, seed $seed: exactly equal', (testCase) => {
+    const { size, load, seed } = testCase;
     const pool = randomPool(size, seed * 1000 + size);
     const options = {
       start: NOW,
       end: NOW + 9 * D,
       ratePerHour: load * size,
       sustainedRatePerHour: (load * size) / 2,
-      stepMs: 15 * M,
     };
-    const expected = referenceDrain(pool, options);
+    const expected = drainEveryStep(pool, options);
     const actual = simulateDrain(pool, options);
-
-    expect(actual.points.map((point) => point.t)).toEqual(expected.points.map((point) => point.t));
-    expected.points.forEach(({ value }, i) => expect(actual.points[i].value).toBeCloseTo(value, 6));
-    expect(actual.resets.map((reset) => reset.t)).toEqual(expected.resets.map((reset) => reset.t));
-    expected.resets.forEach(({ amount, value }, i) => {
-      expect(actual.resets[i].amount).toBeCloseTo(amount, 6);
-      expect(actual.resets[i].value).toBeCloseTo(value, 6);
+    expect(actual.points).toEqual(expected.points);
+    expect(actual.ratePoints).toEqual(expected.ratePoints);
+    expect(actual.resets).toEqual(expected.resets);
+    expect(actual.poolEmptyAt).toBe(expected.poolEmptyAt);
+    expect(actual.firstEmpty).toEqual(expected.firstEmpty);
+    expect([...actual.accountPoints.keys()]).toEqual([...expected.accountPoints.keys()]);
+    expected.accountPoints.forEach((full, authIndex) => {
+      expectSameLine(actual.accountPoints.get(authIndex)!, full);
     });
-    if (expected.emptyAt === null) expect(actual.poolEmptyAt).toBeNull();
-    else expect(Math.abs(actual.poolEmptyAt! - expected.emptyAt)).toBeLessThan(1);
-    expect(actual.accountPoints.size).toBe(size);
-    expected.lines.forEach((line, authIndex) => {
-      expect(largestGap(line, actual.accountPoints.get(authIndex)!)).toBeLessThan(1e-5);
+
+    const [accountsFrom, accountsTo] = [NOW + 1.234 * D, NOW + 6.789 * D];
+    const part = simulateDrain(pool, { ...options, accountsFrom, accountsTo });
+    expect(part.points).toEqual(expected.points);
+    expected.accountPoints.forEach((full, authIndex) => {
+      const shown = full.filter(({ t }) => t >= accountsFrom && t <= accountsTo);
+      expectSameLine(part.accountPoints.get(authIndex)!, shown);
     });
   });
 
@@ -306,40 +242,39 @@ describe('"Show accounts" lines', () => {
     expect(view.recorded.map((point) => point.t)).toEqual(grid);
     view.tracks.forEach((track, i) => {
       const full = grid.map((t) => ({ t, value: remainingAt(track, t) * track.share }));
-      expect(largestGap(full, view.accounts[i].recorded)).toBe(0);
-    });
-  });
-
-  test('a span that starts or ends between two bends shows the same part of each line', () => {
-    const history = recordedPool('codex', 8);
-    const whole = buildPoolView(history, options([-3.5, 10.5], {}));
-    const part = buildPoolView(history, options([1.234, 6.789], {}));
-    part.accounts.forEach(({ projected }, i) => {
-      expect(projected[0].t).toBe(part.projected[0].t);
-      expect(projected[projected.length - 1].t).toBe(part.projected[part.projected.length - 1].t);
-      projected.forEach(({ t }) => {
-        const [before, after] = sides(whole.accounts[i].projected, t);
-        const [partBefore, partAfter] = sides(projected, t);
-        expect(partBefore).toBeCloseTo(before, 6);
-        expect(partAfter).toBeCloseTo(after, 6);
-      });
+      expectSameLine(view.accounts[i].recorded, full);
     });
   });
 });
 
-test('reused date formatters print what the browser prints for one date', () => {
-  for (const locale of ['en', 'de', 'ja']) {
-    for (const t of [NOW, Date.UTC(2026, 0, 1), Date.UTC(2026, 6, 31, 23, 59)]) {
-      const date = new Date(t);
-      const weekday = date.toLocaleDateString(locale, { weekday: 'short' });
-      const time = date.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
-      const day = { month: 'short', day: 'numeric' } as const;
-      expect(formatWeekdayTime(t, locale)).toBe(`${weekday} ${time}`);
-      expect(formatDayTick(t, locale)).toBe(`${weekday} ${date.getDate()}`);
-      expect(formatMonthDay(t, locale)).toBe(date.toLocaleDateString(locale, day));
-      expect(formatResetInstant(t, t - 7 * D, locale)).toBe(
-        date.toLocaleString(locale, { ...day, hour: 'numeric', minute: '2-digit' })
-      );
+test('an impossible date still prints as one instead of failing the page', () => {
+  expect(formatMonthDay(Number.NaN, 'en')).toBe(new Date(Number.NaN).toLocaleDateString('en'));
+  expect(formatMonthDay(1e18, 'en')).toBe('Invalid Date');
+});
+
+test('reused date formatters print what the browser prints, whatever the time zone becomes', () => {
+  const zone = process.env.TZ;
+  try {
+    // Lima shares New York's winter offset only; Lord Howe moves its clocks by half an hour.
+    for (const next of ['America/New_York', 'America/Lima', 'Australia/Lord_Howe', 'Asia/Seoul']) {
+      process.env.TZ = next;
+      for (const locale of ['en', 'de', 'ja']) {
+        for (let t = Date.UTC(2026, 0, 1); t < Date.UTC(2027, 0, 1); t += 97 * H + 7 * M) {
+          const date = new Date(t);
+          const weekday = date.toLocaleDateString(locale, { weekday: 'short' });
+          const time = date.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+          const day = { month: 'short', day: 'numeric' } as const;
+          expect(formatWeekdayTime(t, locale)).toBe(`${weekday} ${time}`);
+          expect(formatDayTick(t, locale)).toBe(`${weekday} ${date.getDate()}`);
+          expect(formatMonthDay(t, locale)).toBe(date.toLocaleDateString(locale, day));
+          expect(formatResetInstant(t, t - 7 * D, locale)).toBe(
+            date.toLocaleString(locale, { ...day, hour: 'numeric', minute: '2-digit' })
+          );
+        }
+      }
     }
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
   }
 });
