@@ -188,6 +188,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Codex with `model_catalog_url` on the hub, and no `model_catalog_json`, no longer downloads the model list again in every model
   call, and no longer waits for it. The hub passed on the version of ChatGPT's list, which never
   matches the hub's own.
+- One HTTP 402, 403 or 404 response that does not say why no longer rests an account for 30 minutes
+  or 12 hours. The rest starts at 2 seconds and grows while the refusals repeat. Answers that name a
+  reason or a model keep the long rest. The hub now logs `account on hold` once per rest. See
+  [Retries](docs/routing.md#retries).
 - Windows: `t3code-proxy -stop -config <file>` stops the running hub cleanly. Task Scheduler can only
   kill it, which could lose a login that was being renewed. The installer uses it for updates and
   removal; the hub that runs during the first update to this version is still killed.

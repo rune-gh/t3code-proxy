@@ -1144,7 +1144,7 @@ func TestManager_MarkResult_TransientErrorCooldownDoesNotDisableAuthErrors(t *te
 		Provider: auth.Provider,
 		Model:    model,
 		Success:  false,
-		Error:    &Error{HTTPStatus: http.StatusForbidden, Message: "forbidden"},
+		Error:    &Error{HTTPStatus: http.StatusForbidden, Message: "account disabled"},
 	})
 
 	updated, ok := m.GetByID(auth.ID)
