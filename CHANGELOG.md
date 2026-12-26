@@ -170,6 +170,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the credential file and the account's models are not republished. Retry backoff still
   remembers failures for 6 hours. When the 32-entry `agy` model list leaves out models or effort
   levels, the hub logs which ones, once per distinct set.
+- The hub starts answering sooner when quota history is on. It used to read every stored sample
+  before its first answer; now it reads back only until each account's last successful reading is
+  found. A damaged page among older samples is now logged instead of stopping the hub at start.
 - Failed or rejected model catalog refreshes log each source and its error instead of a bare
   warning, and failed Codex account model reads log a warning instead of a debug line.
 - A model that every account's upstream rejects as unknown (Anthropic `not_found_error`, for

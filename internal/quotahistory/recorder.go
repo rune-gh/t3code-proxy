@@ -71,6 +71,9 @@ type Doer func(ctx context.Context, auth *coreauth.Auth, method, url string, hea
 type Deps struct {
 	// ListAuths returns a snapshot of all known credentials.
 	ListAuths func() []*coreauth.Auth
+	// GetAuth returns the live copy of one credential, or nil when it is gone.
+	// Optional: without it the recorder searches ListAuths, which copies them all.
+	GetAuth func(id string) *coreauth.Auth
 	// Do sends an authenticated request.
 	Do Doer
 	// DoRequest supports provider requests with JSON bodies. Do remains a GET fallback.
@@ -872,6 +875,9 @@ func (r *Recorder) forgetUntracked(enabled bool) {
 
 // current returns the live copy of an account, or nil when it is gone.
 func (r *Recorder) current(id string) *coreauth.Auth {
+	if r.deps.GetAuth != nil {
+		return r.deps.GetAuth(id)
+	}
 	if r.deps.ListAuths == nil {
 		return nil
 	}
