@@ -26,7 +26,7 @@ func TestMain(m *testing.M) {
 	_, _ = os.Stdout.WriteString("ready\n")
 	<-stopped
 	if os.Getenv("HUBSTOP_TEST_HANG") != "" {
-		select {}
+		<-time.After(time.Hour) // select {} would end the process as a deadlock
 	}
 	os.Exit(7)
 }
