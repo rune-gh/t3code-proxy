@@ -90,3 +90,26 @@ func TestUsesUpstreamWebsocket(t *testing.T) {
 		}
 	}
 }
+
+func TestUsesWebsocketForHTTPClients(t *testing.T) {
+	for name, tc := range map[string]struct {
+		attributes map[string]string
+		metadata   map[string]any
+		want       bool
+	}{
+		"not set":                  {nil, map[string]any{"access_token": "t"}, false},
+		"on":                       {nil, map[string]any{"websockets_http_clients": true}, true},
+		"on as text":               {nil, map[string]any{"websockets_http_clients": "true"}, true},
+		"off":                      {nil, map[string]any{"websockets_http_clients": false}, false},
+		"websockets off":           {nil, map[string]any{"websockets_http_clients": true, "websockets": false}, false},
+		"websockets on":            {nil, map[string]any{"websockets_http_clients": true, "websockets": true}, true},
+		"websockets on, not opted": {nil, map[string]any{"websockets": true}, false},
+		"API key":                  {map[string]string{"api_key": "k"}, map[string]any{"websockets_http_clients": true}, false},
+		"custom endpoint":          {map[string]string{"base_url": "https://gateway.example"}, map[string]any{"websockets_http_clients": true}, false},
+		"SIWC":                     {nil, map[string]any{"websockets_http_clients": true, "use_siwc": true}, false},
+	} {
+		if got := UsesWebsocketForHTTPClients(&Auth{Provider: "codex", Attributes: tc.attributes, Metadata: tc.metadata}); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}

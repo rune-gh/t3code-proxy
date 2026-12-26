@@ -48,10 +48,12 @@ type CodexAutoExecutor struct {
 }
 
 func NewCodexAutoExecutor(cfg *config.Config) *CodexAutoExecutor {
-	return &CodexAutoExecutor{
+	auto := &CodexAutoExecutor{
 		httpExec: NewCodexExecutor(cfg),
 		wsExec:   NewCodexWebsocketsExecutor(cfg),
 	}
+	auto.httpExec.deltas = auto.wsExec
+	return auto
 }
 
 func (e *CodexAutoExecutor) Identifier() string { return "codex" }

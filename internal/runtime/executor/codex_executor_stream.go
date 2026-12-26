@@ -3,6 +3,7 @@ package executor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -162,6 +163,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	})
 
 	httpClient := helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0)
+	httpClient = e.withDeltas(ctx, httpClient, auth, apiKey, upstreamModel, url, preserveNativeOutput, upstreamBody, opts)
 	httpClient = reporter.TrackHTTPClientRoundTripOnly(httpClient)
 	buffering := e.cfg != nil && e.cfg.Codex.StreamBootstrapBuffering
 	var bootstrapTimeout time.Duration
@@ -567,7 +569,9 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			}
 			helps.RecordAPIResponseError(ctx, e.cfg, errScan)
 		}
-		if emittedCount == 0 {
+		// An empty stream may be tried again, but not one that was lost after a delta had been sent.
+		var truncated cliproxyexecutor.StreamTruncatedError
+		if emittedCount == 0 && !errors.As(scanner.Err(), &truncated) {
 			emptyErr := statusErr{code: http.StatusBadGateway, msg: "upstream stream closed before first payload"}
 			helps.RecordAPIResponseError(ctx, e.cfg, emptyErr)
 			reporter.PublishFailure(ctx, emptyErr)

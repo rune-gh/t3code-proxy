@@ -7,6 +7,7 @@ import "github.com/rune-oai/t3code-proxy/internal/config"
 type CodexExecutor struct {
 	cfg                *config.Config
 	compressionRefused *codexCompressionRefusals
+	deltas             *CodexWebsocketsExecutor // connections for HTTP clients, see codex_http_deltas.go
 }
 
 func NewCodexExecutor(cfg *config.Config) *CodexExecutor {

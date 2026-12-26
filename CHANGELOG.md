@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `websockets_http_clients: true` in a ChatGPT login file uploads only what is new in each turn for
+  clients that speak HTTP, such as Claude Code and OpenCode. Off by default. See
+  [providers](docs/providers.md#codex-over-websockets).
 - **Reuse connections** in the settings of a Codex account (`proxy_connection_pool` in the login
   file, off by default) keeps the connection to ChatGPT open between HTTP requests, so replies
   start sooner. Each request first checks with a ping that the connection still works, and opens a
