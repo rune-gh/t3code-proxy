@@ -37,9 +37,41 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# Stop-ScheduledTask kills the hub, and a login that is being renewed can be lost.
+# So the hub is asked first; the kill is for one that is too old or does not answer.
+function Stop-Hub {
+  $task = Get-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath
+  $command = '"' + $task.Actions[0].Execute.Trim('"') + '" ' + $task.Actions[0].Arguments
+  $known = $command -match '"([^"]+)"\s+-config\s+"([^"]+)"'
+  if ($known) { $hubExe = $Matches[1]; $hubConfig = $Matches[2] }
+  if ($known -and $task.State -eq 'Running') {
+    # An older hub does not know -stop and prints its usage, which must not end this script.
+    $ErrorActionPreference = "Continue"
+    try { & $hubExe -stop -config $hubConfig *> $null } catch { Write-Verbose "$_" }
+    $ErrorActionPreference = "Stop"
+  }
+  Stop-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction SilentlyContinue
+  if (-not $known) { return }
+
+  # That returns before the hub is gone, which still locks its exe. And it ends only
+  # conhost.exe, not the hub, when the task starts the hub through it.
+  $name = Split-Path -Leaf $hubExe
+  # conhost.exe also drops quotes it does not need.
+  $findHub = {
+    Get-CimInstance Win32_Process -Filter "Name = '$($name.Replace("'", "\'"))'" |
+      Where-Object { $_.CommandLine -and $_.CommandLine.Replace('"', '').TrimEnd().EndsWith("-config $hubConfig") }
+  }
+  $deadline = (Get-Date).AddSeconds(10)
+  while (@(& $findHub).Count -gt 0 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+  foreach ($process in @(& $findHub)) {
+    Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+    Wait-Process -Id $process.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
+  }
+}
+
 if ($Unregister) {
   if (Get-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction SilentlyContinue) {
-    Stop-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction SilentlyContinue
+    Stop-Hub
     Unregister-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -Confirm:$false
     Write-Information "Removed scheduled task $TaskName." -InformationAction Continue
   } else {
@@ -120,7 +152,7 @@ $arguments = "-config `"$Config`""
 $description = "t3code-proxy hub (https://github.com/rune-gh/t3code-proxy)"
 
 if (Get-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction SilentlyContinue) {
-  Stop-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction SilentlyContinue
+  Stop-Hub
   Unregister-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -Confirm:$false
 }
 

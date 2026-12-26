@@ -208,9 +208,14 @@ The Scheduled Task `t3code-proxy` starts the hub at logon (and at boot when inst
 elevated shell) and restarts it on failure. Logs are in `%LOCALAPPDATA%\t3code-proxy\logs`.
 
 ```powershell
-Stop-ScheduledTask -TaskName t3code-proxy
+$hub = "$env:LOCALAPPDATA\t3code-proxy"
+& "$hub\t3code-proxy.exe" -stop -config "$hub\config.yaml"
 Start-ScheduledTask -TaskName t3code-proxy
 ```
+
+`-stop` lets the hub save a login it is renewing and returns once the hub has exited. Use
+`Stop-ScheduledTask` only when that fails: it kills the hub, and such a login may need a new
+sign-in.
 
 Set the machine never to sleep on AC power:
 

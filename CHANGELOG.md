@@ -172,6 +172,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Windows: `t3code-proxy -stop -config <file>` stops the running hub cleanly. Task Scheduler can only
+  kill it, which could lose a login that was being renewed. The installer uses it for updates and
+  removal; the hub that runs during the first update to this version is still killed.
+- Windows: updating with `install.ps1` no longer fails with "being used by another process", which
+  left the machine without the hub's scheduled task. The installer waits until the old hub is gone.
 - A Codex login with `websockets: true` no longer hangs or fails with its WebSocket. A turn that
   arrives on a connection that died more than 1.5 seconds ago is moved to a new one within about
   three seconds; it hung for up to five minutes. The hub sends pings for 30 seconds after each

@@ -119,9 +119,11 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr window, uint
   }
 }
 
-function Remove-Task {
+# $Register is the register-task.ps1 that knows how to stop the hub cleanly.
+function Remove-Task([string]$Register) {
   if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
     Invoke-Step "stop and remove scheduled task $TaskName" {
+      if (Test-Path -LiteralPath $Register) { & $Register -Unregister -TaskName $TaskName; return }
       Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
       Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
     }
@@ -136,7 +138,7 @@ $exe = Join-Path $Dir "$Name.exe"
 $config = Join-Path $Dir "config.yaml"
 
 if ($Uninstall) {
-  Remove-Task
+  Remove-Task (Join-Path $Dir "deploy\windows\register-task.ps1")
   foreach ($f in @("$Name.exe", "config.example.yaml", "config.hub.example.yaml")) {
     $p = Join-Path $Dir $f
     if (Test-Path $p) { Invoke-Step "remove $p" { Remove-Item -Force $p } }
@@ -194,7 +196,8 @@ try {
 
   # --- install ----------------------------------------------------------------
 
-  if (-not $NoService) { Remove-Task }
+  $register = Join-Path $pkg "deploy\windows\register-task.ps1"
+  if (-not $NoService) { Remove-Task $register }
   Invoke-Step "create $Dir and $Dir\logs" { New-Item -ItemType Directory -Force -Path (Join-Path $Dir "logs") | Out-Null }
   Invoke-Step "copy $Name.exe to $exe" { Copy-Item -Force $src.FullName $exe }
   Invoke-Step "copy config templates and deploy files to $Dir" {
@@ -226,7 +229,6 @@ try {
   }
 
   if (-not $NoService) {
-    $register = Join-Path $pkg "deploy\windows\register-task.ps1"
     Invoke-Step "register scheduled task $TaskName via $register" {
       & $register -Exe $exe -Config $config -TaskName $TaskName
     }
