@@ -136,7 +136,20 @@ func testFailedUpstreamHandshakeUsesHTTP(t *testing.T, handshake http.HandlerFun
 	if got := handshakes.Load(); got != 1 {
 		t.Errorf("handshakes = %d, want 1", got)
 	}
-	if auth, ok := manager.GetByID(authID); !ok || auth.Failed != 0 || auth.Success != 2 {
-		t.Errorf("account results = %+v, want 2 successes and no failure", auth)
+	// The last result is recorded just after the client has its answer.
+	deadline := time.After(10 * time.Second)
+	for {
+		auth, ok := manager.GetByID(authID)
+		if !ok || auth.Failed != 0 {
+			t.Fatalf("the account was blamed: %+v", auth)
+		}
+		if auth.Success == 2 {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("successes = %d, want 2", auth.Success)
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
 }
