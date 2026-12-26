@@ -84,13 +84,13 @@ func TestManager_MarkResult_Cloudflare520OriginError_NotTreatedAsChallenge(t *te
 		t.Fatalf("expected LastError to retain HTTP 520, got %#v", state.LastError)
 	}
 
-	// By default, transient errors apply a 1-minute retry window.
+	// By default, a first transient error applies a short retry window.
 	if !state.Unavailable {
 		t.Fatalf("expected model to be marked unavailable during transient cooldown")
 	}
 	diff := time.Until(state.NextRetryAfter)
-	if diff < 45*time.Second || diff > 75*time.Second {
-		t.Fatalf("expected default transient cooldown of ~60s, got %v", diff)
+	if diff <= 0 || diff > transientHoldSteps[0] {
+		t.Fatalf("expected a first transient cooldown of at most %v, got %v", transientHoldSteps[0], diff)
 	}
 }
 

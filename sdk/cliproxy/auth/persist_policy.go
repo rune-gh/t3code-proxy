@@ -5,6 +5,7 @@ import "context"
 type skipPersistContextKey struct{}
 type deferAPIKeyModelAliasRebuildContextKey struct{}
 type authCreationIntentContextKey struct{}
+type bookkeepingSaveContextKey struct{}
 
 // WithAuthCreationIntent returns a derived context that allows a token store to
 // create a missing disabled credential. It is intended only for the immediate
@@ -25,6 +26,21 @@ func HasAuthCreationIntent(ctx context.Context) bool {
 	v := ctx.Value(authCreationIntentContextKey{})
 	enabled, ok := v.(bool)
 	return ok && enabled
+}
+
+// withBookkeepingSave marks a save that carries no new credential, only the state
+// left by a finished request. It must not bring back a file that was deleted.
+func withBookkeepingSave(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, bookkeepingSaveContextKey{}, true)
+}
+
+// IsBookkeepingSave reports whether a token store should skip this save when the
+// credential's file is missing. Logins and token refreshes are never marked.
+func IsBookkeepingSave(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(bookkeepingSaveContextKey{}) != nil
 }
 
 // WithSkipPersist returns a derived context that disables persistence for Manager Update/Register calls.

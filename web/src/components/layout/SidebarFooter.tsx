@@ -5,6 +5,7 @@ import { StatusDot, type BadgeTone } from '@/components/ui/Badge';
 import { DropdownMenu, DropdownMenuItem } from '@/components/ui/DropdownMenu';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { IconLogOut, IconMonitor, IconMoon, IconSun } from '@/components/ui/icons';
+import { useConnectionStatus } from '@/hooks/useConnectionStatus';
 import { useAuthStore, useThemeStore } from '@/stores';
 import type { Theme } from '@/types';
 
@@ -25,7 +26,7 @@ interface SidebarFooterProps {
 export function SidebarFooter({ collapsed }: SidebarFooterProps) {
   const { t } = useTranslation();
   const apiBase = useAuthStore((state) => state.apiBase);
-  const connectionStatus = useAuthStore((state) => state.connectionStatus);
+  const connectionStatus = useConnectionStatus();
   const serverVersion = useAuthStore((state) => state.serverVersion);
   const logout = useAuthStore((state) => state.logout);
   const theme = useThemeStore((state) => state.theme);

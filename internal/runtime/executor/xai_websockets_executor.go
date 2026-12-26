@@ -742,9 +742,9 @@ func (e *XAIWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *cliprox
 		idMapper.upstreamRequestPayloadDoc(doc)
 	}
 	sanitizeXAIInputEncryptedContentForBaseURLDoc(doc, baseURL)
-	wsHeaders := applyXAIWebsocketHeaders(ctx, http.Header{}, auth, token, prepared.sessionID, opts.Headers)
 	wsReqBody := buildXAIWebsocketRequestBodyDoc(ctx, doc, prepared.finalizePayload)
 	prepared.body = wsReqBody
+	wsHeaders := applyXAIWebsocketHeaders(ctx, http.Header{}, auth, token, prepared.conversationHeader(), opts.Headers)
 	reporter.SetTranslatedReasoningEffort(wsReqBody, e.Identifier())
 	requestType := strings.TrimSpace(ojson.GetBytesNoCopy(req.Payload, "type").String())
 	transcriptReset := strings.TrimSpace(ojson.GetBytesNoCopy(wsReqBody, "previous_response_id").String()) == "" &&
