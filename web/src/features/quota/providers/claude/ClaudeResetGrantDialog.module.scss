@@ -1,3 +1,5 @@
+@use '../../../../styles/mixins' as *;
+
 .footer {
   width: 100%;
   min-width: 0;
@@ -14,6 +16,11 @@
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+
+  // Every button in a dialog's footer is as wide as the screen there.
+  @include mobile {
+    flex-direction: column-reverse;
+  }
 }
 
 .choices {

@@ -9,6 +9,7 @@
  */
 
 import type {
+  AntigravityQuotaBucket,
   AntigravityQuotaState,
   ClaudeQuotaState,
   CodexQuotaState,
@@ -18,6 +19,7 @@ import type {
   XaiQuotaState,
 } from '@/types';
 import { claudeHubPlan } from '@/utils/quota/claudePlans';
+import type { WindowReading } from './accountRows';
 
 export interface LiveWindow {
   /** Quota-history window key (`seven_day`, `weekly`, `group_gemini_models_gemini_5h`, ...). */
@@ -90,7 +92,10 @@ function percentWindows(
 }
 
 /** Antigravity and plugin quota groups: `group_<group>_<bucket>`, used = 1 − remaining. */
-function groupWindows(state: Pick<AntigravityQuotaState, 'groups'>): LiveWindow[] {
+function groupWindows(
+  state: Pick<AntigravityQuotaState, 'groups'>,
+  keyOf?: Map<AntigravityQuotaBucket, string>
+): LiveWindow[] {
   const out: LiveWindow[] = [];
   (state.groups ?? []).forEach((group, groupIndex) => {
     const groupId = indexedKey(group.label, groupIndex);
@@ -98,6 +103,7 @@ function groupWindows(state: Pick<AntigravityQuotaState, 'groups'>): LiveWindow[
       if (!finite(bucket.remainingFraction)) return;
       let key = `group_${groupId}_${indexedKey(bucket.id, bucketIndex)}`;
       while (out.some((window) => window.key === key)) key = `${key}_${bucketIndex}`;
+      keyOf?.set(bucket, key);
       const label = `${group.label} ${(bucket.window ?? '').trim().toLowerCase()}`.trim();
       out.push({
         key,
@@ -150,14 +156,14 @@ function xaiWindows(state: XaiQuotaState): LiveWindow[] {
   return [...windows.values()];
 }
 
+const kimiKey = (row: KimiQuotaState['rows'][number], index: number): string =>
+  row.id === 'summary' || row.id === 'monthly' ? row.id : `limit_${indexedKey(row.label, index)}`;
+
 function kimiWindows(state: KimiQuotaState): LiveWindow[] {
   const out: LiveWindow[] = [];
   (state.rows ?? []).forEach((row, index) => {
     if (!(row.limit > 0)) return;
-    const key =
-      row.id === 'summary' || row.id === 'monthly'
-        ? row.id
-        : `limit_${indexedKey(row.label, index)}`;
+    const key = kimiKey(row, index);
     if (out.some((window) => window.key === key)) return;
     out.push({
       key,
@@ -258,4 +264,74 @@ export function liveReadFor(provider: string, quota: unknown): LiveRead | null {
       return null;
   }
   return { windows: windows.filter(isRenewingLiveWindow), plan: plan || null };
+}
+
+/**
+ * Whether a provider's opened row lists its limits by model group, with the models in each. The
+ * others leave a limit to its table column.
+ */
+export const listsLimitsByGroup = (provider: string): boolean =>
+  provider === 'antigravity' || provider === 'plugin';
+
+/**
+ * A live read as an opened row shows it beside the table's readings: limits the table reads are
+ * left out, and grouped ones, which stay listed, take the table's numbers. One limit then never
+ * shows two values, whichever of the recorder and the live read is newer.
+ */
+export function quotaBesideTable<T>(
+  provider: string,
+  quota: T,
+  readings: Readonly<Record<string, WindowReading | null>>
+): T {
+  const untold = <W>(
+    windows: readonly W[] | undefined,
+    key: (window: W, index: number) => string
+  ) => (windows ?? []).filter((window, index) => !readings[key(window, index)]);
+  switch (provider) {
+    case 'claude': {
+      const state = quota as ClaudeQuotaState;
+      return {
+        ...quota,
+        windows: untold(state.windows, ({ id }) => CLAUDE_KEYS[id] ?? id),
+        // The opened row says how old the read is in one place, for every provider.
+        stale: false,
+      };
+    }
+    case 'codex': {
+      const state = quota as CodexQuotaState;
+      return { ...quota, windows: untold(state.windows, ({ id }) => CODEX_KEYS[id] ?? id) };
+    }
+    case 'devin':
+      return { ...quota, windows: untold((quota as DevinQuotaState).windows, ({ id }) => id) };
+    case 'kimi':
+      return { ...quota, rows: untold((quota as KimiQuotaState).rows, kimiKey) };
+    case 'meta': {
+      const { data } = quota as MetaQuotaState;
+      return data
+        ? { ...quota, data: { ...data, windows: untold(data.windows, ({ id }) => id) } }
+        : quota;
+    }
+    case 'antigravity':
+    case 'plugin': {
+      const state = quota as AntigravityQuotaState;
+      const keyOf = new Map<AntigravityQuotaBucket, string>();
+      groupWindows(state, keyOf);
+      const groups = state.groups.map((group) => ({
+        ...group,
+        buckets: group.buckets.map((bucket) => {
+          const reading = readings[keyOf.get(bucket) ?? ''];
+          return reading
+            ? {
+                ...bucket,
+                remainingFraction: reading.remaining / 100,
+                resetAtMs: reading.resetsAt ?? bucket.resetAtMs,
+              }
+            : bucket;
+        }),
+      }));
+      return { ...quota, groups };
+    }
+    default:
+      return quota;
+  }
 }

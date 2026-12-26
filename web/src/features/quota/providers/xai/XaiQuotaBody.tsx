@@ -14,10 +14,10 @@ import {
   planValueClassForTier,
   resolveXaiCardTier,
 } from '../../cardTier';
-import { QuotaMeter } from '../../components/QuotaMeter';
+import { QuotaMeter, TABLE_LOW_THRESHOLD } from '../../components/QuotaMeter';
 import { QuotaResetLabel } from '../../components/QuotaResetLabel';
 import { XAI_WEEKLY_ROW_ID, collectQuotaRowInstants, pickUrgentRowId } from '../../resetSchedule';
-import type { QuotaBodyProps } from '../../types';
+import { namesPlan, type QuotaBodyProps } from '../../types';
 
 const formatUsdFromCents = (cents: number | null): string => {
   if (cents === null) return '--';
@@ -60,7 +60,7 @@ const resolveXaiPlanLabelKey = (monthlyLimitCents: number | null): string | null
   return null;
 };
 
-export function XaiQuotaBody({ quota, classes }: QuotaBodyProps<XaiQuotaState>) {
+export function XaiQuotaBody({ quota, classes, detail }: QuotaBodyProps<XaiQuotaState>) {
   const { t, i18n } = useTranslation();
   // Ahead of the early return below — hooks cannot be conditional.
   const now = useNow();
@@ -82,12 +82,14 @@ export function XaiQuotaBody({ quota, classes }: QuotaBodyProps<XaiQuotaState>) 
   if (billing.mode === 'paid-health') {
     return (
       <>
-        <div className={classes.codexPlan}>
-          <span className={classes.codexPlanLabel}>{t('xai_quota.plan_label')}</span>
-          <span className={planValueClass} data-quota-plan="">
-            {billing.planLabel ?? t('xai_quota.plan_paid')}
-          </span>
-        </div>
+        {(!detail || namesPlan(billing.planLabel ?? t('xai_quota.plan_paid'), detail)) && (
+          <div className={detail ? classes.codexPlanItem : classes.codexPlan}>
+            <span className={classes.codexPlanLabel}>{t('xai_quota.plan_label')}</span>
+            <span className={planValueClass} data-quota-plan="">
+              {billing.planLabel ?? t('xai_quota.plan_paid')}
+            </span>
+          </div>
+        )}
         <div className={classes.quotaMessage}>{t('xai_quota.paid_health')}</div>
       </>
     );
@@ -139,6 +141,11 @@ export function XaiQuotaBody({ quota, classes }: QuotaBodyProps<XaiQuotaState>) 
       Boolean(billing.billingPeriodEnd)) &&
     !(hasWeeklyData && billing.monthlyLimitCents === 0 && billing.usedCents === 0);
 
+  // The table has the month's percentage; only its money is left to say.
+  const amount = (value: string) =>
+    detail ? t('quota_accounts.money_left', { value: value.replace(' / ', ' of ') }) : value;
+  const monthlyInTable = Boolean(detail?.windows.has('monthly'));
+
   const subscriptionLabel =
     billing.planLabel ?? (planLabelKey ? t(`xai_quota.${planLabelKey}`) : null);
   const headerReset = buildResetDisplay(
@@ -148,11 +155,28 @@ export function XaiQuotaBody({ quota, classes }: QuotaBodyProps<XaiQuotaState>) 
     locale
   );
 
+  const productUsageText = (item: XaiBillingSummary['productUsage'][number]) =>
+    `${t('xai_quota.product_usage', { product: item.product })}: ${
+      item.usagePercent === null
+        ? t('xai_quota.usage_unavailable')
+        : formatXaiPercent(Math.max(0, Math.min(100, item.usagePercent)))
+    }`;
+
+  const prepaid = typeof billing.prepaidBalanceCents === 'number' &&
+    billing.prepaidBalanceCents > 0 && (
+      <div className={detail ? classes.codexPlanItem : classes.codexPlan}>
+        <span className={classes.codexPlanLabel}>{t('xai_quota.prepaid')}</span>
+        <span className={classes.quotaAmount}>
+          {formatUsdFromCents(billing.prepaidBalanceCents)}
+        </span>
+      </div>
+    );
+
   return (
     <>
-      {(subscriptionLabel || headerReset || onDemandCap <= 0) && (
+      {(namesPlan(subscriptionLabel, detail) || (headerReset && !detail) || onDemandCap <= 0) && (
         <div className={classes.codexPlan}>
-          {subscriptionLabel && (
+          {namesPlan(subscriptionLabel, detail) && (
             <span className={classes.codexPlanItem} data-quota-plan="">
               <span className={classes.codexPlanLabel}>{t('xai_quota.plan_label')}</span>
               <span className={planValueClass}>{subscriptionLabel}</span>
@@ -166,7 +190,7 @@ export function XaiQuotaBody({ quota, classes }: QuotaBodyProps<XaiQuotaState>) 
               </span>
             </span>
           )}
-          {headerReset && (
+          {headerReset && !detail && (
             <span className={classes.codexPlanItem}>
               <span className={classes.codexPlanLabel}>{t('xai_quota.resets_label')}</span>
               <span className={classes.codexPlanValue}>{headerReset.absolute}</span>
@@ -177,15 +201,8 @@ export function XaiQuotaBody({ quota, classes }: QuotaBodyProps<XaiQuotaState>) 
           )}
         </div>
       )}
-      {typeof billing.prepaidBalanceCents === 'number' && billing.prepaidBalanceCents > 0 && (
-        <div className={classes.codexPlan}>
-          <span className={classes.codexPlanLabel}>{t('xai_quota.prepaid')}</span>
-          <span className={classes.quotaAmount}>
-            {formatUsdFromCents(billing.prepaidBalanceCents)}
-          </span>
-        </div>
-      )}
-      {hasWeeklyData && (
+      {!detail && prepaid}
+      {hasWeeklyData && !detail?.windows.has('weekly') && (
         <div
           className={classes.quotaRow}
           title={weeklySoon ? t('quota_management.soonest_row_hint') : undefined}
@@ -199,39 +216,56 @@ export function XaiQuotaBody({ quota, classes }: QuotaBodyProps<XaiQuotaState>) 
                   : formatXaiPercent(weeklyRemaining)}
               </span>
               {weeklyResetDisplay && (
-                <QuotaResetLabel display={weeklyResetDisplay} classes={classes} soon={weeklySoon} />
+                <QuotaResetLabel
+                  display={weeklyResetDisplay}
+                  classes={classes}
+                  soon={weeklySoon}
+                  atMs={detail && billing.resetAtMs}
+                />
               )}
             </div>
           </div>
           {weeklyRemaining !== null && (
-            <QuotaMeter percent={weeklyRemaining} classes={classes} index={0} />
+            <QuotaMeter
+              percent={weeklyRemaining}
+              classes={classes}
+              index={0}
+              lowBelow={detail && TABLE_LOW_THRESHOLD}
+            />
           )}
         </div>
       )}
-      {billing.productUsage.length > 0 && (
-        <div className={classes.quotaMessage}>
-          <div>{t('xai_quota.usage_breakdown')}</div>
-          {billing.productUsage.map((item) => (
-            <div key={`product-${item.product}`}>
-              {t('xai_quota.product_usage', { product: item.product })}
-              {': '}
-              {item.usagePercent === null
-                ? t('xai_quota.usage_unavailable')
-                : formatXaiPercent(Math.max(0, Math.min(100, item.usagePercent)))}
-            </div>
-          ))}
-        </div>
-      )}
+      {billing.productUsage.length > 0 &&
+        (detail ? (
+          <div className={classes.quotaRow}>
+            <span className={classes.quotaModel}>{t('xai_quota.usage_breakdown')}</span>
+            <span className={classes.quotaMessage}>
+              {billing.productUsage.map(productUsageText).join(' · ')}
+            </span>
+          </div>
+        ) : (
+          <div className={classes.quotaMessage}>
+            <div>{t('xai_quota.usage_breakdown')}</div>
+            {billing.productUsage.map((item) => (
+              <div key={`product-${item.product}`}>{productUsageText(item)}</div>
+            ))}
+          </div>
+        ))}
       {onDemandCap > 0 && (
         <div className={classes.quotaRow}>
           <div className={classes.quotaRowHeader}>
             <span className={classes.quotaModel}>{t('xai_quota.pay_as_you_go_label')}</span>
             <div className={classes.quotaMeta}>
               <span className={classes.quotaPercent}>{onDemandPercentLabel}</span>
-              <span className={classes.quotaAmount}>{onDemandAmountLabel}</span>
+              <span className={classes.quotaAmount}>{amount(onDemandAmountLabel)}</span>
             </div>
           </div>
-          <QuotaMeter percent={onDemandRemaining} classes={classes} index={1} />
+          <QuotaMeter
+            percent={onDemandRemaining}
+            classes={classes}
+            index={1}
+            lowBelow={detail && TABLE_LOW_THRESHOLD}
+          />
         </div>
       )}
       {hasMonthlyData && (
@@ -239,16 +273,28 @@ export function XaiQuotaBody({ quota, classes }: QuotaBodyProps<XaiQuotaState>) 
           <div className={classes.quotaRowHeader}>
             <span className={classes.quotaModel}>{t('xai_quota.monthly_credits')}</span>
             <div className={classes.quotaMeta}>
-              <span className={classes.quotaPercent}>{percentLabel}</span>
-              <span className={classes.quotaAmount}>{amountLabel}</span>
-              {monthlyResetDisplay && (
-                <QuotaResetLabel display={monthlyResetDisplay} classes={classes} />
+              {!monthlyInTable && <span className={classes.quotaPercent}>{percentLabel}</span>}
+              <span className={classes.quotaAmount}>{amount(amountLabel)}</span>
+              {monthlyResetDisplay && !monthlyInTable && (
+                <QuotaResetLabel
+                  display={monthlyResetDisplay}
+                  classes={classes}
+                  atMs={detail && parseIsoToMs(billing.billingPeriodEnd)}
+                />
               )}
             </div>
           </div>
-          <QuotaMeter percent={remaining} classes={classes} index={2} />
+          {!monthlyInTable && (
+            <QuotaMeter
+              percent={remaining}
+              classes={classes}
+              index={2}
+              lowBelow={detail && TABLE_LOW_THRESHOLD}
+            />
+          )}
         </div>
       )}
+      {detail && prepaid}
     </>
   );
 }

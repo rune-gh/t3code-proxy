@@ -8,16 +8,18 @@ import type { ClaudeQuotaState } from '@/types';
 import { buildResetDisplay, formatQuotaResetTime, resolveResetMs } from '@/utils/quota';
 import { useNow } from '@/hooks/useNow';
 import { planValueClassForTier, resolveClaudeCardTier } from '../../cardTier';
-import { QuotaMeter } from '../../components/QuotaMeter';
+import { QuotaMeter, TABLE_LOW_THRESHOLD } from '../../components/QuotaMeter';
 import { QuotaResetLabel } from '../../components/QuotaResetLabel';
 import { collectQuotaRowInstants, pickUrgentRowId } from '../../resetSchedule';
-import type { QuotaBodyProps } from '../../types';
+import { namesPlan, type QuotaBodyProps } from '../../types';
+import { ClaudeExtraUsageLine } from './ClaudeExtraUsageLine';
 
 export function ClaudeQuotaBody({
   quota,
   classes,
   planItems,
   afterPlan,
+  detail,
 }: QuotaBodyProps<ClaudeQuotaState>) {
   const { t, i18n } = useTranslation();
   const now = useNow();
@@ -28,6 +30,7 @@ export function ClaudeQuotaBody({
   const windows = quota.windows ?? [];
   const extraUsage = quota.extraUsage ?? null;
   const planType = quota.planType ?? null;
+  const planLabel = planType && t(`claude_quota.${planType}`);
   const language = i18n.resolvedLanguage;
   const formatMoney = (value: number | null, currency = 'USD', divisor = 1): string => {
     if (value === null) return '--';
@@ -59,6 +62,57 @@ export function ClaudeQuotaBody({
       ].filter(Boolean)
     : [];
 
+  const windowRows =
+    !detail && windows.length === 0 && !extraUsage && !quota.dollarWindows?.length ? (
+      <div className={classes.quotaMessage}>{t('claude_quota.empty_windows')}</div>
+    ) : (
+      windows.map((window, index) => {
+        const used = window.usedPercent;
+        const clampedUsed = used === null ? null : Math.max(0, Math.min(100, used));
+        const remaining =
+          clampedUsed === null ? null : Math.max(0, Math.min(100, 100 - clampedUsed));
+        const percentLabel = remaining === null ? '--' : `${Math.round(remaining)}%`;
+        const windowLabel = window.labelKey ? t(window.labelKey) : window.label;
+        const resetDisplay = buildResetDisplay(
+          window.resetLabel,
+          window.resetAtMs,
+          now,
+          i18n.resolvedLanguage
+        );
+
+        const soon = window.id === soonestRowId;
+
+        return (
+          <div
+            key={window.id}
+            className={classes.quotaRow}
+            title={soon ? t('quota_management.soonest_row_hint') : undefined}
+          >
+            <div className={classes.quotaRowHeader}>
+              <span className={classes.quotaModel}>{windowLabel}</span>
+              <div className={classes.quotaMeta}>
+                <span className={classes.quotaPercent}>{percentLabel}</span>
+                {resetDisplay && (
+                  <QuotaResetLabel
+                    display={resetDisplay}
+                    classes={classes}
+                    soon={soon}
+                    atMs={detail && window.resetAtMs}
+                  />
+                )}
+              </div>
+            </div>
+            <QuotaMeter
+              percent={remaining}
+              classes={classes}
+              index={index}
+              lowBelow={detail && TABLE_LOW_THRESHOLD}
+            />
+          </div>
+        );
+      })
+    );
+
   return (
     <>
       {quota.stale && (
@@ -68,22 +122,25 @@ export function ClaudeQuotaBody({
           })}
         </div>
       )}
-      {(planType || planItems) && (
+      {(namesPlan(planLabel, detail) || planItems) && (
         <div className={classes.codexPlan}>
-          {planType && (
+          {namesPlan(planLabel, detail) && (
             <span className={classes.codexPlanItem} data-quota-plan="">
               <span className={classes.codexPlanLabel}>{t('claude_quota.plan_label')}</span>
               <span className={planValueClassForTier(resolveClaudeCardTier(planType), classes)}>
-                {t(`claude_quota.${planType}`)}
+                {planLabel}
               </span>
             </span>
           )}
           {planItems}
         </div>
       )}
-      {afterPlan}
+      {!detail && afterPlan}
+      {detail && windowRows}
+      {detail && afterPlan}
       {/* Keep the extra-usage state with its label; only numeric usage goes on the right. */}
-      {extraUsage && (
+      {detail && <ClaudeExtraUsageLine extraUsage={extraUsage} classes={classes} />}
+      {!detail && extraUsage && (
         <div className={classes.quotaRow}>
           <div className={classes.quotaRowHeader}>
             <div className={classes.claudeExtraUsageTitle}>
@@ -120,12 +177,39 @@ export function ClaudeQuotaBody({
         </div>
       )}
       {(quota.dollarWindows ?? []).map((balance) => {
+        const resetMs = resolveResetMs([balance.resetsAt]);
         const resetDisplay = buildResetDisplay(
           formatQuotaResetTime(balance.resetsAt ?? undefined),
-          resolveResetMs([balance.resetsAt]),
+          resetMs,
           now,
           language
         );
+        if (detail) {
+          return (
+            <div key={balance.key} className={classes.quotaRow}>
+              <span className={classes.quotaModel}>{balance.key}</span>
+              <span className={classes.quotaMessage}>
+                <span className={classes.claudeExtraUsageStatus}>
+                  {t('claude_quota.dollar_balance_remaining', {
+                    amount: formatMoney(balance.remainingDollars),
+                  })}
+                </span>
+                {' · '}
+                {t('quota_accounts.money_spent', {
+                  spent: formatMoney(balance.usedDollars),
+                  budget: formatMoney(balance.limitDollars),
+                })}
+              </span>
+              {resetDisplay ? (
+                <QuotaResetLabel display={resetDisplay} classes={classes} atMs={resetMs} />
+              ) : (
+                <span className={classes.quotaReset}>
+                  {t('claude_quota.balance_reset')} {t('claude_quota.balance_reset_unknown')}
+                </span>
+              )}
+            </div>
+          );
+        }
         return (
           <div key={balance.key} className={classes.quotaRow}>
             <div className={classes.quotaRowHeader}>
@@ -159,45 +243,7 @@ export function ClaudeQuotaBody({
           </div>
         );
       })}
-      {windows.length === 0 && !extraUsage && !quota.dollarWindows?.length ? (
-        <div className={classes.quotaMessage}>{t('claude_quota.empty_windows')}</div>
-      ) : (
-        windows.map((window, index) => {
-          const used = window.usedPercent;
-          const clampedUsed = used === null ? null : Math.max(0, Math.min(100, used));
-          const remaining =
-            clampedUsed === null ? null : Math.max(0, Math.min(100, 100 - clampedUsed));
-          const percentLabel = remaining === null ? '--' : `${Math.round(remaining)}%`;
-          const windowLabel = window.labelKey ? t(window.labelKey) : window.label;
-          const resetDisplay = buildResetDisplay(
-            window.resetLabel,
-            window.resetAtMs,
-            now,
-            i18n.resolvedLanguage
-          );
-
-          const soon = window.id === soonestRowId;
-
-          return (
-            <div
-              key={window.id}
-              className={classes.quotaRow}
-              title={soon ? t('quota_management.soonest_row_hint') : undefined}
-            >
-              <div className={classes.quotaRowHeader}>
-                <span className={classes.quotaModel}>{windowLabel}</span>
-                <div className={classes.quotaMeta}>
-                  <span className={classes.quotaPercent}>{percentLabel}</span>
-                  {resetDisplay && (
-                    <QuotaResetLabel display={resetDisplay} classes={classes} soon={soon} />
-                  )}
-                </div>
-              </div>
-              <QuotaMeter percent={remaining} classes={classes} index={index} />
-            </div>
-          );
-        })
-      )}
+      {!detail && windowRows}
     </>
   );
 }

@@ -1380,6 +1380,8 @@ export interface LiveAccountInput {
   disabled: boolean;
   /** Windows of the latest live read, already keyed like history (see liveWindows.ts). */
   windows: readonly LiveWindow[] | null;
+  /** When that read was taken; the current minute when absent. */
+  readAt?: number;
 }
 
 /**
@@ -1412,32 +1414,59 @@ export function historyFromLiveSnapshots(
       };
     });
     if (Object.keys(windows).length > 0) {
-      samples.push({ t: now, authIndex: input.authIndex, windows, error: '' });
+      samples.push({
+        t: Math.min(input.readAt ?? now, now),
+        authIndex: input.authIndex,
+        windows,
+        error: '',
+      });
     }
   });
   return { enabled: false, intervalSeconds: 600, now, accounts, samples };
 }
 
 /**
- * Recorded history, with live reads filling in every provider the recorder
- * has no renewing window for (recorder off for it, or not sampled yet). A
- * provider is fed by one source only, so a card never mixes the two.
+ * Recorded history with the live reads it lacks: every reading of a provider the recorder has no
+ * renewing window for (recorder off for it, or not sampled yet), and for a recorded account a live
+ * read taken after its last sample. An account's newest reading is then the same one everywhere,
+ * so "Refresh quota" moves its row, its details and its pool together.
  */
 export function mergeLiveHistory(recorded: QuotaHistory, live: QuotaHistory): QuotaHistory {
   const covered = new Set(poolProvidersFromHistory(recorded));
   const liveAccounts = live.accounts.filter((account) => !covered.has(account.provider));
-  if (liveAccounts.length === 0) return recorded;
   const liveIndexes = new Set(liveAccounts.map((account) => account.authIndex));
+  const lastRecorded = new Map<string, QuotaHistorySample>();
+  if (live.samples.length > 0) {
+    recorded.samples.forEach((sample) => {
+      if (sample.t <= live.now && !sample.error) lastRecorded.set(sample.authIndex, sample);
+    });
+  }
+  const samples = live.samples.flatMap((sample) => {
+    if (liveIndexes.has(sample.authIndex)) return [sample];
+    const last = lastRecorded.get(sample.authIndex);
+    if (!last) return [sample];
+    if (last.t > sample.t) return [];
+    // A live read states no budget, and not always a period: those stay as recorded.
+    const windows = Object.fromEntries(
+      Object.entries(sample.windows).map(([key, window]) => [
+        key,
+        {
+          ...last.windows[key],
+          ...window,
+          periodHours: window.periodHours ?? last.windows[key]?.periodHours ?? null,
+        },
+      ])
+    );
+    return [{ ...sample, windows }];
+  });
+  if (liveAccounts.length === 0 && samples.length === 0) return recorded;
   return {
     ...recorded,
     accounts: [
       ...recorded.accounts.filter((account) => !liveIndexes.has(account.authIndex)),
       ...liveAccounts,
     ],
-    samples: [
-      ...recorded.samples,
-      ...live.samples.filter((sample) => liveIndexes.has(sample.authIndex)),
-    ].sort((a, b) => a.t - b.t),
+    samples: [...recorded.samples, ...samples].sort((a, b) => a.t - b.t),
   };
 }
 
