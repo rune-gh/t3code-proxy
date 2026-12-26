@@ -175,6 +175,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   found. A damaged page among older samples is now logged instead of stopping the hub at start.
 - Failed or rejected model catalog refreshes log each source and its error instead of a bare
   warning, and failed Codex account model reads log a warning instead of a debug line.
+- Deleting many accounts no longer blocks the auth directory watcher. It waited about 128 ms for each
+  removed file in turn, so an account added right after deleting 500 others took a minute to load. The
+  waits now overlap. A deleted account no longer comes back when a request it was serving ends, or stays
+  when its file was re-created just before.
 - A model that every account's upstream rejects as unknown (Anthropic `not_found_error`, for
   example `claude-mythos-5-2`) now keeps answering `404 model_not_found`. Before, only the first
   request got the 404. Later requests got `503 auth_unavailable: no auth available`, which Claude

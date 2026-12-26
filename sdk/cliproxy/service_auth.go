@@ -233,8 +233,10 @@ func (s *Service) handleAuthUpdates(ctx context.Context, updates []watcher.AuthU
 					}
 				}
 			}
-			s.applyCoreAuthRemoval(registrationCtx, id)
-			needsAliasRebuild = true
+			// The panel removes accounts itself before their files' events arrive.
+			if s.applyCoreAuthRemoval(registrationCtx, id) {
+				needsAliasRebuild = true
+			}
 		default:
 			log.Debugf("received unknown auth update action: %v", update.Action)
 		}
@@ -682,12 +684,13 @@ func (s *Service) completeModelRegistrationForAuthWithCache(ctx context.Context,
 	return targetAuth.Generation
 }
 
-func (s *Service) applyCoreAuthRemoval(ctx context.Context, id string) {
+// applyCoreAuthRemoval removes an account and reports whether it was still there.
+func (s *Service) applyCoreAuthRemoval(ctx context.Context, id string) bool {
 	if s == nil || id == "" {
-		return
+		return false
 	}
 	if s.coreManager == nil {
-		return
+		return false
 	}
 	id = strings.TrimSpace(id)
 	var provider string
@@ -697,7 +700,7 @@ func (s *Service) applyCoreAuthRemoval(ctx context.Context, id string) {
 	// Invalidate the auth before advancing the registry epoch. Otherwise a
 	// refresh can adopt the tombstone epoch while the auth still exists and
 	// republish its cached models after the registry has been cleared.
-	s.coreManager.Remove(ctx, id)
+	removed := s.coreManager.RemoveIf(ctx, id, nil)
 	GlobalModelRegistry().UnregisterClient(id)
 	s.forgetAccountModels(id)
 	s.cancelStaleAntigravityProbes(id)
@@ -707,6 +710,7 @@ func (s *Service) applyCoreAuthRemoval(ctx context.Context, id string) {
 	if strings.EqualFold(provider, "xai") {
 		executor.CloseXAIWebsocketSessionsForAuthID(id, "auth_removed")
 	}
+	return removed
 }
 
 func (s *Service) applyRetryConfig(cfg *config.Config) {

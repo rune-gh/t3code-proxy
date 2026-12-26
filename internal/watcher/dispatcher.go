@@ -460,6 +460,10 @@ func (w *Watcher) prepareAuthUpdatesLocked(auths []*coreauth.Auth, force bool) [
 		}
 		if len(pathAuths) == 0 {
 			delete(w.fileAuthsByPath, path)
+			// If the file comes back, load it even with the content it had before.
+			if _, known := w.lastAuthHashes[path]; known {
+				w.lastAuthHashes[path] = ""
+			}
 		}
 	}
 	w.currentAuths = newState
