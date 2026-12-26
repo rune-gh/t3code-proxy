@@ -165,8 +165,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   2026-12-18, the hub lists it as `gemini-helium-xhigh` with its effort levels, using the closest
   catalog model's limits. Exclusions still apply, and the catalog's own entry wins once it exists.
 - A hub with thousands of accounts lists its models and goes quiet much sooner after a start or a
-  config change. Registering each account's executor, and each wake of the Antigravity model
-  refresh, went over the whole account pool.
+  config change. Registering each account's executor went over the whole account pool, and so did
+  the Antigravity model refresh for every account that changed; it now looks at most once a second.
 - Antigravity accounts' model lists refresh every 30 minutes (spread by ±20% per account)
   instead of every 3 hours, so a model Google enables reaches the hub sooner. A read that finds
   the same models, thinking groups and web search support changes nothing: it is not saved to
