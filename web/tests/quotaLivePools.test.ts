@@ -296,7 +296,9 @@ describe('recorded history with live reads filling the gaps', () => {
               label: 'max',
               plan: 'max_5x',
               disabled: false,
-              windows: [{ key: 'seven_day', usedPercent: 70, resetAtMs: NOW + H, periodHours: null }],
+              windows: [
+                { key: 'seven_day', usedPercent: 70, resetAtMs: NOW + H, periodHours: null },
+              ],
               readAt,
             },
           ],
