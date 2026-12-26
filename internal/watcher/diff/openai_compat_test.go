@@ -44,8 +44,8 @@ func TestDiffOpenAICompatibility(t *testing.T) {
 }
 
 func TestDiffOpenAICompatibilityPromptCacheKey(t *testing.T) {
-	oldList := []config.OpenAICompatibility{{Name: "provider-a", SupportPromptCacheKey: false}}
-	newList := []config.OpenAICompatibility{{Name: "provider-a", SupportPromptCacheKey: true}}
+	oldList := []config.OpenAICompatibility{{Name: "provider-a", SupportPromptCacheKey: new(false)}}
+	newList := []config.OpenAICompatibility{{Name: "provider-a", SupportPromptCacheKey: new(true)}}
 
 	changes := DiffOpenAICompatibility(oldList, newList)
 	expectContains(t, changes, "provider updated: provider-a (support-prompt-cache-key false -> true)")
@@ -53,12 +53,12 @@ func TestDiffOpenAICompatibilityPromptCacheKey(t *testing.T) {
 
 func TestDiffOpenAICompatibilityDuplicateNames(t *testing.T) {
 	oldList := []config.OpenAICompatibility{
-		{Name: "duplicate", SupportPromptCacheKey: false},
-		{Name: "duplicate", SupportPromptCacheKey: false},
+		{Name: "duplicate", SupportPromptCacheKey: new(false)},
+		{Name: "duplicate", SupportPromptCacheKey: new(false)},
 	}
 	newList := []config.OpenAICompatibility{
-		{Name: "duplicate", SupportPromptCacheKey: true},
-		{Name: "duplicate", SupportPromptCacheKey: false},
+		{Name: "duplicate", SupportPromptCacheKey: new(true)},
+		{Name: "duplicate", SupportPromptCacheKey: new(false)},
 	}
 
 	changes := DiffOpenAICompatibility(oldList, newList)
@@ -221,4 +221,12 @@ func TestOpenAICompatKeyUsesModelNameWhenAliasEmpty(t *testing.T) {
 	if key != "alias:model-name" || label != "model-name" {
 		t.Fatalf("expected model-name fallback, got %s/%s", key, label)
 	}
+}
+
+func TestDiffOpenAICompatibilityPromptCacheKeyUnsetIsNotFalse(t *testing.T) {
+	changes := DiffOpenAICompatibility(
+		[]config.OpenAICompatibility{{Name: "provider-a"}},
+		[]config.OpenAICompatibility{{Name: "provider-a", SupportPromptCacheKey: new(false)}},
+	)
+	expectContains(t, changes, "provider updated: provider-a (support-prompt-cache-key "+formatOptionalBool(nil)+" -> false)")
 }

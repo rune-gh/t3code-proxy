@@ -24,7 +24,7 @@ export function ProviderBehaviorEditor({
   const id = useId();
   const capabilities = getProviderBehaviorCapabilities(brand);
   if (!Object.values(capabilities).some(Boolean)) return null;
-  const checkbox = (key: 'alphaSearch' | 'rebuildMidSystemMessage' | 'supportPromptCacheKey') => (
+  const checkbox = (key: 'alphaSearch' | 'rebuildMidSystemMessage') => (
     <label className={styles.checkboxRow}>
       <input
         type="checkbox"
@@ -78,7 +78,37 @@ export function ProviderBehaviorEditor({
           </div>
         ) : null}
         {capabilities.rebuildMidSystemMessage ? checkbox('rebuildMidSystemMessage') : null}
-        {capabilities.supportPromptCacheKey ? checkbox('supportPromptCacheKey') : null}
+        {capabilities.supportPromptCacheKey ? (
+          <div className={styles.field}>
+            <label htmlFor={`${id}-cache-key`} className={styles.label}>
+              {t('providersPage.behavior.supportPromptCacheKey')}
+            </label>
+            <Select
+              id={`${id}-cache-key`}
+              ariaLabel={t('providersPage.behavior.supportPromptCacheKey')}
+              value={
+                value.supportPromptCacheKey === undefined
+                  ? 'default'
+                  : value.supportPromptCacheKey
+                    ? 'on'
+                    : 'off'
+              }
+              disabled={disabled}
+              ariaDescribedBy={`${id}-cache-key-hint`}
+              options={[
+                { value: 'default', label: t('providersPage.behavior.useDefault') },
+                { value: 'on', label: t('providersPage.behavior.cacheKeyOn') },
+                { value: 'off', label: t('providersPage.behavior.cacheKeyOff') },
+              ]}
+              onChange={(mode) =>
+                onChange({ supportPromptCacheKey: mode === 'default' ? undefined : mode === 'on' })
+              }
+            />
+            <small id={`${id}-cache-key-hint`} className={styles.labelHint}>
+              {t('providersPage.behavior.supportPromptCacheKeyHint')}
+            </small>
+          </div>
+        ) : null}
       </div>
     </Collapsible>
   );

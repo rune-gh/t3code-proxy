@@ -1012,3 +1012,52 @@ func TestV8OpenAICompatReservedForSurvivesLoadAndSave(t *testing.T) {
 		}
 	}
 }
+
+func TestV8OpenAICompatPromptCacheKeyKeepsFalseApartFromUnset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	raw := `api-keys:
+  openai-compatibility:
+    - {name: unset, base-url: https://api.mistral.ai/v1, keys: [{api-key: key-1}]}
+    - {name: "off", base-url: https://api.mistral.ai/v1, support-prompt-cache-key: false, keys: [{api-key: key-2}]}
+    - {name: "on", base-url: https://example.invalid/v1, support-prompt-cache-key: true, keys: [{api-key: key-3}]}
+`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	load := func() *Config {
+		t.Helper()
+		cfg, err := LoadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cfg.OpenAICompatibility) != 3 {
+			t.Fatalf("openai-compatibility = %+v", cfg.OpenAICompatibility)
+		}
+		return cfg
+	}
+	save := func(cfg *Config) {
+		t.Helper()
+		if err := SaveConfigPreserveComments(path, cfg, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for round := 0; round < 2; round++ {
+		cfg := load()
+		if got := cfg.OpenAICompatibility[0].SupportPromptCacheKey; got != nil {
+			t.Fatalf("round %d: unset became %t", round, *got)
+		}
+		if got := cfg.OpenAICompatibility[1].SupportPromptCacheKey; got == nil || *got {
+			t.Fatalf("round %d: explicit false was lost", round)
+		}
+		if got := cfg.OpenAICompatibility[2].SupportPromptCacheKey; got == nil || !*got {
+			t.Fatalf("round %d: explicit true was lost", round)
+		}
+		save(cfg)
+	}
+	cfg := load()
+	cfg.OpenAICompatibility[1].SupportPromptCacheKey = nil
+	save(cfg)
+	if got := load().OpenAICompatibility[1].SupportPromptCacheKey; got != nil {
+		t.Fatalf("returning to the default left %t in the file", *got)
+	}
+}

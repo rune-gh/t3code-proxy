@@ -226,6 +226,13 @@ To run both through the hub, give the hub both keys as two upstreams.
    Mistral drops disappears from the hub at the next successful read; a failed read keeps the
    last list. `GET /v8/management/models/discovered` shows the models the hub found that `models:`
    does not declare, with the upstream's name as the provider.
+
+   Mistral bills cached input at a fraction of the normal price, and its
+   [prompt caching](https://docs.mistral.ai/inference/conversations/advanced/prompt-caching) looks
+   for the `prompt_cache_key` of the conversation. The hub adds one to every request it sends to
+   `api.mistral.ai`: the client's own key if it sent one, otherwise an opaque key made from the
+   client's session. Nothing has to be configured. To check it, compare the cached input tokens of
+   a long chat; `support-prompt-cache-key: false` on the upstream stops the hub from adding keys.
 4. Choose the client that spends the Vibe budget:
    - **OpenCode.** Set `reserved-for: opencode` on the Vibe upstream. Only OpenCode lists and
      uses the `vibe/<model>` models, in its catalog as `t3code-proxy/vibe/<model>`. Every other

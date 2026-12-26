@@ -36,7 +36,7 @@ type xaiPreparedRequest struct {
 	doc                   *ojson.Doc
 	namespaceTools        map[string]xaiNamespaceToolRef
 	clientDeclaredTools   map[xaiClientToolKey]struct{}
-	sessionID             string
+	clientConversationID  string
 	replayScope           xaiReasoningReplayScope
 	filterInternalXSearch bool
 	webSearchAlias        string
@@ -192,10 +192,12 @@ func (e *XAIExecutor) prepareResponsesRequestToDoc(ctx context.Context, req clip
 		normalizeXAIImageRefsDoc(doc)
 	}
 
-	sessionID, errSession := xaiResolveComposerSessionID(ctx, req, opts, baseModel)
+	sessionID, errSession := xaiResolveConversationID(ctx, req, opts, baseModel)
 	if errSession != nil {
 		return nil, errSession
 	}
+	// Grok Build names the conversation in the header alone. Pass that on as it came and add no body key.
+	clientConversationID := strings.TrimSpace(helps.HeaderValueCaseInsensitive(opts.Headers, helps.GrokConversationHeader))
 	if sessionID != "" {
 		helps.SetStringIfDifferentDoc(doc, "prompt_cache_key", sessionID)
 	}
@@ -211,7 +213,7 @@ func (e *XAIExecutor) prepareResponsesRequestToDoc(ctx context.Context, req clip
 		doc:                   doc,
 		namespaceTools:        namespaceTools,
 		clientDeclaredTools:   clientDeclaredTools,
-		sessionID:             sessionID,
+		clientConversationID:  clientConversationID,
 		replayScope:           replayScope,
 		filterInternalXSearch: xaiRequestHasNativeXSearchDoc(doc),
 		webSearchAlias:        webSearchAlias,
@@ -426,7 +428,18 @@ func applyXAIChatHeaders(r *http.Request, auth *cliproxyauth.Auth, token string,
 	applyXAICustomHeaders(r, auth, clientHeaders...)
 }
 
-func xaiResolveComposerSessionID(ctx context.Context, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, baseModel string) (string, error) {
+// xaiResolveConversationID picks the prompt_cache_key. xAI stores cache entries per server and routes by this
+// key, so a conversation without one can be read again in full on every turn. The client's own key comes first.
+func xaiResolveConversationID(ctx context.Context, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, baseModel string) (string, error) {
+	if key := helps.ClientPromptCacheKey(req, opts); key != "" {
+		return key, nil
+	}
+	if strings.TrimSpace(helps.HeaderValueCaseInsensitive(opts.Headers, helps.GrokConversationHeader)) != "" {
+		return "", nil
+	}
+	if key := helps.ConversationCacheKey("xai", opts.Headers, opts.Metadata, req.Metadata); key != "" {
+		return key, nil
+	}
 	if sessionID := xaiExecutionSessionID(req, opts); sessionID != "" {
 		return sessionID, nil
 	}
@@ -441,6 +454,15 @@ func xaiResolveComposerSessionID(ctx context.Context, req cliproxyexecutor.Reque
 		return cached.ID, nil
 	}
 	return uuid.NewString(), nil
+}
+
+// conversationHeader returns the x-grok-conv-id for the finished body. The header does the same job as
+// prompt_cache_key, so it follows a payload rule that changed or removed the key.
+func (p *xaiPreparedRequest) conversationHeader() string {
+	if p.clientConversationID != "" {
+		return p.clientConversationID
+	}
+	return strings.TrimSpace(ojson.GetBytesNoCopy(p.body, "prompt_cache_key").String())
 }
 
 func xaiExecutionSessionID(req cliproxyexecutor.Request, opts cliproxyexecutor.Options) string {
