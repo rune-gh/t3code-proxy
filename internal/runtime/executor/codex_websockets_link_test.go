@@ -296,7 +296,11 @@ func TestCodexWebsocketStoppedTurnsAreNoLosses(t *testing.T) {
 	for range 3 {
 		ended := make(chan error, 1)
 		go func() { ended <- f.turn(false) }()
-		<-f.creates
+		select {
+		case <-f.creates:
+		case errTurn := <-ended:
+			t.Fatalf("the turn did not use the websocket: %v", errTurn)
+		}
 		f.exec.CloseExecutionSession("link")
 		<-ended
 	}
