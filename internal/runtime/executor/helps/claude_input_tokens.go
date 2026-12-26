@@ -108,11 +108,7 @@ func countClaudeInputTokens(enc tokenizer.Codec, payload []byte) (int64, error) 
 	if len(segments) == 0 {
 		return 0, nil
 	}
-	count, err := enc.Count(strings.Join(segments, "\n"))
-	if err != nil {
-		return 0, err
-	}
-	return int64(count), nil
+	return sharedClaudeTokenCache.count(enc, segments)
 }
 
 func collectClaudeInputTokenSegments(payload []byte) ([]string, error) {

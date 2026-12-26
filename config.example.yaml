@@ -318,7 +318,8 @@ routing:
     save-cooldown-status: false
 
     # Cooldown duration in seconds for transient upstream errors (408/500/502/503/504/520-526).
-    # Set to 0 to keep the legacy 60-second cooldown; set to -1 to disable transient error cooldowns.
+    # 0 (default) starts with 2 seconds and grows to 60 seconds while the errors repeat. A positive
+    # value is a fixed cooldown; -1 disables transient error cooldowns.
     transient-error-cooldown-seconds: 0
 
 # Shared request/response behavior.
@@ -1043,7 +1044,8 @@ upstream:
 #       prefix: "test" # optional: require calls like "test/kimi-k2" to target this provider's credentials
 #       reserved-for: "opencode" # optional: only this client lists and uses these credentials (opencode, claude-code, antigravity-cli)
 #       base-url: "https://openrouter.ai/api/v1" # The base URL of the provider.
-#       support-prompt-cache-key: false # optional: derive prompt_cache_key for requests from all input protocols
+#       support-prompt-cache-key: true # optional: send a prompt_cache_key per conversation, for requests from all input protocols.
+#                                      # Omitted: on for Mistral's own API (*.mistral.ai), off for every other upstream. false: never add one.
 #       disable-cooling: false # optional provider override: true disables cooling, false enables it; omit to inherit global
 #       request-retry: 3 # optional per-provider override; 0 disables additional rounds; omit or set < 0 to inherit global
 #       request-scoped-errors: # optional: custom rules to classify upstream errors by status and body patterns

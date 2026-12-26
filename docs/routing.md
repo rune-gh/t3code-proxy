@@ -239,6 +239,11 @@ account. Extra rounds apply to HTTP 403, 408, 429, 500, 502, 503 and 504 respons
 `max-retry-interval` is the longest wait, in seconds, for an account to come out of cooldown
 between rounds. `max-retry-credentials` caps how many accounts each round tries (`0` means all).
 
+After an HTTP 408, 5xx or 529 response the hub rests that account for the model: 2 seconds
+after the first error, then 13, 45 and 60 seconds while the errors repeat. A request that was
+already sent is not repeated on a resting account sooner than after 60 seconds.
+`cooldown.transient-error-cooldown-seconds` sets a fixed rest instead, and `-1` turns it off.
+
 A pool with one account has nowhere to go when that account hits a limit. Add a second account
 for each provider you rely on.
 

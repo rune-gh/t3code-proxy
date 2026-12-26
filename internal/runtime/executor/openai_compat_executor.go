@@ -1209,7 +1209,7 @@ func (e *OpenAICompatExecutor) applyPromptCacheKey(ctx context.Context, auth *cl
 }
 
 func (e *OpenAICompatExecutor) applyPromptCacheKeyWithCompat(ctx context.Context, auth *cliproxyauth.Auth, compat *config.OpenAICompatibility, from sdktranslator.Format, baseModel string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, translated []byte) ([]byte, error) {
-	if compat == nil || !compat.SupportPromptCacheKey {
+	if !openAICompatSendsPromptCacheKey(auth, compat) {
 		return translated, nil
 	}
 	doc := ojson.NewDoc(translated)
@@ -1219,16 +1219,23 @@ func (e *OpenAICompatExecutor) applyPromptCacheKeyWithCompat(ctx context.Context
 	return doc.Bytes(), nil
 }
 
+// openAICompatSendsPromptCacheKey follows support-prompt-cache-key. Unset, only Mistral's own API gets the
+// key: it documents the field and bills cached input at a fraction of the price.
+func openAICompatSendsPromptCacheKey(auth *cliproxyauth.Auth, compat *config.OpenAICompatibility) bool {
+	if compat != nil && compat.SupportPromptCacheKey != nil {
+		return *compat.SupportPromptCacheKey
+	}
+	return auth != nil && isMistralBaseURL(auth.Attributes["base_url"])
+}
+
 func (e *OpenAICompatExecutor) applyPromptCacheKeyWithCompatDoc(ctx context.Context, auth *cliproxyauth.Auth, compat *config.OpenAICompatibility, from sdktranslator.Format, baseModel string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc) error {
-	if doc == nil || compat == nil || !compat.SupportPromptCacheKey {
+	if doc == nil || !openAICompatSendsPromptCacheKey(auth, compat) {
 		return nil
 	}
 
-	for _, payload := range [][]byte{req.Payload, opts.OriginalRequest} {
-		if promptCacheKey := strings.TrimSpace(ojson.GetBytesNoCopy(payload, "prompt_cache_key").String()); promptCacheKey != "" {
-			helps.SetStringIfDifferentDoc(doc, "prompt_cache_key", promptCacheKey)
-			return nil
-		}
+	if promptCacheKey := helps.ClientPromptCacheKey(req, opts); promptCacheKey != "" {
+		helps.SetStringIfDifferentDoc(doc, "prompt_cache_key", promptCacheKey)
+		return nil
 	}
 	if promptCacheKey := strings.TrimSpace(doc.Get("prompt_cache_key").String()); promptCacheKey != "" {
 		helps.SetStringIfDifferentDoc(doc, "prompt_cache_key", promptCacheKey)
@@ -1239,7 +1246,8 @@ func (e *OpenAICompatExecutor) applyPromptCacheKeyWithCompatDoc(ctx context.Cont
 	if modelName == "" {
 		modelName = baseModel
 	}
-	if sourceFormatEqual(from, sdktranslator.FormatClaude) {
+	sessionID := helps.ConversationCacheKey(e.provider, opts.Headers, opts.Metadata, req.Metadata)
+	if sessionID == "" && sourceFormatEqual(from, sdktranslator.FormatClaude) {
 		cached, ok, errCache := helps.ClaudeCodePromptCache(ctx, modelName, req.Payload, opts.Headers)
 		if errCache != nil {
 			return errCache
@@ -1250,12 +1258,14 @@ func (e *OpenAICompatExecutor) applyPromptCacheKeyWithCompatDoc(ctx context.Cont
 		}
 	}
 
-	sessionID := helps.ProviderSessionUUID(e.provider, opts.Metadata, req.Metadata)
+	if sessionID == "" {
+		sessionID = helps.ProviderSessionUUID(e.provider, opts.Metadata, req.Metadata)
+	}
 	if sessionID == "" {
 		return nil
 	}
 	provider := strings.TrimSpace(e.provider)
-	if provider == "" {
+	if provider == "" && compat != nil {
 		provider = strings.TrimSpace(compat.Name)
 	}
 	identity := strings.Join([]string{
@@ -1289,7 +1299,7 @@ func (e *OpenAICompatExecutor) resolveCompatConfig(auth *cliproxyauth.Auth, req 
 		// Home excludes provider credentials from the global configuration. These
 		// non-secret options belong to the credential selected for this attempt.
 		var options struct {
-			SupportPromptCacheKey bool                              `json:"support-prompt-cache-key"`
+			SupportPromptCacheKey *bool                             `json:"support-prompt-cache-key"`
 			Models                []config.OpenAICompatibilityModel `json:"models"`
 		}
 		present := false
@@ -1300,7 +1310,7 @@ func (e *OpenAICompatExecutor) resolveCompatConfig(auth *cliproxyauth.Auth, req 
 		}
 		if raw, exists := auth.Attributes["support_prompt_cache_key"]; exists {
 			if value, errParse := strconv.ParseBool(raw); errParse == nil {
-				options.SupportPromptCacheKey = value
+				options.SupportPromptCacheKey = &value
 				present = true
 			}
 		}

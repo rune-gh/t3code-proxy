@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/Input';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Section } from '@/components/ui/Section';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { useConnectionStatus } from '@/hooks/useConnectionStatus';
 import { useRememberedSize } from '@/hooks/useRememberedSize';
 import {
   Table,
@@ -56,6 +57,7 @@ export function SystemPage() {
   const showConfirmation = useNotificationStore((state) => state.showConfirmation);
   const auth = useAuthStore();
   const connected = auth.connectionStatus === 'connected';
+  const shownStatus = useConnectionStatus();
 
   const models = useModelsStore((state) => state.models);
   const modelsStoreLoading = useModelsStore((state) => state.loading);
@@ -228,8 +230,8 @@ export function SystemPage() {
       key: 'connection',
       label: t('system_info.fact_connection'),
       value: (
-        <Badge tone={connected ? 'success' : 'neutral'} dot>
-          {t(`common.${auth.connectionStatus}_status`)}
+        <Badge tone={shownStatus === 'connected' ? 'success' : 'neutral'} dot>
+          {t(`common.${shownStatus}_status`)}
         </Badge>
       ),
     },
