@@ -57,3 +57,10 @@ func TestFilterUpstreamHeaders_ReturnsNilWhenAllHeadersBlocked(t *testing.T) {
 		t.Fatalf("expected nil when all headers are filtered, got %#v", filtered)
 	}
 }
+
+func TestFilterUpstreamHeaders_DropsProviderModelListVersion(t *testing.T) {
+	got := FilterUpstreamHeaders(http.Header{"X-Models-Etag": {"provider-list"}, "X-Codex-Turn-State": {"turn-1"}})
+	if got.Get("X-Models-Etag") != "" || got.Get("X-Codex-Turn-State") != "turn-1" {
+		t.Fatalf("headers = %v, want only the turn state", got)
+	}
+}

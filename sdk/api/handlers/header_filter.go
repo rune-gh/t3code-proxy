@@ -36,7 +36,12 @@ var hopByHopHeaders = map[string]struct{}{
 	"Content-Encoding": {},
 }
 
+// ModelsETagHeader names the version of a provider's model list. Clients load the hub's list, so the
+// provider's version does not describe what they have and is never passed on.
+const ModelsETagHeader = "X-Models-Etag"
+
 var cpaReservedResponseHeaders = map[string]struct{}{
+	ModelsETagHeader:                   {},
 	"Access-Control-Allow-Credentials": {},
 	"Access-Control-Allow-Headers":     {},
 	"Access-Control-Allow-Methods":     {},

@@ -185,6 +185,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Codex with `model_catalog_url` on the hub, and no `model_catalog_json`, no longer downloads the model list again in every model
+  call, and no longer waits for it. The hub passed on the version of ChatGPT's list, which never
+  matches the hub's own.
 - Windows: `t3code-proxy -stop -config <file>` stops the running hub cleanly. Task Scheduler can only
   kill it, which could lose a login that was being renewed. The installer uses it for updates and
   removal; the hub that runs during the first update to this version is still killed.
