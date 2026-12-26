@@ -7,8 +7,8 @@ import (
 
 // ProxyConnectionPoolMetadataKey is the auth-file field that opts a file-backed
 // credential into a pooled upstream transport, mirroring the per-api-key
-// `connection-pool` config block. Without it, a credential with a proxy_url, and any
-// Claude or Codex login, opens a new TCP and TLS connection for every request.
+// `connection-pool` config block. Without it, a credential with a proxy_url gets a
+// fresh transport, and so a fresh proxied TCP and TLS handshake, on every request.
 const ProxyConnectionPoolMetadataKey = "proxy_connection_pool"
 
 // ApplyProxyConnectionPoolMetadata sets auth.ProxyConnectionPool from the

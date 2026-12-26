@@ -3183,7 +3183,7 @@ func resultErrorFromError(err error) *Error {
 		// Preserve the local truncation classification alongside the public
 		// 502 status so MarkResult can skip credential cooldown.
 		resultErr.Code = streamTruncatedErrorCode
-	case isHTTP2ConnectionLostError(err), isReusedConnectionError(err):
+	case isHTTP2ConnectionLostError(err):
 		resultErr.Code = connectionLifecycleErrorCode
 	case isTransientRateLimitError(err):
 		// Preserve the transient capacity classification alongside the public
@@ -3316,12 +3316,6 @@ func isHTTP2ConnectionLostError(err error) bool {
 		}
 	}
 	return false
-}
-
-// isReusedConnectionError reports that a login's kept-alive connection failed under a
-// request, most often because the upstream closed it just then.
-func isReusedConnectionError(err error) bool {
-	return cliproxyexecutor.IsReusedConnectionError(err) && statusCodeFromError(err) == 0
 }
 
 // isConfiguredTLSHandshakeTimeoutError identifies the typed internal
@@ -4280,7 +4274,7 @@ func isRequestInvalidError(err error) bool {
 		// already submitted and must not be replayed on another credential.
 		return true
 	}
-	if isHTTP2ConnectionLostError(err) || isReusedConnectionError(err) {
+	if isHTTP2ConnectionLostError(err) {
 		// The request was already on the lost connection, so the upstream may be
 		// working on it.
 		return true

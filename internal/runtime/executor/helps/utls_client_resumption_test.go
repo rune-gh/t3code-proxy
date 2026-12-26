@@ -37,7 +37,7 @@ func newResumptionTestCertificateAt(t *testing.T, now time.Time) gotls.Certifica
 		Subject:      pkix.Name{CommonName: "api.anthropic.com"},
 		NotBefore:    now.Add(-time.Hour),
 		NotAfter:     now.Add(time.Hour),
-		DNSNames:     []string{"api.anthropic.com", "chatgpt.com"},
+		DNSNames:     []string{"api.anthropic.com"},
 		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		IsCA:         true,

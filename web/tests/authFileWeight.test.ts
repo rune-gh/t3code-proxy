@@ -77,7 +77,7 @@ describe('auth-file SIWC toggle', () => {
 });
 
 describe('auth-file connection reuse toggle', () => {
-  const toggle = (pool: unknown, connectionReuse: boolean, providerKey = 'claude') =>
+  const toggle = (pool: unknown, connectionReuse: boolean, providerKey = 'codex') =>
     buildAuthFileFieldsPatch(
       {
         ...makeEditor(pool === undefined ? {} : { proxy_connection_pool: pool }, ''),
@@ -88,9 +88,8 @@ describe('auth-file connection reuse toggle', () => {
       resolveError
     );
 
-  test('is offered for Claude and Codex and is off unless the file opts in', () => {
-    expect(['claude', 'codex', 'xai', 'antigravity'].map(supportsAuthFileConnectionReuse)).toEqual([
-      true,
+  test('is offered for Codex only and is off unless the file opts in', () => {
+    expect(['codex', 'claude', 'xai'].map(supportsAuthFileConnectionReuse)).toEqual([
       true,
       false,
       false,
@@ -104,10 +103,10 @@ describe('auth-file connection reuse toggle', () => {
 
   test('writes a boolean, and only for a real change on a supported login', () => {
     expect(toggle(undefined, true)).toEqual({ proxy_connection_pool: true });
-    expect(toggle(true, false, 'codex')).toEqual({ proxy_connection_pool: false });
+    expect(toggle(true, false)).toEqual({ proxy_connection_pool: false });
     expect(toggle(undefined, false)).toEqual({});
     expect(toggle({}, true)).toEqual({});
-    expect(toggle(undefined, true, 'xai')).toEqual({});
+    expect(toggle(undefined, true, 'claude')).toEqual({});
   });
 
   test('keeps the settings of an object written by hand, off and on again', () => {

@@ -327,14 +327,12 @@ requests:
   # Proxy URL. Supports socks5/http/https protocols. Example: socks5://user:pass@192.168.1.1:1080/
   # Per-entry proxy-url also supports "direct" or "none" to bypass both the global proxy-url and environment proxies explicitly.
   proxy-url: ""
-  # Connection pooling has no global switch. API keys opt in with `connection-pool` on an
-  # api-keys entry (group level, overridable per key); see the api-keys section below.
-  # OAuth logins opt in one by one, with "proxy_connection_pool": true in the login file
-  # or, for Claude and Codex, the "Reuse connections" switch in the panel's account
-  # details. The field also takes an object with enabled, idle-conn-timeout and
-  # max-idle-conns-per-host. Claude and Codex logins keep an idle connection for 45s by
-  # default, other logins for 300s. Antigravity has its own switch instead,
-  # oauth.providers.antigravity.connection-pool.
+  # Connection pooling has no global switch: it is enabled per api-key credential with
+  # `connection-pool` on an api-keys entry (group level, overridable per key). See the
+  # api-keys section below. An OAuth login opts in with "proxy_connection_pool" in its
+  # login file: true, or an object with the same fields as `connection-pool`. For Codex
+  # that is the "Reuse connections" switch in the panel's account settings.
+  # Antigravity keeps its own antigravity.connection-pool switch.
 
   # Maximum time, in seconds, for upstream TLS handshakes made by the shared built-in
   # uTLS client. It applies to both the Claude Code Anthropic transport and the Chrome

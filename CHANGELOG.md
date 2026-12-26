@@ -9,13 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **Reuse connections** in the account details of Claude and Codex logins
-  (`proxy_connection_pool` in the login file, off by default) keeps the connection to the
-  provider open between requests, so replies start sooner. Codex requests over HTTP used to ignore
-  the setting. For these logins an idle connection now closes after 45 seconds instead of 300,
-  and within about 8 seconds when the network path to it is gone. A request that fails on a reused
-  connection is sent again only if the provider cannot have received it, and does not put the
-  account on cooldown.
+- **Reuse connections** in the settings of a Codex account (`proxy_connection_pool` in the login
+  file, off by default) keeps the connection to ChatGPT open between HTTP requests, so replies
+  start sooner. Each request first checks with a ping that the connection still works, and opens a
+  new one if it does not.
 - The Overview shows banked resets for Claude, Grok and Antigravity accounts as well as Codex, in
   the accounts tables and on the Resets calendar, each with **Use reset**. `/requests/api-call`
   returns `body_base64` beside `body` when an upstream answers with bytes that are not UTF-8.

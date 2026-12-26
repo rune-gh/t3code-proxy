@@ -230,10 +230,11 @@ type DevinConfig struct {
 }
 
 // ProxyConnectionPoolConfig configures upstream connection reuse for one api-key
-// credential (group level or per key). An OAuth login opts in with the same fields
-// under proxy_connection_pool in its login file; Antigravity keeps its own switch.
+// credential (group level or per key).
 //
-// Pools are per credential: two credentials never share a connection. The
+// Pools are per credential: two of them never share a connection. An OAuth login
+// opts in with the same fields under proxy_connection_pool in its login file, except
+// Antigravity, which has its own switch. The
 // transport cache is bounded, so a deployment with very many keys degrades to the
 // historical one-transport-per-request behavior instead of growing without limit.
 type ProxyConnectionPoolConfig struct {
@@ -243,8 +244,7 @@ type ProxyConnectionPoolConfig struct {
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 
 	// IdleConnTimeout is how long an idle pooled connection survives before it
-	// is closed. Defaults to "300s", and to "45s" for Claude and Codex logins, whose
-	// upstreams may close idle connections sooner. Measured against ollama.com, an idle
+	// is closed. Defaults to "300s". Measured against ollama.com, an idle
 	// connection was still reused after 600s, so 300s sits inside the upstream
 	// window while covering the multi-minute gaps between interactive requests.
 	// Zero or a negative value disables keep-alives, so every request dials

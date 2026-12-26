@@ -237,7 +237,7 @@ export const applyAuthFileWebsockets = (
 };
 
 export const supportsAuthFileConnectionReuse = (providerKey: string): boolean =>
-  ['claude', 'codex'].includes(normalizeProviderKey(providerKey));
+  normalizeProviderKey(providerKey) === 'codex';
 
 /** The hub reads an object without `enabled` as on. */
 export const readAuthFileConnectionReuse = (value: Record<string, unknown>): boolean => {
