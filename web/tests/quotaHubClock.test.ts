@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { MINUTE_CLOCK, hubNow, syncHubClock } from '@/utils/time/sharedClock';
 
 const MINUTE = 60_000;
@@ -6,10 +6,11 @@ const HOUR = 60 * MINUTE;
 const DEVICE = Date.UTC(2026, 11, 28, 12);
 
 describe('the panel follows the hub clock', () => {
-  const clock = spyOn(Date, 'now').mockReturnValue(DEVICE);
+  beforeEach(() => setSystemTime(DEVICE));
   afterEach(() => {
-    clock.mockReturnValue(DEVICE);
+    setSystemTime();
     syncHubClock(DEVICE, DEVICE, DEVICE);
+    MINUTE_CLOCK.refresh();
   });
 
   for (const skew of [-3 * HOUR, 3 * HOUR]) {

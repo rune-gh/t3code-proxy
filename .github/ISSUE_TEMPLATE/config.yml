@@ -5,4 +5,4 @@ contact_links:
     about: Setup guides and configuration reference.
   - name: Report a security vulnerability
     url: https://github.com/rune-gh/t3code-proxy/security/advisories/new
-    about: Please follow SECURITY.md and report privately instead of opening a public issue.
+    about: Use a private security advisory to report vulnerabilities.

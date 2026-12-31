@@ -67,7 +67,12 @@ for target in $targets; do
     go build $GOFLAGS_REPRO -ldflags="$LDFLAGS" -o "$dir/$bin" ./cmd/server
   cp LICENSE NOTICE README.md config.example.yaml config.hub.example.yaml "$dir/"
   cp web/LICENSE "$dir/LICENSE-web"
-  cp -R deploy "$dir/deploy"
+  # Package the service definitions and adapter, excluding tests and local files.
+  for asset in deploy/launchd/com.t3code-proxy.hub.plist deploy/systemd/t3code-proxy.service \
+               deploy/windows/register-task.ps1 deploy/t3code/agy-acp; do
+    mkdir -p "$dir/${asset%/*}"
+    cp "$asset" "$dir/$asset"
+  done
 
   rm -f "dist/$name.tar.gz" "dist/$name.zip"
   if [ "$goos" = "windows" ]; then

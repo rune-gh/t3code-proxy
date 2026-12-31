@@ -10,7 +10,9 @@ The production build is a single self-contained `dist/index.html` (JS, CSS and a
 
 ## Development
 
-Requires **Bun 1.4.3** (pinned in `package.json`).
+Use the Bun version pinned in [package.json](package.json). CI and release builds read
+`packageManager` from this file. When upgrading Bun, update the [Dockerfile](../Dockerfile)
+in the same change.
 
 ```bash
 bun install --frozen-lockfile   # install locked dependencies
@@ -31,15 +33,12 @@ builds.
 
 ## Embedding into the server
 
-The Go server serves the panel from an embedded copy. After changing the panel, rebuild it and copy
-the artifact into the backend tree:
+Run these commands from the repository root to build the panel and embed it in the server.
 
-```bash
-bun run build
-cp dist/index.html ../internal/managementasset/embedded/management.html
+```sh
+make web
+make build
 ```
-
-Then rebuild the server binary from the repository root.
 
 ## License
 

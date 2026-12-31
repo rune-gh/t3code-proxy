@@ -253,7 +253,8 @@ test('an impossible date still prints as one instead of failing the page', () =>
 });
 
 test('reused date formatters print what the browser prints, whatever the time zone becomes', () => {
-  const zone = process.env.TZ;
+  // Bun tests default to UTC, but deleting TZ switches back to the host time zone.
+  const zone = process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   try {
     // Lima shares New York's winter offset only; Lord Howe moves its clocks by half an hour.
     for (const next of ['America/New_York', 'America/Lima', 'Australia/Lord_Howe', 'Asia/Seoul']) {
@@ -274,7 +275,6 @@ test('reused date formatters print what the browser prints, whatever the time zo
       }
     }
   } finally {
-    if (zone === undefined) delete process.env.TZ;
-    else process.env.TZ = zone;
+    process.env.TZ = zone;
   }
 });

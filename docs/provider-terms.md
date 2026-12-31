@@ -34,6 +34,6 @@ include account identifiers and timestamps. The [notice](../NOTICE) lists extern
 Keep the panel private. A management secret grants administrative access, including when
 you add the hub as a T3 Code usage provider. Use a different access key for client requests.
 Review [log retention](configuration.md#logs-and-usage-statistics) and the
-[security policy](../SECURITY.md) before connecting another device.
+[security policy](../.github/SECURITY.md) before connecting another device.
 
 This is project guidance. Your agreement with the provider controls what you can do.

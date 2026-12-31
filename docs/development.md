@@ -1,64 +1,43 @@
 # Development
 
-This page gets you from a fresh clone to a running hub built from source, a live-reloading web
-panel, and a tagged release. Read [CONTRIBUTING.md](../CONTRIBUTING.md) for the rules a change
-has to follow.
-
-## Requirements
-
-- Go 1.26 or later (the exact version is in `go.mod`).
-- Bun 1.4.3 for the web panel (pinned in `web/package.json`).
-- Optional: `shellcheck` for `make lint`, Docker for `make docker`.
+Use the Go version in [go.mod](../go.mod) and the Bun version in
+[web/package.json](../web/package.json). Install ShellCheck for script linting and Docker
+for container builds. Read the [contribution guide](../.github/CONTRIBUTING.md) before
+opening a pull request.
 
 ## Repository layout
 
-| Path | Contents |
+| Task | Start here |
 | --- | --- |
-| `cmd/server/` | The `t3code-proxy` entrypoint, including the `doctor` and `discover` commands. |
-| `cmd/fetch_*`, `cmd/validate_codex_models/` | Utilities that refresh and check the embedded model catalogs. |
-| `internal/api/` | Gin HTTP server: proxy routes, middleware and the management API. |
-| `internal/runtime/executor/` | One executor per provider, including Codex over WebSockets. |
-| `internal/translator/` | Protocol translators between the OpenAI, Claude, Gemini and Codex formats. |
-| `internal/thinking/` | The reasoning-effort pipeline shared by all providers. |
-| `internal/auth/` | OAuth login and refresh for each provider. |
-| `internal/doctor/` | The `t3code-proxy doctor` checks. |
-| `internal/quotahistory/` | The [quota-history](quota-history.md) recorder and its store. |
-| `internal/managementasset/` | Serves the web panel: embedded copy, optional download, placeholder. |
-| `internal/registry/` | Model registry and the remote catalog updater. |
-| `internal/watcher/` | Config and auth-directory hot reload. |
-| `sdk/cliproxy/` | Embeddable service, auth manager and selectors, including soonest-reset-first. |
-| `web/` | The React web panel. See [`web/README.md`](../web/README.md). |
-| `deploy/` | systemd unit, launchd agent and Windows Scheduled Task script. |
-| `scripts/` | Build, web, release and install scripts. |
-| `test/` | Cross-package tests, including the T3 Code contract test. |
-| `examples/` | SDK and plugin examples. |
+| Change a command or startup behavior | [`cmd/server`](../cmd/server), [`internal/cmd`](../internal/cmd), [`internal/doctor`](../internal/doctor) |
+| Add a management endpoint | [`internal/api`](../internal/api), [`internal/api/handlers/management`](../internal/api/handlers/management), [`web/src/services/api`](../web/src/services/api) |
+| Trace a provider request | [`sdk/api/handlers`](../sdk/api/handlers), [`internal/translator`](../internal/translator), [`internal/thinking`](../internal/thinking), [`internal/runtime/executor`](../internal/runtime/executor) |
+| Change sign-in or token storage | [`internal/auth`](../internal/auth), [`internal/store`](../internal/store), [`sdk/auth`](../sdk/auth) |
+| Investigate routing or quota | [`sdk/cliproxy/auth`](../sdk/cliproxy/auth), [`internal/quotahistory`](../internal/quotahistory), [`web/src/features/quota`](../web/src/features/quota) |
+| Update configuration or models | [`internal/config`](../internal/config), [`internal/watcher`](../internal/watcher), [`internal/registry`](../internal/registry), [`cmd`](../cmd) |
+| Change the web panel | [`web/README.md`](../web/README.md), [`web/src/features`](../web/src/features), [`internal/managementasset`](../internal/managementasset) |
+| Embed the hub or write a plugin | [`sdk/cliproxy`](../sdk/cliproxy), [`examples`](../examples), [`internal/pluginhost`](../internal/pluginhost) |
+| Test a cross-package change | [`test`](../test), [`web/tests`](../web/tests). Keep Go unit tests beside their packages. |
+| Change installation or packaging | [`scripts`](../scripts), [`deploy`](../deploy), [`Dockerfile`](../Dockerfile), [`.github/workflows`](../.github/workflows) |
+
+Keep new scripts in `scripts/`, service definitions in `deploy/`, and guides in `docs/`.
+GitHub reads the community policies from `.github/`. Keep the Compose files and config
+templates at the root. Compose resolves relative paths there, and remote storage setup
+reads `config.example.yaml` from the working directory.
 
 ## Makefile targets
 
-Run `make` or `make help` for the list:
-
-| Target | What it does |
-| --- | --- |
-| `make build` | Build `bin/t3code-proxy` for this machine. Embeds the panel if one is staged. |
-| `make web` | Build the web panel and stage it for embedding. |
-| `make test` | Run the Go tests. Limit them with `PKG=./internal/api` and `RUN=TestName`. |
-| `make test-web` | Run the panel's tests, lint and build (`bun run verify`). |
-| `make lint` | Check `gofmt`, run `go vet`, and run `shellcheck` on the scripts. |
-| `make fmt` | Format the Go code with `gofmt`. |
-| `make verify` | Everything CI runs: `lint`, `test`, `build`, `test-web`. |
-| `make run` | Run the server from source with `CONFIG` (default `config.yaml`). |
-| `make release` | Cross-build archives and `checksums.txt` into `dist/`. |
-| `make docker` | Build the container image `ghcr.io/rune-gh/t3code-proxy:dev`. |
-| `make clean` | Remove build outputs. |
-
-A typical loop:
+Run `make help` for the full list. To build a hub with the current panel, run these
+commands from the repository root.
 
 ```sh
-cp config.example.yaml config.yaml   # edit the keys first
 make web
 make build
-./bin/t3code-proxy -config config.yaml
 ```
+
+Follow [first-run setup](setup.md#from-source) to create a private `config.yaml` and start
+the binary. For a container build, run `make docker`. See [Docker setup](setup.md#docker)
+to run the hub with Compose.
 
 ## Web panel
 
@@ -88,17 +67,23 @@ Before you push panel changes, run `make test-web`.
 
 ## Tests
 
+Run a package or a named test while working. The Makefile sets `GOFLAGS=-trimpath` so
+Go can reuse its build and test caches across worktrees.
+
 ```sh
-make test
-make test PKG=./<path/to/package> RUN=<TestName>
+make test PKG=./internal/repolint
+make test PKG=./test RUN=TestT3CodeContract
 ```
 
-The Makefile sets `GOFLAGS=-trimpath`, which lets every checkout and worktree share Go's build and
-test caches. A bare `go test` in a new worktree compiles and runs everything again. To get the same
-sharing there, run `go env -w GOFLAGS=-trimpath` once.
+The [T3 Code tests](../test/t3code_contract_test.go) check the request and response formats
+for `GET /v0/management/auth-files`, `POST /v0/management/api-call`, and
+`POST /v0/management/reset-quota`. The [route snapshot](../internal/api/testdata/v0_management_routes.txt)
+covers all v0 management routes. Add new features under `/v8/management`.
 
-`test/t3code_contract_test.go` pins the three `/v0/management` endpoints T3 Code depends on. If it
-fails, the change breaks T3 Code.
+Run `make verify` before submitting a change. It checks Go formatting, runs `go vet`,
+runs ShellCheck when installed, tests the main Go module, builds the server, and runs the
+panel tests, lint, and build. [CI](../.github/workflows/ci.yml) also checks the CLI, scripts,
+Compose files, and Windows behavior.
 
 ### Quota forecast tests
 
@@ -134,6 +119,9 @@ untagged builds report `dev`.
    provenance, and publishes a GitHub release with the archives and `checksums.txt`. A tag that
    contains `-`, such as `v0.2.0-rc.1`, is published as a prerelease.
 4. The same workflow builds and pushes the multi-platform image to `ghcr.io/rune-gh/t3code-proxy`.
+
+[The release script](../scripts/release.sh) lists the service definitions and adapter to ship.
+Update that list when adding or moving a deployment file.
 
 To build release archives locally, run `make release`. Set `TARGETS` to limit the platforms, for
 example `make release TARGETS="linux/amd64 darwin/arm64"`. Cross-built Linux and macOS archives

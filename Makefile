@@ -18,7 +18,6 @@ PKG ?= ./...
 RUN ?=
 
 GO_PACKAGES := ./...
-SHELL_SCRIPTS := scripts/*.sh docker-build.sh
 
 .PHONY: help build web test test-web lint fmt fmt-check verify run release docker clean
 
@@ -40,7 +39,7 @@ test-web: ## Run web panel tests, lint, and build (bun run verify)
 
 lint: fmt-check ## Check formatting, run go vet, and shellcheck the scripts
 	go vet $(GO_PACKAGES)
-	@if command -v shellcheck >/dev/null 2>&1; then shellcheck $(SHELL_SCRIPTS); else echo "shellcheck not installed; skipped"; fi
+	@if command -v shellcheck >/dev/null 2>&1; then shellcheck scripts/*.sh; else echo "shellcheck not installed; skipped"; fi
 
 fmt: ## Format Go code with gofmt
 	gofmt -w cmd internal sdk test examples
@@ -48,7 +47,7 @@ fmt: ## Format Go code with gofmt
 fmt-check:
 	@files="$$(gofmt -l cmd internal sdk test examples)"; if [ -n "$$files" ]; then echo "gofmt needed:"; echo "$$files"; exit 1; fi
 
-verify: lint test build test-web ## Everything CI runs
+verify: lint test build test-web ## Run lint, Go tests, the server build, and panel checks
 
 run: ## Run the server from source with $(CONFIG)
 	go run ./cmd/server -config $(CONFIG)
@@ -57,10 +56,8 @@ release: ## Cross-build archives and checksums.txt into dist/ (TARGETS="linux/am
 	@sh scripts/release.sh $(TARGETS)
 
 docker: ## Build the container image $(IMAGE):dev
-	docker build \
-		--build-arg VERSION="$$(. scripts/buildinfo.sh && echo $$VERSION)" \
-		--build-arg COMMIT="$$(git rev-parse --short=8 HEAD)" \
-		--build-arg BUILD_DATE="$$(git log -1 --format=%cI HEAD)" \
+	@. scripts/buildinfo.sh && docker build \
+		--build-arg VERSION --build-arg COMMIT --build-arg BUILD_DATE \
 		-t $(IMAGE):dev .
 
 clean: ## Remove build outputs

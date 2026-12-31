@@ -1,34 +1,45 @@
-# AGENTS.md
+# Working on t3code-proxy
 
-t3code-proxy is a Go hub that pools subscription and API-key logins and serves
-OpenAI/Claude/Gemini/Codex-compatible APIs. The React panel in `web/` is embedded into the binary.
-GitHub: `rune-gh/t3code-proxy` (a fork; pass `-R rune-gh/t3code-proxy` to `gh`). The Go module path
-is `github.com/rune-oai/t3code-proxy`.
+This Go hub routes requests across provider accounts and embeds a React panel.
+Use `-R rune-gh/t3code-proxy` with `gh`. The Go module is `github.com/rune-oai/t3code-proxy`.
 
-Run `make help` to list targets. Run `make fmt` after Go changes and `make verify` (what CI runs)
-before handoff. Test with `make test PKG=./path RUN=TestName`, not bare `go test`: it shares cached
-results between worktrees. `internal/repolint` and `internal/api` tests enforce the mechanical rules: banned
-imports, `log.Fatal`, English comments, executor package layout, the frozen `/v0/management`
-surface, raw ojson writes, post-connect timeouts and sleeps in tests. `web/tests/repoRules.test.ts`
-does the same for the panel: the v8-only API boundary, untranslated copy and design tokens. Their
-failure messages explain the fix.
+[Find code by task](docs/development.md#repository-layout) · [Contribute](.github/CONTRIBUTING.md) · [Set up a hub](docs/agents.md)
 
-Rules no check catches:
+## Build and test
 
-- Reasoning effort goes through `internal/thinking`: build a canonical `ThinkingConfig`, then a
-  per-provider `ProviderApplier` turns it into provider fields. Do not parse it anywhere else.
-- In every executor request path, finish all built-in translation, normalization and injection
-  first. Then apply user payload rules exactly once, last. This covers HTTP, streaming,
-  WebSocket, continuation, retry/fallback, image and token-count paths. Later code may only frame,
-  serialize, sign or validate. When you add a Codex request path, add a case to
-  `internal/runtime/executor/codex_payload_rules_every_path_test.go`.
-- `internal/translator/` is synced from upstream. Do not change it on its own. If a task needs only
-  translator changes and `gh repo view --json viewerPermission -q .viewerPermission` is not WRITE,
-  MAINTAIN or ADMIN, file an issue with the proposed code and stop.
-- A change to `internal/home/` may need a matching change in the CLIProxyAPIHome repository.
-- HTTP handlers must not panic. Return a meaningful status code instead. Never log secrets or
-  tokens.
-- Name a shadowed error after its call (`errStart := server.Start()`), and log errors from a
-  deferred `Close`.
-- In the panel, nothing moves when data arrives or after a click: skeletons and placeholders take
-  the loaded content's size, and live text that changes length gets a fixed box.
+- Run `make help` for targets. Use `make test PKG=./test RUN=TestT3CodeContract`
+  for focused tests. Make shares Go's cache across worktrees.
+- Run `make fmt` after Go edits and `make verify` before handoff.
+  To embed the current panel, run `make web` before `make build`.
+- Use synthetic fixtures. Never commit credentials or private traces.
+  Update [Go](internal/repolint/repolint_test.go) and [panel](web/tests/repoRules.test.ts)
+  baselines only for lower counts or reviewed exceptions.
+
+## Preserve these contracts
+
+- Add management features under `/v8/management`. Keep the [v0 routes](internal/api/server_management_v0_freeze_test.go)
+  and [T3 Code request and response formats](test/t3code_contract_test.go) stable.
+- Use `web/src/services/api/` for panel requests and `web/src/i18n/locales/en.json` for copy.
+  Reserve space for loading states and changing values to prevent layout shifts.
+- In `internal/thinking`, `ApplyThinking` gives suffixes precedence over body settings.
+  Validate one canonical `ThinkingConfig` before translating it with a `ProviderApplier`.
+- Put executor helpers in `internal/runtime/executor/helps/`. Use `ojson` and `base64`
+  from `github.com/MoeForge/moego`. Mutate one `*ojson.Doc` and serialize once.
+- Apply user payload rules exactly once, after all built-in translation, normalization,
+  injection, and cleanup. Only framing, serialization, signing, and read-only validation
+  may follow. Test every changed path, including streams, WebSockets, continuations,
+  retries, fallbacks, images, and token counts. Extend the [Codex path tests](internal/runtime/executor/codex_payload_rules_every_path_test.go)
+  for new Codex paths.
+- Limit network timeouts to credential acquisition and the exceptions in the Go rules.
+  Use controllable clocks or synchronization in timing tests.
+
+## Check before editing
+
+- For translator-only changes to `internal/translator/`, run
+  `gh repo view rune-gh/t3code-proxy --json viewerPermission -q .viewerPermission`.
+  Proceed with WRITE, MAINTAIN, or ADMIN. Otherwise file an issue with the goal,
+  rationale, and proposed code, then stop.
+- Check whether `internal/home/` changes need a matching CLIProxyAPIHome update.
+- Return meaningful HTTP errors. Never panic in handlers, call `log.Fatal`, or log secrets.
+  Use structured logrus fields, name shadowed errors after the call (`errStart`),
+  and log deferred close errors.
