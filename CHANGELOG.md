@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Run the Docker Compose helpers with `sh scripts/docker-build.sh` or
+  `.\scripts\docker-build.ps1`. For CLIProxyAPIHome nodes, see `HOME_JWT` in
+  `.env.example`. Existing `.env` files and Compose commands still work.
+
 ### Fixed
 
 - OpenAI-compatible requests honor rate limits reported inside successful HTTP
@@ -365,7 +371,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Web panel Overview: **Refresh quota** on an account now updates its row and its pool too. The row
   kept the recorder's last sample, so one limit could read 65% in the row and 64% below it.
 
-## [0.1.0]
+## 0.1.0
 
 First release as t3code-proxy. The code base starts from CLIProxyAPI v8.0.72; see
 [NOTICE](NOTICE).
@@ -408,5 +414,7 @@ First release as t3code-proxy. The code base starts from CLIProxyAPI v8.0.72; se
 
 - Sponsor content, translated READMEs and the upstream provider logo set.
 
-[Unreleased]: https://github.com/rune-oai/t3code-proxy/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/rune-oai/t3code-proxy/releases/tag/v0.1.0
+[Unreleased]: https://github.com/rune-gh/t3code-proxy/compare/v0.2.2...main
+[0.2.2]: https://github.com/rune-gh/t3code-proxy/releases/tag/v0.2.2
+[0.2.1]: https://github.com/rune-gh/t3code-proxy/releases/tag/v0.2.1
+[0.2.0]: https://github.com/rune-gh/t3code-proxy/releases/tag/v0.2.0

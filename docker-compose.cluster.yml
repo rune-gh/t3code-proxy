@@ -1,5 +1,5 @@
 # t3code-proxy as a node managed by a CLIProxyAPIHome control plane.
-# Copy .env.cluster.example to .env and set HOME_JWT, then:
+# Set HOME_JWT in .env (see .env.example) or export it, then run:
 #   docker compose -f docker-compose.cluster.yml up -d
 services:
   t3code-proxy:

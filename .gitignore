@@ -9,10 +9,19 @@ config.yaml
 .env
 .env.*
 !.env.example
-!.env.cluster.example
 
 # Private local state and dashboard captures
 /data/
+/.t3code-proxy/
+/.cli-proxy-api/
+/.t3code-proxy-traces/
+/.cli-proxy-api-traces/
+/auths-traces/
+/traces/
+/trace-identity.txt
+/restored.jsonl
+/calls.jsonl
+/sessions.jsonl
 /quota-history.db*
 /web/src/features/quota/__fixtures__/live.local.json
 
@@ -34,9 +43,7 @@ objectstore/*
 static/*
 
 # Authentication data
-auths/*
 /auths
-!auths/.gitkeep
 
 # Agent instruction overrides
 GEMINI.md
@@ -46,14 +53,12 @@ AGENTS.override.md
 .vscode/*
 .worktrees/
 .codex/*
-.claude/*
 .claude
 .gemini/*
 .serena/*
 .agent/*
 .agents
 .pi
-.agents/*
 .opencode/*
 .idea/*
 .beads/*
@@ -67,9 +72,8 @@ _bmad-output/*
 .DS_Store
 ._*
 
-# docker
+# Docker
 docker-compose.override.yml
-
 
 # Local LLM Wiki vault
 .llm-wiki

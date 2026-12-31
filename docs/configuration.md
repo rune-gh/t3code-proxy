@@ -17,7 +17,7 @@ there. The installers start from the shorter
 | From source | `config.yaml` in the working directory, or the path given with `-config` |
 
 The hub watches the file and applies most changes without a restart. A `.env` file in the working
-directory is loaded at startup.
+directory is loaded at startup. The [environment template](../.env.example) lists optional settings.
 
 The file uses the v8 layout (`config-version: 8`). Files in the older flat layout, such as
 `port:`, `auth-dir:` and `remote-management:` at the top level, still load unchanged. The end of

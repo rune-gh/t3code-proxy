@@ -101,7 +101,11 @@ jobs:
       - name: sh -n
         run: for f in scripts/*.sh; do sh -n "$f"; done
       - name: shellcheck
-        run: shellcheck scripts/*.sh docker-build.sh
+        run: shellcheck scripts/*.sh
+      - name: Validate Compose files
+        run: |
+          docker compose config --quiet
+          docker compose -f docker-compose.cluster.yml config --quiet
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -113,7 +117,7 @@ jobs:
         shell: pwsh
         run: |
           $failed = $false
-          foreach ($f in Get-ChildItem -Recurse -Include *.ps1 -Path scripts, deploy, docker-build.ps1) {
+          foreach ($f in Get-ChildItem -Recurse -Include *.ps1 -Path scripts, deploy, test) {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors) | Out-Null
             foreach ($e in $errors) { Write-Host "$($f): line $($e.Extent.StartLineNumber): $($e.Message)"; $failed = $true }

@@ -1,5 +1,5 @@
 # shellcheck shell=sh disable=SC2034 # variables are used by the sourcing scripts
-# Shared build metadata, sourced by scripts/build.sh and scripts/release.sh.
+# Shared build metadata for binaries, release archives, and Docker images.
 #
 # Sets VERSION, COMMIT, BUILD_DATE, LDFLAGS, and GOFLAGS_REPRO. Each can be
 # overridden from the environment. The values depend only on the checkout, so

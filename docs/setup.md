@@ -107,6 +107,18 @@ docker compose up -d
 `restart: unless-stopped` in the compose file keeps it running. Account files go to
 `data/.t3code-proxy` because the container's home directory is `/data`.
 
+To choose between the published image and a local build, run
+`sh scripts/docker-build.sh` or `.\scripts\docker-build.ps1` from the repository root.
+
+For a node managed by CLIProxyAPIHome, set `HOME_JWT` in a private `.env` file.
+See the [environment template](../.env.example) for how to request one.
+The [cluster configuration](../docker-compose.cluster.yml) publishes port 8317 on all host
+interfaces. Restrict access to trusted hosts before starting the node.
+
+```sh
+docker compose -f docker-compose.cluster.yml up -d
+```
+
 ### From source
 
 You need Go 1.26 and, for the web panel, Bun. See [development](development.md).
