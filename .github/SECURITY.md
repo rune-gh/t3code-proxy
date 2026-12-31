@@ -30,6 +30,7 @@ every subscription on it.
 | Client access keys | `access.api-keys` in `config.yaml`, plaintext | Sending requests through the hub with your subscriptions |
 | Management secret | `management.secret-key` in `config.yaml`, bcrypt hash | Full control: accounts, config, logs, the `api-call` proxy |
 | Quota history | `quota-history.db` next to the config | Account labels and usage over time |
+| [Trace archive](../docs/trace-archive.md), if enabled | By default, the auth directory name with `-traces` appended | Prompts, tool results, and responses. The active segment is plaintext until sealed. |
 | Logs | stdout, or `logs/` when `logging-to-file` is on | Request metadata and potentially sensitive error details, plus prompts and responses when `request-log` is on |
 
 The installers write `config.yaml` with owner-only permissions, and the service definitions set a

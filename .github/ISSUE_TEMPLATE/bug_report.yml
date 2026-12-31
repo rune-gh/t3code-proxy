@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thanks for the report. Please remove API keys, management secrets, OAuth tokens, and account emails from everything you paste.
-        Security problems go through the private process in SECURITY.md, not here.
+        [Report security problems privately](https://github.com/rune-gh/t3code-proxy/security/advisories/new).
   - type: textarea
     id: what-happened
     attributes:

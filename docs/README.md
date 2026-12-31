@@ -6,7 +6,6 @@ and T3 Code environments that reach the hub over Tailscale.
 ## Run a hub
 
 - [Provider terms and data handling](provider-terms.md) explains what to check before connecting a provider.
-
 - [Setup guide](setup.md): pick the hub machine, install, sign accounts in, publish it over
   Tailscale and point Claude Code and Codex at it.
 - [Providers](providers.md) covers all subscription logins, API-key providers, Google AI Studio/Vertex
@@ -27,6 +26,8 @@ and T3 Code environments that reach the hub over Tailscale.
 - [v8 Management API](management-api-v8.md): the `/v8/management` endpoints the web panel uses.
 - [WebSocket tunnel](websocket-tunnel.md): the `/v1/tunnel` packet relay between client and
   server devices.
+- [Trace archive](trace-archive.md) covers private storage, encryption, and export of model calls.
+  Review [Google Drive upload privacy](google-drive-privacy.md) before enabling uploads.
 - [LAN discovery](lan-discovery.md): DNS-SD advertisement and the `discover` command.
 - [Codex refresh recovery](codex-refresh-recovery.md): how Codex token refreshes stay safe when a
   response is lost.
@@ -42,5 +43,5 @@ and T3 Code environments that reach the hub over Tailscale.
 ## Work on the project
 
 - [Development](development.md): repository layout, Makefile targets, web panel loop, releases.
-- [Contributing](../CONTRIBUTING.md)
+- [Contributing](../.github/CONTRIBUTING.md)
 - [Upstream review for v0.2.x](upstream-review.md) records the comparison range, fixes, and remaining differences.

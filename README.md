@@ -140,9 +140,9 @@ delayed reset using the [sample accounts](web/src/features/quota/__fixtures__).
 Small documentation fixes can go straight to a pull request. For code changes, follow
 the [development guide](docs/development.md) and run `make verify` before you submit.
 
-Keep credentials and private logs out of public issues. [Report vulnerabilities privately](SECURITY.md).
+Keep credentials and private logs out of public issues. [Report vulnerabilities privately](.github/SECURITY.md).
 
-[Contributing guide](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md)
+[Contributing guide](.github/CONTRIBUTING.md) · [Code of conduct](.github/CODE_OF_CONDUCT.md)
 
 ## Contributors
 
