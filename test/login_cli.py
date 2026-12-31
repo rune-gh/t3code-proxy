@@ -10,13 +10,20 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 
+def callback_listener():
+    # Match Go's ":port" listener. On macOS, binding only 127.0.0.1 can
+    # leave the same port available to a dual-stack wildcard listener.
+    if socket.has_dualstack_ipv6():
+        return socket.create_server(("::", 0), family=socket.AF_INET6, dualstack_ipv6=True)
+    return socket.create_server(("0.0.0.0", 0))
+
+
 def check_claude_callback(binary, mismatch):
     with tempfile.TemporaryDirectory() as directory:
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 0))
+        with callback_listener() as listener:
             port = listener.getsockname()[1]
         config = Path(directory, "config.yaml")
-        browser = Path(directory, "xdg-open")
+        browser = Path(directory, "open" if sys.platform == "darwin" else "xdg-open")
         auth_url = Path(directory, "auth-url")
         # Succeed on the availability check, then force the CLI's browser fallback.
         browser.write_text(
@@ -88,9 +95,7 @@ def check_failure_status(binary):
         for flag in ("claude", "codex", "codex-device", "antigravity", "xai", "kimi", "kimi-ai", "devin", "meta"):
             result = run(f"-{flag}-login", "-login-proxy", "invalid-proxy")
             assert result.returncode == 1 and b"invalid login proxy" in result.stdout + result.stderr, flag
-        with socket.socket() as occupied:
-            occupied.bind(("127.0.0.1", 0))
-            occupied.listen()
+        with callback_listener() as occupied:
             for flag in ("claude", "codex"):
                 result = run(f"-{flag}-login", "-oauth-callback-port", str(occupied.getsockname()[1]))
                 assert result.returncode == 13, flag
