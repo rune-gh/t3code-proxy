@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Web panel: platform independent, so build it once on the build host.
-FROM --platform=$BUILDPLATFORM oven/bun:1 AS web
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.3 AS web
 WORKDIR /src/web
 COPY web/package.json web/bun.lock ./
 RUN bun install --frozen-lockfile
@@ -15,7 +15,9 @@ WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
 COPY go.mod go.sum ./
 RUN go mod download
-COPY . .
+COPY cmd/server/ cmd/server/
+COPY internal/ internal/
+COPY sdk/ sdk/
 COPY --from=web /src/web/dist/index.html internal/managementasset/embedded/management.html
 ARG VERSION=dev
 ARG COMMIT=none

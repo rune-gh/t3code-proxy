@@ -1,46 +1,29 @@
-# Version control and CI
-.git
-.github
+# Send only the server, panel, and files shipped in the image.
+*
+!go.mod
+!go.sum
+!cmd/server
+!internal
+!sdk
+!web/src
+!web/index.html
+!web/package.json
+!web/bun.lock
+!web/tsconfig*.json
+!web/vite.config.ts
+!web/LICENSE
+!config.example.yaml
+!config.hub.example.yaml
+!LICENSE
+!NOTICE
 
-# Container and build tooling that the image does not need
-docker-compose*.yml
-.dockerignore
-Dockerfile
-dist
-bin
-
-# Built web panel and its dependencies (rebuilt in the web stage)
-web/node_modules
-web/dist
-internal/managementasset/embedded/management.html
-
-# Runtime data (mounted as a volume instead)
-data
-auths
-logs
-conv
-config.yaml
-.env
-.env.*
-quota-history.db*
+# The image builds its own panel. Never include a local build or private fixtures.
+**/*_test.go
+**/testdata
+**/.env
+**/.env.*
+**/config.yaml
+**/quota-history.db*
+**/.DS_Store
 web/src/features/quota/__fixtures__/live.local.json
-examples/plugin/*/go/go
-
-# Documentation
-docs
-README_CN.md
-README_JA.md
-
-# Editors and agents
-.vscode
-.idea
-.claude
-.codex
-.codex-worktrees
-.gemini
-.serena
-.agent
-.agents
-.opencode
-.junie
-.worktrees
+internal/managementasset/embedded/management.html

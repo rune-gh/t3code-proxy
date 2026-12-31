@@ -86,6 +86,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: web/package.json
       - name: install
         run: bun install --frozen-lockfile
       - name: verify (test, lint, build)
