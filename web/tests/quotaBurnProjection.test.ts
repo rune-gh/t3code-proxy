@@ -392,10 +392,131 @@ describe('sustained projection and short-window ceilings', () => {
     const view = buildPoolView(history, viewOptions);
     expect(view.burnEstimate.ready).toBe(false);
     expect(view.projected).toEqual([]);
+    expect(view.projectedRate).toEqual([]);
+    expect(view.jumps.filter((jump) => jump.projected)).toEqual([]);
     expect(view.poolEmptyAt).toBeNull();
-    expect(
-      buildPoolView(history, { ...viewOptions, futureUsage: 'none' }).projected.length
-    ).toBeGreaterThan(0);
+    // Even an already-empty pool must not leak a chart marker while collecting data.
+    const exhausted = {
+      ...history,
+      samples: [
+        {
+          ...history.samples[0],
+          windows: {
+            seven_day: { ...history.samples[0].windows.seven_day, usedPercent: 100 },
+          },
+        },
+      ],
+    };
+    const emptyView = buildPoolView(exhausted, { ...viewOptions, spanEnd: NOW + 168 * H });
+    expect(emptyView.burnEstimate.ready).toBe(false);
+    expect(emptyView.projected).toEqual([]);
+    expect(emptyView.jumps.filter((jump) => jump.projected)).toEqual([]);
+    expect(emptyView.poolEmptyAt).toBeNull();
+    expect(emptyView.nextReset?.at).toBe(NOW + 100 * H);
+
+    const noUse = buildPoolView(history, {
+      ...viewOptions,
+      spanEnd: NOW + 168 * H,
+      futureUsage: 'none',
+    });
+    expect(noUse.projected.length).toBeGreaterThan(0);
+    expect(noUse.jumps.filter((jump) => jump.projected).length).toBeGreaterThan(0);
+  });
+
+  test('fractional counters project before 3 whole points and decay immediately when idle', () => {
+    const start = NOW - 4 * H;
+    const samples = Array.from({ length: 25 }, (_, i) => ({
+      t: start + (i * H) / 6,
+      auth_index: 'm',
+      error: '',
+      windows: {
+        vibe_monthly: {
+          used_percent: 0.4 + i * 0.04,
+          resets_at: NOW + 120 * H,
+          period_hours: 744,
+          budget: 150,
+          currency: 'USD',
+        },
+        api_monthly: {
+          used_percent: 0.23,
+          resets_at: NOW + 120 * H,
+          period_hours: 744,
+          budget: 15,
+          currency: 'USD',
+        },
+      },
+    }));
+    const history = normalizeQuotaHistory({
+      enabled: true,
+      interval_seconds: 600,
+      now: NOW,
+      accounts: [{ auth_index: 'm', provider: 'mistral', label: 'm', plan: 'EDU', weight: 1 }],
+      samples,
+    });
+    const view = buildPoolView(history, {
+      provider: 'mistral',
+      window: 'vibe_monthly',
+      now: NOW,
+      spanStart: NOW - 24 * H,
+      spanEnd: NOW + 240 * H,
+      burnWindowHours: 3,
+      futureUsage: 'same',
+    });
+    expect(view.burnEstimate.ready).toBe(true);
+    expect(view.burnEstimate.confidence).toBe('limited');
+    expect(view.burnEstimate.windowHours).toBeCloseTo(3, 6);
+    expect(view.burnEstimate.rate).toBeCloseTo(0.24, 6);
+    expect(view.projected.length).toBeGreaterThan(0);
+    const resetJump = view.jumps.find((jump) => jump.projected);
+    expect(resetJump).toBeDefined();
+    expect(resetJump!.amount).toBeGreaterThan(20);
+    expect(view.nextReset?.amount).toBeCloseTo(resetJump!.amount, 6);
+
+    // Going idle lowers the rate right away instead of freezing at Math.max(1, amount).
+    const idleSamples = [
+      ...samples,
+      ...Array.from({ length: 18 }, (_, i) => ({
+        ...samples[samples.length - 1],
+        t: NOW + ((i + 1) * H) / 6,
+      })),
+    ];
+    const idleTrack = {
+      ...track([[0, 0.4]]),
+      points: idleSamples.map((sample) => ({
+        t: sample.t,
+        remaining: 100 - sample.windows.vibe_monthly.used_percent,
+        resetsAt: NOW + 120 * H,
+        periodHours: 744,
+      })),
+    };
+    expect(estimateBurnRate([idleTrack], NOW + 2 * H, 6).rate).toBeCloseTo(0.96 / 6, 6);
+    const widened = estimateBurnRate([idleTrack], NOW + 3 * H, 3);
+    expect(widened.ready).toBe(true);
+    expect(widened.windowHours).toBe(6);
+    expect(widened.rate).toBeCloseTo(0.72 / 6, 6);
+
+    // Short coverage or fewer than 3 fractional steps still collects data.
+    const short = idleTrack.points.slice(0, 4);
+    expect(estimateBurnRate([{ ...idleTrack, points: short }], start + H / 2, 3).ready).toBe(false);
+    const twoSteps = track([
+      [0, 0.4],
+      [0.5, 0.44],
+      [1, 0.48],
+      [2, 0.48],
+    ]);
+    expect(estimateBurnRate([twoSteps], NOW + 2 * H, 3).ready).toBe(false);
+    // A new fractional sibling with <0.5h coverage cannot supply steps for a quiet sibling.
+    const quiet = track([
+      [0, 10.2],
+      [1, 10.2],
+    ]);
+    const fresh = track([
+      [0.7, 10.1],
+      [0.8, 10.2],
+      [0.9, 10.3],
+      [1, 10.4],
+    ]);
+    expect(estimateBurnRate([quiet, fresh], NOW + H, 1).ready).toBe(false);
   });
 
   test('owner Claude weekly depletion respects the remaining five-hour allowance', () => {

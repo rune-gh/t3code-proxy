@@ -902,7 +902,8 @@ describe('percent of the heaviest plan (owner pools)', () => {
       spanStart: NOW - 24 * H,
       spanEnd: NOW + 3 * 24 * H,
       burnWindowHours: 3,
-      futureUsage: 'same',
+      // Single-sample fixtures have no measured demand; explicit no-usage keeps the reset projection visible.
+      futureUsage: 'none',
     });
   };
 
