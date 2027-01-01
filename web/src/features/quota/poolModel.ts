@@ -780,7 +780,15 @@ interface BurnObservation {
   consumed: number;
   coverageHours: number;
   tickRate: number;
+  /** True when readings in the active run carry sub-percent precision. */
+  fractional: boolean;
+  /** Distinct intervals with measured consumption in the active run. */
+  steps: number;
 }
+
+const FRACTION_EPSILON = 1e-4;
+const hasFraction = (value: number): boolean =>
+  Math.abs(value - Math.round(value)) > FRACTION_EPSILON;
 
 const observationGapMs = (track: AccountTrack) =>
   Math.max(CURRENT_WINDOW_GRACE_MS, 3 * (track.intervalMs ?? 0));
@@ -798,13 +806,21 @@ function observeBurn(
   const first = Math.max(0, lastIndexAtOrBefore(track.points, start));
   const grace = 3 * (track.intervalMs ?? 0);
   const gap = observationGapMs(track);
-  const empty = { consumed: 0, coverageHours: 0, tickRate: 0 };
+  const empty: BurnObservation = {
+    consumed: 0,
+    coverageHours: 0,
+    tickRate: 0,
+    fractional: false,
+    steps: 0,
+  };
   if (last <= first) return empty;
   const until = track.points[last].t;
   if (now - until > Math.max(HOUR_MS, grace)) return empty;
 
   let coverageMs = 0;
   let consumed = 0;
+  let steps = 0;
+  let fractional = hasFraction(track.points[first].remaining);
   let split = false;
   let firstTick: { t: number; consumed: number } | null = null;
   let lastTick: { t: number; observedAt: number; consumed: number } | null = null;
@@ -814,17 +830,20 @@ function observeBurn(
     if (point.t <= previous.t) continue;
     if (point.t - previous.t > gap) {
       if (!sustained) {
-        consumed = coverageMs = 0;
+        consumed = coverageMs = steps = 0;
+        fractional = hasFraction(point.remaining);
         firstTick = lastTick = null;
         split = false;
       }
       continue;
     }
+    if (hasFraction(previous.remaining) || hasFraction(point.remaining)) fractional = true;
     coverageMs += point.t - Math.max(start, previous.t);
     const reset = resetBetween(previous, point);
     if (reset !== null || point.remaining > previous.remaining) split = true;
     const drop = (reset !== null ? 100 : previous.remaining) - point.remaining;
     if (drop <= 0) continue;
+    if (drop > EPSILON) steps += 1;
     // Only the overlap belongs to this lookback. A scheduled reset narrows
     // the polling bracket, an inferred refill can be anywhere between polls.
     const after = reset !== null && reset === previous.resetsAt ? reset : previous.t;
@@ -837,16 +856,17 @@ function observeBurn(
 
   if (coverageMs <= 0) return empty;
   const coverageHours = coverageMs / HOUR_MS;
-  // Tick timing only makes sense within one uninterrupted counter. Across
-  // resets, average all measured usage, including isolated ticks and idle time.
+  // Tick timing only makes sense within one uninterrupted whole-percent counter.
+  // Across resets, or on fractional counters without 1% quantization, average
+  // all measured usage, including isolated steps and idle time.
   let tickRate = consumed / coverageHours;
-  if (!sustained && !split && firstTick && lastTick && lastTick.t > firstTick.t) {
+  if (!sustained && !split && !fractional && firstTick && lastTick && lastTick.t > firstTick.t) {
     const amount = lastTick.consumed - firstTick.consumed;
     const interval = (lastTick.t - firstTick.t) / Math.max(1, amount);
     const idle = Math.max(0, until - lastTick.observedAt - interval);
     tickRate = amount / Math.max(0.5, (lastTick.t - firstTick.t + idle) / HOUR_MS);
   }
-  return { consumed, coverageHours, tickRate };
+  return { consumed, coverageHours, tickRate, fractional, steps };
 }
 
 /** Recorded hours of the widened 24h window that make a tickless record a measurement. */
@@ -869,7 +889,14 @@ export function estimateBurnRate(
       (sum, observation) => sum + (observation.coverageHours >= 0.5 ? observation.consumed : 0),
       0
     );
-  while (ticks() < 3 && usedHours < 24) {
+  const fractionalSteps = () =>
+    observations.reduce(
+      (sum, observation) =>
+        sum + (observation.coverageHours >= 0.5 && observation.fractional ? observation.steps : 0),
+      0
+    );
+  const hasSignal = () => ticks() >= 3 || fractionalSteps() >= 3;
+  while (!hasSignal() && usedHours < 24) {
     usedHours = Math.min(24, usedHours * 2);
     observations = tracks.map((track) => observeBurn(track, now, usedHours));
   }
@@ -879,7 +906,7 @@ export function estimateBurnRate(
   // Most of a day watched with under three ticks is a quiet pool, not missing data:
   // its low rate is the estimate, so idle pools still get a projection.
   const quietDay = usedHours >= 24 && coverageHours >= QUIET_DAY_COVERAGE_HOURS;
-  const ready = quietDay || (ticks() >= 3 && coverageHours >= Math.max(0.5, usedHours / 3));
+  const ready = quietDay || (hasSignal() && coverageHours >= Math.max(0.5, usedHours / 3));
   let rate = 0;
   let sustainedRate = 0;
   observations.forEach((observation, index) => {
@@ -1420,9 +1447,11 @@ export function buildPoolView(history: QuotaHistory, options: PoolViewOptions): 
   const visibleProjection = spanEnd > now && (burnEstimate.ready || options.futureUsage === 'none');
   const projected = visibleProjection ? clip(sim.points, projectFrom, spanEnd) : [];
   const projectedRate = visibleProjection ? clip(sim.ratePoints, projectFrom, spanEnd) : [];
-  sim.resets
-    .filter((jump) => jump.amount >= jumpMin && jump.t >= spanStart && jump.t <= spanEnd)
-    .forEach((jump) => jumps.push(jump));
+  if (visibleProjection) {
+    sim.resets
+      .filter((jump) => jump.amount >= jumpMin && jump.t >= spanStart && jump.t <= spanEnd)
+      .forEach((jump) => jumps.push(jump));
+  }
 
   const accounts: PoolAccountSeries[] = tracks.map((track) => {
     const line: SeriesPoint[] = [];
@@ -1452,7 +1481,10 @@ export function buildPoolView(history: QuotaHistory, options: PoolViewOptions): 
     projectedRate,
     jumps,
     accounts,
-    poolEmptyAt: sim.poolEmptyAt !== null && sim.poolEmptyAt <= spanEnd ? sim.poolEmptyAt : null,
+    poolEmptyAt:
+      visibleProjection && sim.poolEmptyAt !== null && sim.poolEmptyAt <= spanEnd
+        ? sim.poolEmptyAt
+        : null,
     nextReset: firstReset
       ? { at: firstReset.t, amount: firstReset.amount }
       : laterReset
