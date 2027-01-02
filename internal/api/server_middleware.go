@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -76,8 +77,10 @@ func (s *Server) maxRequestBodyBytes() int64 {
 type requestBodyTracker struct {
 	io.ReadCloser
 	contentLength int64
-	bytesRead     int64
-	sawEOF        bool
+	// A full-duplex handler reads the body and writes the response concurrently.
+	bytesRead atomic.Int64
+	sawEOF    atomic.Bool
+	duplex    atomic.Bool
 }
 
 func (t *requestBodyTracker) Read(p []byte) (int, error) {
@@ -86,10 +89,10 @@ func (t *requestBodyTracker) Read(p []byte) (int, error) {
 	}
 	n, errRead := t.ReadCloser.Read(p)
 	if n > 0 {
-		t.bytesRead += int64(n)
+		t.bytesRead.Add(int64(n))
 	}
 	if errors.Is(errRead, io.EOF) {
-		t.sawEOF = true
+		t.sawEOF.Store(true)
 	}
 	return n, errRead
 }
@@ -98,7 +101,40 @@ func (t *requestBodyTracker) isComplete() bool {
 	if t == nil {
 		return true
 	}
-	return t.sawEOF || (t.contentLength >= 0 && t.bytesRead >= t.contentLength)
+	return t.sawEOF.Load() || (t.contentLength >= 0 && t.bytesRead.Load() >= t.contentLength)
+}
+
+// fullDuplexMiddleware lets a handler keep reading the request after it starts to
+// respond. Without it, the first response byte ends an incomplete request body.
+// That protection returns when the handler does.
+func fullDuplexMiddleware(c *gin.Context) {
+	if tracker := requestTracker(c.Writer); tracker != nil {
+		tracker.duplex.Store(true)
+		defer tracker.duplex.Store(false)
+	}
+	// HTTP/2 is always full duplex and reports this as unsupported.
+	if errDuplex := http.NewResponseController(c.Writer).EnableFullDuplex(); errDuplex != nil && !errors.Is(errDuplex, http.ErrNotSupported) {
+		log.WithError(errDuplex).Debug("full duplex is unavailable")
+	}
+	c.Next()
+}
+
+// requestTracker finds the tracker through the writers, which every later
+// middleware keeps reachable with Unwrap.
+func requestTracker(w http.ResponseWriter) *requestBodyTracker {
+	for w != nil {
+		switch writer := w.(type) {
+		case *unconsumedBodyCloseWriter:
+			return writer.tracker
+		case *unconsumedBodyHTTPResponseWriter:
+			return writer.tracker
+		case interface{ Unwrap() http.ResponseWriter }:
+			w = writer.Unwrap()
+		default:
+			return nil
+		}
+	}
+	return nil
 }
 
 type unconsumedBodyHTTPResponseWriter struct {
@@ -182,7 +218,7 @@ func (w *unconsumedBodyHTTPResponseWriter) closeIfBodyUnconsumed(status int) {
 	if w == nil || w.closed || w.hijacked || status < http.StatusOK {
 		return
 	}
-	if w.tracker != nil && w.tracker.isComplete() {
+	if w.tracker != nil && (w.tracker.duplex.Load() || w.tracker.isComplete()) {
 		return
 	}
 	w.closed = true
@@ -279,7 +315,7 @@ func (w *unconsumedBodyCloseWriter) closeIfBodyUnconsumed(status int) {
 	if w == nil || w.closed || w.hijacked || status < http.StatusOK {
 		return
 	}
-	if w.tracker != nil && w.tracker.isComplete() {
+	if w.tracker != nil && (w.tracker.duplex.Load() || w.tracker.isComplete()) {
 		return
 	}
 	w.closed = true
