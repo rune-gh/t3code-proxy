@@ -27,6 +27,7 @@
 2 internal/auth/meta/meta.go
 1 internal/auth/power_darwin.go
 1 internal/auth/xai/xai.go
+1 internal/client/cursoragent/relay.go
 5 internal/cmd/discover.go
 1 internal/cmd/siwc_bind.go
 2 internal/doctor/deps.go

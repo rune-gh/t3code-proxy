@@ -19,6 +19,7 @@ import (
 	claudemodels "github.com/rune-oai/t3code-proxy/internal/client/claude/models"
 	codexlive "github.com/rune-oai/t3code-proxy/internal/client/codex/live"
 	codexmodels "github.com/rune-oai/t3code-proxy/internal/client/codex/models"
+	"github.com/rune-oai/t3code-proxy/internal/client/cursoragent"
 	"github.com/rune-oai/t3code-proxy/internal/client/grokbuild"
 	"github.com/rune-oai/t3code-proxy/internal/client/musecode"
 	"github.com/rune-oai/t3code-proxy/internal/clienterror"
@@ -70,6 +71,7 @@ func (s *Server) setupRoutes() {
 	s.codexLiveHandler = codexlive.NewHandler(s.handlers.AuthManager, s.cfg)
 	s.museCodeHandler = musecode.NewHandler(s.handlers.AuthManager, s.cfg)
 	s.museCodeHandler.SetModelListHooks(s.loadMuseCodeHomeModels, s.writeModelListResponse)
+	s.cursorHandler = cursoragent.NewHandler(s.handlers.AuthManager, s.cfg)
 
 	// OpenAI compatible API routes
 	v1 := s.engine.Group("/v1")
@@ -140,6 +142,10 @@ func (s *Server) setupRoutes() {
 		codexDirect.POST("/responses/compact", openaiResponsesHandlers.Compact)
 		codexDirect.POST("/alpha/search", s.codexAlphaSearch)
 	}
+
+	// Grok Build (Cursor SDK) speaks its own protocol, so it gets a relay. It stays outside
+	// /provider, where a configured upstream may be named cursor.
+	s.engine.Any("/cursor/*path", AuthMiddleware(s.accessManager), fullDuplexMiddleware, s.cursorHandler.Handle)
 
 	// Muse Code CLI direct endpoints (beside /v1)
 	museCode := s.engine.Group("/muse-code")

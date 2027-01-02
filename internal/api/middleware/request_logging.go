@@ -588,6 +588,11 @@ func decodeCapturedZstdRequestBodyWithLimit(raw []byte, limit int64) ([]byte, bo
 // It skips management endpoints to avoid leaking secrets but allows
 // all other routes, including module-provided ones, to honor request-log.
 func shouldLogRequest(path string) bool {
+	// A Grok Build run keeps its request open while the answer streams, so reading the
+	// body first would deadlock it. The bodies are protobuf frames of the user's code.
+	if strings.HasPrefix(path, "/cursor/") {
+		return false
+	}
 	if strings.HasPrefix(path, "/v0/management") || strings.HasPrefix(path, "/v8/management") || strings.HasPrefix(path, "/management") || strings.HasPrefix(path, "/opencode/") {
 		return false
 	}

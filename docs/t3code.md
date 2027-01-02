@@ -140,6 +140,38 @@ Setup on the machine running T3 Code:
 
 Clearing the binary path returns to T3 Code's bundled runtime and its fixed Gemini list.
 
+## Grok Build (Cursor)
+
+T3 Code's Grok Build provider runs the Cursor SDK. Cursor runs the models on its own servers, so
+the hub relays the SDK's calls with your Cursor API key and cannot send them to an xAI account.
+The key stays on the hub.
+
+1. On the hub, save the key as `cursor.json` in the auth directory:
+
+   ```json
+   {"type": "cursor", "api_key": "<Cursor API key>", "email": "<label>"}
+   ```
+
+2. Set `CURSOR_BACKEND_URL` to `https://<hub>/cursor` in the environment of the T3 Code
+   server process. The SDK reads it there, and a provider's own environment does not reach it. The
+   macOS app does not take it from your shell profile. Run
+   `launchctl setenv CURSOR_BACKEND_URL https://<hub>/cursor` at each login, before T3 Code
+   starts.
+3. In T3 Code's Grok Build provider, set `CURSOR_API_KEY` to a hub access key, then restart T3 Code.
+
+Set both values together. With only one of them, sign-in fails.
+
+Give Grok Build its own hub access key. T3 Code's usage history always calls Cursor directly, so it
+sends this key to Cursor, which refuses it. That history stays empty.
+
+The hub relays only the calls Grok Build makes. It answers any other Cursor path with 404 and logs
+`cursor relay: path is not relayed`, which is the first thing to check after a T3 Code update. An
+agent run spans several calls on one account, so the hub uses the first enabled Cursor key and does
+not rotate. Requests to this route are never written to the request log.
+
+A frontend auth plugin that reads request bodies blocks agent runs, because a run keeps its
+request open. Use hub access keys, or a plugin that omits the body.
+
 ## OpenCode
 
 By default, OpenCode takes its model catalog from a models.dev-style URL. The hub serves its own catalog at
@@ -365,7 +397,7 @@ each model the hub newly lists, reloads the instance and waits until T3 Code lis
   for each new one. A comment marks each block it adds. It adds nothing when a `[[models]]`
   entry already uses the name or alias.
 
-For each enabled Cursor instance (T3 Code's Grok Build), which doesn't go through the hub, the
+For each enabled Cursor instance (T3 Code's Grok Build), with or without the hub relay, the
 script also hides the models your plan doesn't include. Current plans have one weekly pool for Auto,
 Grok and Composer, and every other model is paid from prepaid credit. The script reads the plan's
 pools and models from T3 Code's cache and sets the hidden models in T3 Code's settings, including

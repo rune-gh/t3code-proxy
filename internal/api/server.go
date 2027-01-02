@@ -24,6 +24,7 @@ import (
 	"github.com/rune-oai/t3code-proxy/internal/api/middleware"
 	"github.com/rune-oai/t3code-proxy/internal/client/antigravitycli"
 	codexlive "github.com/rune-oai/t3code-proxy/internal/client/codex/live"
+	"github.com/rune-oai/t3code-proxy/internal/client/cursoragent"
 	"github.com/rune-oai/t3code-proxy/internal/client/musecode"
 	"github.com/rune-oai/t3code-proxy/internal/config"
 	"github.com/rune-oai/t3code-proxy/internal/githubauth"
@@ -64,6 +65,7 @@ type Server struct {
 	responsesHandler *openai.OpenAIResponsesAPIHandler
 	codexLiveHandler *codexlive.Handler
 	museCodeHandler  *musecode.Handler
+	cursorHandler    *cursoragent.Handler
 	tunnelHub        *wstunnel.Hub
 
 	// cfg holds the current server configuration.
