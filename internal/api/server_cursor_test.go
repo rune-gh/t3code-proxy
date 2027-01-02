@@ -66,7 +66,7 @@ func newCursorHub(t *testing.T, upstreamURL string) (*Server, *httptest.Server) 
 
 func cursorCall(t *testing.T, hub *httptest.Server, method, path, key string, header http.Header) (*http.Response, string) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), method, hub.URL+"/provider/cursor"+path, strings.NewReader("{}"))
+	req, err := http.NewRequestWithContext(t.Context(), method, hub.URL+"/cursor"+path, strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestCursorRelayStreamsBothWaysAtOnce(t *testing.T) {
 	for _, encoding := range []string{"", "gzip"} {
 		t.Run("accept-encoding="+encoding, func(t *testing.T) {
 			reader, writer := io.Pipe()
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, hub.URL+"/provider/cursor/agent.v1.AgentService/Run", reader)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, hub.URL+"/cursor/agent.v1.AgentService/Run", reader)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -229,7 +229,7 @@ func TestCursorRelayReportsABrokenStream(t *testing.T) {
 		panic(http.ErrAbortHandler)
 	})
 	_, hub := newCursorHub(t, up.URL)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, hub.URL+"/provider/cursor/agent.v1.AgentService/RunSSE", strings.NewReader("{}"))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, hub.URL+"/cursor/agent.v1.AgentService/RunSSE", strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -113,7 +113,7 @@ func (e *upstreamError) Error() string {
 	return "cursor: key exchange returned " + http.StatusText(e.status)
 }
 
-// Handle serves /provider/cursor/*path.
+// Handle serves /cursor/*path.
 func (h *Handler) Handle(c *gin.Context) {
 	path := c.Param("path")
 	method := http.MethodPost

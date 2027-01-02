@@ -152,10 +152,10 @@ The key stays on the hub.
    {"type": "cursor", "api_key": "<Cursor API key>", "email": "<label>"}
    ```
 
-2. Set `CURSOR_BACKEND_URL` to `https://<hub>/provider/cursor` in the environment of the T3 Code
+2. Set `CURSOR_BACKEND_URL` to `https://<hub>/cursor` in the environment of the T3 Code
    server process. The SDK reads it there, and a provider's own environment does not reach it. The
    macOS app does not take it from your shell profile. Run
-   `launchctl setenv CURSOR_BACKEND_URL https://<hub>/provider/cursor` at each login, before T3 Code
+   `launchctl setenv CURSOR_BACKEND_URL https://<hub>/cursor` at each login, before T3 Code
    starts.
 3. In T3 Code's Grok Build provider, set `CURSOR_API_KEY` to a hub access key, then restart T3 Code.
 
@@ -168,6 +168,9 @@ The hub relays only the calls Grok Build makes. It answers any other Cursor path
 `cursor relay: path is not relayed`, which is the first thing to check after a T3 Code update. An
 agent run spans several calls on one account, so the hub uses the first enabled Cursor key and does
 not rotate. Requests to this route are never written to the request log.
+
+A frontend auth plugin that reads request bodies blocks agent runs, because a run keeps its
+request open. Use hub access keys, or a plugin that omits the body.
 
 ## OpenCode
 

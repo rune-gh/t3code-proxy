@@ -64,7 +64,7 @@ broader coverage. T3 Code has its own [usage-provider coverage](t3code.md#what-a
 | Kimi.com | `-kimi-login` | Text APIs | Yes, account quota and plan | Yes | Yes, when the recorder has a reading |
 | Kimi.ai | `-kimi-ai-login` | Text APIs | Yes, account quota and plan | Yes | Yes, when the recorder has a reading |
 | xAI / Grok | `-xai-login` | Text APIs, Responses WebSocket, xAI media routes | Yes, account quota | Yes, weekly and monthly | Yes, when billing windows are reported |
-| Grok Build (Cursor) | API key in an auth file | Grok Build in T3 Code only, through `/provider/cursor` | No | No | No, one account |
+| Grok Build (Cursor) | API key in an auth file | Grok Build in T3 Code only, through `/cursor` | No | No | No, one account |
 | Devin / Cognition | `-devin-login` | Text APIs, translated Interactions | Yes, daily/weekly status | Yes, daily and weekly | Yes |
 | Meta / Muse | `-meta-login` | Text APIs, Muse Code helper routes | Yes, account usage | Yes | Yes, when the recorder has a reading |
 | Gemini API key | `api-keys.gemini` | Text APIs | No subscription quota view | No | No |

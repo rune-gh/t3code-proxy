@@ -143,9 +143,9 @@ func (s *Server) setupRoutes() {
 		codexDirect.POST("/alpha/search", s.codexAlphaSearch)
 	}
 
-	// Grok Build (Cursor SDK) speaks its own protocol, so it gets a relay instead of the
-	// translated endpoints below /provider/:provider.
-	s.engine.Any("/provider/cursor/*path", AuthMiddleware(s.accessManager), fullDuplexMiddleware, s.cursorHandler.Handle)
+	// Grok Build (Cursor SDK) speaks its own protocol, so it gets a relay. It stays outside
+	// /provider, where a configured upstream may be named cursor.
+	s.engine.Any("/cursor/*path", AuthMiddleware(s.accessManager), fullDuplexMiddleware, s.cursorHandler.Handle)
 
 	// Muse Code CLI direct endpoints (beside /v1)
 	museCode := s.engine.Group("/muse-code")
